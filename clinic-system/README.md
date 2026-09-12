@@ -166,10 +166,14 @@ Flutter دفعة واحدة (صيدلية، مختبر، أشعة، تجميل،
 | GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/xray-requests[/​{id}]` | نفس ما سبق |
 | GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/pharmacy-drugs[/​{id}]` | صلاحية `pharmacy` |
 | GET, POST, DELETE | `/api/v1/clinics/{id}/pharmacy-transactions[/​{id}]` | نفس ما سبق |
+| GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/medical-conditions[/​{id}]` | صلاحية `medical_conditions` |
+| GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/oral-conditions[/​{id}]` | نفس ما سبق (لا صلاحية منفصلة للفم في التطبيق) |
+| GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/notes[/​{id}]` | صلاحية `notes` |
+| GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/todos[/​{id}]` | صلاحية `dashboard_todo` |
 
 ## التحقق الذي تم فعليًا
 
-- `gradle clean build` من جذر `clinic-system/` — **ناجح**، **116 اختبارًا** عبر
+- `gradle clean build` من جذر `clinic-system/` — **ناجح**، **137 اختبارًا** عبر
   كل الموديولات (unit + migration + repository tests على SQLite حقيقي +
   API integration عبر `testApplication` + rate-limit + عزل بين العيادات +
   صلاحيات super-admin)، **صفر إخفاقات**. (كان 49 اختبارًا عند نهاية Phase 3؛ ارتفع
@@ -252,17 +256,31 @@ Gradle مستقل واختباراته الخاصة:
 `pharmacy_provider.dart`) بنفس أسلوب `PatientProvider`. **116 اختبارًا، صفر إخفاقات**
 عبر `gradle clean build` الكامل (تحقّق فعلي، وليس افتراضًا).
 
+## تحديث: `:conditions` و`:notes` — الحالات المرضية/الفموية، الملاحظات، والمهام
+
+استمرار لنفس النمط، لكن هذه الدومينات الأربعة أبسط بكثير من دفعة المختبر/الأشعة/الصيدلية
+(نماذج مسطّحة بدون بيانات متداخلة تُذكر):
+
+- **`:conditions`** — `MedicalCondition` و`OralCondition`، كلاهما كتالوج مرجعي بسيط
+  (اسم + فئة + صورة اختيارية + علم "مقفل"). لا صلاحية منفصلة للحالات الفموية في
+  `permission_constants.dart`، فتتشارك مع الحالات المرضية صلاحية `medical_conditions`
+  الواحدة — تحقّقت من هذا بالبحث الفعلي بالكود، لم أخمّنه.
+- **`:notes`** — `Note` (ملاحظة نصية حرة) و`TodoItem` (بند بقائمة مهام لوحة التحكم،
+  صلاحية `dashboard_todo` تحديدًا؛ مجموعة `inventory_todo` المنفصلة في التطبيق لا
+  يوجد لها نموذج بيانات فعلي بعد فلم تُربط بأي شيء).
+
+عميل Flutter مربوط بكل هذا الآن (`medical_condition_provider.dart`،
+`oral_condition_provider.dart`، `note_provider.dart`، `todo_provider.dart`).
+**137 اختبارًا، صفر إخفاقات** عبر `gradle clean build` كامل.
+
 ## القادم (لم يُبنَ بعد، بانتظار قرار)
 
-- **`Cosmetic`** — عمدًا لم يُبنَ في هذه الدفعة. نموذج بياناته الحقيقي معقّد فعلًا:
-  جلسات متعددة الأنواع (`LaserSession`/`BotoxSession`/`SkinCareSession`/`FillerSession`،
-  كل واحد بحقول مختلفة)، باقات (`CosmeticPackage`) بمنطق خصم تلقائي، وكتلة إعدادات
-  (أسعار الصرف، أجهزة الليزر بحالاتها، علامات البوتوكس/الفيلر التجارية) — يحتاج جلسة
-  تصميم بيانات مستقلة ومركّزة بدل حشره على عجل بنفس قالب الدومينات الأخرى؛ إجباره
-  في هذا التمرير كان بالضبط نوع "الهلوسة" (تخمين تصميم دون تحقق كافٍ) المطلوب تجنبه.
-- بقية الدومينات الصغيرة: الحالات المرضية/الفموية (medical/oral conditions)،
-  الملاحظات (notes)، المهام (todos)، طباعة/تذاكر، وإدارة أجهزة Mikrotik/hotspot —
-  لم تُبنَ بعد أيضًا.
+- **`Cosmetic`** — عمدًا لم يُبنَ. نموذج بياناته الحقيقي معقّد فعلًا: جلسات متعددة
+  الأنواع (`LaserSession`/`BotoxSession`/`SkinCareSession`/`FillerSession`، كل واحد
+  بحقول مختلفة)، باقات (`CosmeticPackage`) بمنطق خصم تلقائي، وكتلة إعدادات (أسعار
+  الصرف، أجهزة الليزر بحالاتها، علامات البوتوكس/الفيلر التجارية) — يحتاج جلسة تصميم
+  بيانات مستقلة ومركّزة بدل حشره على عجل بنفس قالب الدومينات الأخرى.
+- طباعة/تذاكر، وإدارة أجهزة Mikrotik/hotspot — لم تُبنَ.
 - الموردون وقوائم الفئات/الأدراج للصيدلية (أعلاه) — تُركت على Firestore عمدًا.
 - Audit logging (مثل `server/`) للتعديلات على كل هذه السجلات — لم يُبنَ في
   هذا التمرير عمدًا، لكنه إضافة طبيعية تالية.

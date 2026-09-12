@@ -924,4 +924,160 @@ class ClinicSystemApiService {
   }
 
   static Map<String, dynamic> pharmacyTransactionResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  // --- Medical / oral conditions ---
+  //
+  // Both catalogs share the client's single `medical_conditions` permission group — there is
+  // no separate one for oral conditions in permission_constants.dart.
+
+  Future<List<Map<String, dynamic>>> listMedicalConditions(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/medical-conditions'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Map<String, dynamic> _conditionRequestBody(Map<String, dynamic> conditionJson) => {
+        'name': conditionJson['name'],
+        'category': conditionJson['category'] ?? 'General',
+        'imagePath': conditionJson['imagePath'],
+        'isLocked': conditionJson['isLocked'] ?? false,
+      };
+
+  Future<Map<String, dynamic>> createMedicalCondition({required String clinicId, required Map<String, dynamic> conditionJson}) {
+    return _authorized(() async {
+      final body = {..._conditionRequestBody(conditionJson), 'id': conditionJson['id']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/medical-conditions'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateMedicalCondition({required String clinicId, required String conditionId, required Map<String, dynamic> conditionJson}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/medical-conditions/$conditionId'),
+        headers: _authHeaders,
+        body: jsonEncode(_conditionRequestBody(conditionJson)),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteMedicalCondition({required String clinicId, required String conditionId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/medical-conditions/$conditionId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  static Map<String, dynamic> medicalConditionResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  Future<List<Map<String, dynamic>>> listOralConditions(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/oral-conditions'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> createOralCondition({required String clinicId, required Map<String, dynamic> conditionJson}) {
+    return _authorized(() async {
+      final body = {..._conditionRequestBody(conditionJson), 'id': conditionJson['id']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/oral-conditions'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateOralCondition({required String clinicId, required String conditionId, required Map<String, dynamic> conditionJson}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/oral-conditions/$conditionId'),
+        headers: _authHeaders,
+        body: jsonEncode(_conditionRequestBody(conditionJson)),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteOralCondition({required String clinicId, required String conditionId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/oral-conditions/$conditionId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  static Map<String, dynamic> oralConditionResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  // --- Notes ---
+
+  Future<List<Map<String, dynamic>>> listNotes(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/notes'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> createNote({required String clinicId, required Map<String, dynamic> noteJson}) {
+    return _authorized(() async {
+      final body = {'id': noteJson['id'], 'title': noteJson['title'], 'content': noteJson['content']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/notes'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateNote({required String clinicId, required String noteId, required String title, required String content}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/notes/$noteId'),
+        headers: _authHeaders,
+        body: jsonEncode({'title': title, 'content': content}),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteNote({required String clinicId, required String noteId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/notes/$noteId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  static Map<String, dynamic> noteResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  // --- To-do items ---
+
+  Future<List<Map<String, dynamic>>> listTodoItems(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/todos'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> createTodoItem({required String clinicId, required Map<String, dynamic> itemJson}) {
+    return _authorized(() async {
+      final body = {'id': itemJson['id'], 'title': itemJson['title']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/todos'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateTodoItemCompleted({required String clinicId, required String itemId, required bool isCompleted}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/todos/$itemId'),
+        headers: _authHeaders,
+        body: jsonEncode({'isCompleted': isCompleted}),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteTodoItem({required String clinicId, required String itemId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/todos/$itemId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  static Map<String, dynamic> todoItemResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
 }

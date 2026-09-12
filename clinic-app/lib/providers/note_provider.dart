@@ -1,12 +1,10 @@
 import 'dart:convert';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/note.dart';
 import '../models/remote_command.dart';
 import '../services/remote_sync_service.dart';
-import '../services/firebase_sync_service.dart';
+import '../services/clinic_system_api_service.dart';
 import '../models/clinic_user.dart';
 import 'dart:async';
 
@@ -14,7 +12,6 @@ class NoteProvider with ChangeNotifier {
   List<Note> _notes = [];
   bool _isLoading = false;
   bool _hasMore = true;
-  DocumentSnapshot? _lastSnapshot;
   ClinicUser? _currentUser;
 
   void updateCurrentUser(ClinicUser? user) {
@@ -31,7 +28,7 @@ class NoteProvider with ChangeNotifier {
   bool get hasMore => _hasMore;
 
   final RemoteSyncService _remoteService = RemoteSyncService();
-  final FirebaseSyncService _firebaseSync = FirebaseSyncService();
+  final ClinicSystemApiService _api = ClinicSystemApiService();
   StreamSubscription? _remoteSub;
   StreamSubscription? _cloudSub;
 
@@ -53,55 +50,17 @@ class NoteProvider with ChangeNotifier {
     });
   }
 
+  /// clinic-system has no realtime push yet — re-fetching via
+  /// `fetchInitialNotes`/`syncWithCloudBidirectional` is how this stays
+  /// current with other devices for now, same documented gap as elsewhere.
   void _initCloudListener() {
     _cloudSub?.cancel();
-    final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) {
-      debugPrint('NoteProvider: Skipping cloud listener (No Auth/Clinic context)');
-      return;
-    }
-    _cloudSub = _firebaseSync.getCollectionStream(
-      'notes',
-      clinicId: clinicId
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        bool changed = false;
-        final Set<String> cloudIds = {};
-        
-        for (var item in data) {
-           final cloudNote = Note.fromJson(item);
-           cloudIds.add(cloudNote.id);
-           
-           final index = _notes.indexWhere((n) => n.id == cloudNote.id);
-           if (index == -1) {
-             _notes.add(cloudNote);
-             changed = true;
-           } else {
-             _notes[index] = cloudNote;
-             changed = true;
-           }
-        }
-        
-        final idsToRemove = _notes.where((n) => !cloudIds.contains(n.id)).map((n) => n.id).toList();
-        if (idsToRemove.isNotEmpty) {
-          _notes.removeWhere((n) => idsToRemove.contains(n.id));
-          changed = true;
-        }
-
-        if (changed) {
-          _sortNotes();
-          _saveNotes();
-          notifyListeners();
-        }
-      }
-    }, onError: (e) => debugPrint('NoteProvider: Cloud stream error: $e'));
   }
 
   Future<void> fetchInitialNotes() async {
     if (_isLoading && _notes.isNotEmpty) return;
     _isLoading = true;
     _hasMore = true;
-    _lastSnapshot = null;
     notifyListeners();
 
     await _fetchNotes();
@@ -117,40 +76,19 @@ class NoteProvider with ChangeNotifier {
 
   Future<void> _fetchNotes() async {
     try {
-      final snapshot = await _firebaseSync.fetchCollectionPaginated(
-        'notes',
-        limit: 20,
-        startAfter: _lastSnapshot,
-        orderByField: 'updatedAt',
-        descending: true,
-        clinicId: _currentUser?.clinicId ?? 'main_clinic',
-      );
-
-      if (snapshot.docs.isNotEmpty) {
-        final newItems = snapshot.docs.map((doc) => Note.fromJson(doc.data())).toList();
-        
-        for (var item in newItems) {
-          final index = _notes.indexWhere((n) => n.id == item.id);
-          if (index == -1) {
-            _notes.add(item);
-          } else {
-            _notes[index] = item;
-          }
-        }
-        
-        _lastSnapshot = snapshot.docs.last;
-        
-        if (snapshot.docs.length < 20) {
-          _hasMore = false;
-        }
-      } else {
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      if (!_api.isLoggedIn) {
         _hasMore = false;
+        return;
       }
-      
+      final raw = await _api.listNotes(clinicId);
+      _notes = raw.map((item) => Note.fromJson(ClinicSystemApiService.noteResponseToJson(item))).toList();
       _sortNotes();
+      _hasMore = false;
       await _saveNotes();
     } catch (e) {
       debugPrint('Error fetching notes: $e');
+      _hasMore = false;
     } finally {
       _isLoading = false;
       notifyListeners();
@@ -168,51 +106,46 @@ class NoteProvider with ChangeNotifier {
     notifyListeners();
     int pulled = 0;
     int pushed = 0;
-    
+
     try {
-      final cloudData = await _firebaseSync.fetchCollection(
-        'notes',
-        clinicId: clinicId
-      );
-      if (cloudData == null) {
-        debugPrint('NoteProvider: Cloud fetch failed, skipping sync.');
-        _isLoading = false;
-        notifyListeners();
-        return 'Sync Error: Connection/Permission Failure';
-      }
-      final Set<String> cloudIds = {};
-      
-      for (var item in cloudData) {
-         final cloudNote = Note.fromJson(item);
-         cloudIds.add(cloudNote.id);
-         
-         final index = _notes.indexWhere((n) => n.id == cloudNote.id);
+      final raw = await _api.listNotes(clinicId);
+      final Set<String> serverIds = {};
+
+      for (var item in raw) {
+         final serverNote = Note.fromJson(ClinicSystemApiService.noteResponseToJson(item));
+         serverIds.add(serverNote.id);
+
+         final index = _notes.indexWhere((n) => n.id == serverNote.id);
          if (index == -1) {
-           _notes.add(cloudNote);
+           _notes.add(serverNote);
            pulled++;
          } else {
-           _notes[index] = cloudNote;
+           _notes[index] = serverNote;
          }
       }
-      
+
       _sortNotes();
       await _saveNotes();
-      
+
       for (var n in _notes) {
-        if (!cloudIds.contains(n.id)) {
+        if (!serverIds.contains(n.id)) {
           final noteToSync = n.clinicId.isEmpty ? n.copyWith(clinicId: clinicId) : n;
-          await _firebaseSync.syncData('notes', n.id, noteToSync.toJson());
-          pushed++;
+          try {
+            await _api.createNote(clinicId: clinicId, noteJson: noteToSync.toJson());
+            pushed++;
+          } catch (e) {
+            debugPrint('NoteProvider: push failed for ${n.id}: $e');
+          }
         }
       }
-      
+
     } catch (e) {
       debugPrint('Bidirectional Cloud Sync Error (Notes): $e');
       _isLoading = false;
       notifyListeners();
       return 'Sync Error: $e';
     }
-    
+
     _isLoading = false;
     notifyListeners();
     return 'Notes Synced: pulled $pulled, pushed $pushed';
@@ -262,7 +195,10 @@ class NoteProvider with ChangeNotifier {
     );
     _notes.insert(0, newNote);
     _saveNotes();
-    _firebaseSync.syncData('notes', newNote.id, newNote.toJson());
+    _api.createNote(clinicId: clinicId, noteJson: newNote.toJson()).catchError((e) {
+      debugPrint('NoteProvider: create failed for ${newNote.id}: $e');
+      return <String, dynamic>{};
+    });
     syncNotesRemote();
     notifyListeners();
   }
@@ -270,17 +206,21 @@ class NoteProvider with ChangeNotifier {
   void updateNote(String id, String title, String content) {
     final index = _notes.indexWhere((n) => n.id == id);
     if (index != -1) {
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
       final updated = Note(
         id: id,
         title: title,
         content: content,
         updatedAt: DateTime.now(),
-        clinicId: _currentUser?.clinicId ?? 'main_clinic',
+        clinicId: clinicId,
       );
       _notes[index] = updated;
       _sortNotes();
       _saveNotes();
-      _firebaseSync.syncData('notes', id, updated.toJson());
+      _api.updateNote(clinicId: clinicId, noteId: id, title: title, content: content).catchError((e) {
+        debugPrint('NoteProvider: update failed for $id: $e');
+        return <String, dynamic>{};
+      });
       syncNotesRemote();
       notifyListeners();
     }
@@ -289,7 +229,10 @@ class NoteProvider with ChangeNotifier {
   void deleteNote(String id) {
     _notes.removeWhere((n) => n.id == id);
     _saveNotes();
-    _firebaseSync.deleteData('notes', id);
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    _api.deleteNote(clinicId: clinicId, noteId: id).catchError((e) {
+      debugPrint('NoteProvider: delete failed for $id: $e');
+    });
     syncNotesRemote();
     notifyListeners();
   }

@@ -19,6 +19,8 @@ dependencies {
     implementation(project(":laboratory"))
     implementation(project(":xray"))
     implementation(project(":pharmacy"))
+    implementation(project(":conditions"))
+    implementation(project(":notes"))
     // The composition root (Application.kt) wires Exposed's Database handle into identity's
     // repositories directly, so it needs the type on its own compile classpath too.
     implementation("org.jetbrains.exposed:exposed-jdbc:1.5.0")

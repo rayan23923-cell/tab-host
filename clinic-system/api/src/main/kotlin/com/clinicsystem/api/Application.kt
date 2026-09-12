@@ -15,6 +15,8 @@ import com.clinicsystem.api.routes.patientRoutes
 import com.clinicsystem.api.routes.financeRoutes
 import com.clinicsystem.api.routes.prescriptionRoutes
 import com.clinicsystem.api.routes.laboratoryRoutes
+import com.clinicsystem.api.routes.conditionsRoutes
+import com.clinicsystem.api.routes.notesRoutes
 import com.clinicsystem.api.routes.pharmacyRoutes
 import com.clinicsystem.api.routes.queueRoutes
 import com.clinicsystem.api.routes.xrayRoutes
@@ -32,6 +34,16 @@ import com.clinicsystem.identity.clinic.ClinicRepository
 import com.clinicsystem.identity.clinic.ExposedClinicRepository
 import com.clinicsystem.identity.user.ClinicUserRepository
 import com.clinicsystem.identity.user.ExposedClinicUserRepository
+import com.clinicsystem.conditions.ConditionsMigrations
+import com.clinicsystem.conditions.ExposedMedicalConditionRepository
+import com.clinicsystem.conditions.ExposedOralConditionRepository
+import com.clinicsystem.conditions.MedicalConditionService
+import com.clinicsystem.conditions.OralConditionService
+import com.clinicsystem.notes.ExposedNoteRepository
+import com.clinicsystem.notes.ExposedTodoItemRepository
+import com.clinicsystem.notes.NoteService
+import com.clinicsystem.notes.NotesMigrations
+import com.clinicsystem.notes.TodoItemService
 import com.clinicsystem.pharmacy.ExposedPharmacyDrugRepository
 import com.clinicsystem.pharmacy.ExposedPharmacyTransactionRepository
 import com.clinicsystem.pharmacy.PharmacyDrugService
@@ -123,7 +135,8 @@ fun startServer(config: AppConfig): ServerHandle {
     MigrationRunner(dataSource).migrate(
         DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all() +
             PrescriptionMigrations.all() + FinanceMigrations.all() + QueueMigrations.all() +
-            LaboratoryMigrations.all() + XRayMigrations.all() + PharmacyMigrations.all(),
+            LaboratoryMigrations.all() + XRayMigrations.all() + PharmacyMigrations.all() +
+            ConditionsMigrations.all() + NotesMigrations.all(),
     )
     logger.info("DATABASE_CONNECTED")
 
@@ -176,6 +189,10 @@ fun Application.module(
     val xrayRequestService = XRayRequestService(ExposedXRayRequestRepository(database))
     val pharmacyDrugService = PharmacyDrugService(ExposedPharmacyDrugRepository(database))
     val pharmacyTransactionService = PharmacyTransactionService(ExposedPharmacyTransactionRepository(database))
+    val medicalConditionService = MedicalConditionService(ExposedMedicalConditionRepository(database))
+    val oralConditionService = OralConditionService(ExposedOralConditionRepository(database))
+    val noteService = NoteService(ExposedNoteRepository(database))
+    val todoItemService = TodoItemService(ExposedTodoItemRepository(database))
 
     configureSerialization()
     configureErrorHandling()
@@ -198,5 +215,7 @@ fun Application.module(
         laboratoryRoutes(labTestService, labGroupService, labRequestService, clinicUsers, jwtService)
         xrayRoutes(xrayTypeService, xrayRequestService, clinicUsers, jwtService)
         pharmacyRoutes(pharmacyDrugService, pharmacyTransactionService, clinicUsers, jwtService)
+        conditionsRoutes(medicalConditionService, oralConditionService, clinicUsers, jwtService)
+        notesRoutes(noteService, todoItemService, clinicUsers, jwtService)
     }
 }

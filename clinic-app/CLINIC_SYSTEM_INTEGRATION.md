@@ -2,8 +2,9 @@
 
 This copy of the app (originally `mikrotik_manager`, Dart package `azo_clinic`) has been
 wired to the Kotlin/Ktor backend in `../clinic-system/` for **login**, **patients**,
-**prescriptions**, **costs/expenses**, **queue**, **laboratory**, **x-ray**, and
-**pharmacy (drugs + transactions)** — replacing Firebase Auth + Firestore for those flows.
+**prescriptions**, **costs/expenses**, **queue**, **laboratory**, **x-ray**,
+**pharmacy (drugs + transactions)**, **medical/oral conditions**, **notes**, and **to-dos** —
+replacing Firebase Auth + Firestore for those flows.
 
 Still on Firestore, deliberately:
 - **Cosmetic** — not started yet. Its real data model (polymorphic session types,
@@ -71,6 +72,14 @@ as an artifact earlier in this session.
   clinic-system, that would have silently gone stale, so it now calls
   `ClinicSystemApiService.listPrescriptions` instead (one-shot fetch, refreshable via the new
   `refreshPendingPrescriptions()`).
+- **`lib/providers/medical_condition_provider.dart`** and
+  **`lib/providers/oral_condition_provider.dart`** — same treatment; both catalogs share the
+  client's single `medical_conditions` permission (confirmed by reading
+  `permission_constants.dart` — there's no separate oral-conditions permission group).
+- **`lib/providers/note_provider.dart`** and **`lib/providers/todo_provider.dart`** — same
+  treatment. To-dos use the client's `dashboard_todo` permission specifically; its separate
+  `inventory_todo` permission group has no backing data model in the app yet, so nothing was
+  wired for it.
 
 ## Known limitations of this pass
 

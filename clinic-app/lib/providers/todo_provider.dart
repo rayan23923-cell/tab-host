@@ -1,12 +1,10 @@
 import 'dart:convert';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/todo_item.dart';
 import '../models/remote_command.dart';
 import '../services/remote_sync_service.dart';
-import '../services/firebase_sync_service.dart';
+import '../services/clinic_system_api_service.dart';
 import '../models/clinic_user.dart';
 import 'dart:async';
 
@@ -14,7 +12,6 @@ class ToDoProvider with ChangeNotifier {
   List<ToDoItem> _items = [];
   bool _isLoading = false;
   bool _hasMore = true;
-  DocumentSnapshot? _lastSnapshot;
   ClinicUser? _currentUser;
 
   void updateCurrentUser(ClinicUser? user) {
@@ -22,7 +19,6 @@ class ToDoProvider with ChangeNotifier {
       _currentUser = user;
       // Clear items from previous clinic
       _items.clear();
-      _lastSnapshot = null;
       _hasMore = true;
       _initCloudListener(); // Re-init with filter
       fetchInitialTodos();
@@ -34,7 +30,7 @@ class ToDoProvider with ChangeNotifier {
   bool get hasMore => _hasMore;
 
   final RemoteSyncService _remoteService = RemoteSyncService();
-  final FirebaseSyncService _firebaseSync = FirebaseSyncService();
+  final ClinicSystemApiService _api = ClinicSystemApiService();
   StreamSubscription? _remoteSub;
   StreamSubscription? _cloudSub;
 
@@ -56,55 +52,17 @@ class ToDoProvider with ChangeNotifier {
     });
   }
 
+  /// clinic-system has no realtime push yet — re-fetching via
+  /// `fetchInitialTodos`/`syncWithCloudBidirectional` is how this stays
+  /// current with other devices for now, same documented gap as elsewhere.
   void _initCloudListener() {
     _cloudSub?.cancel();
-    final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) {
-      debugPrint('ToDoProvider: Skipping cloud listener (No Auth/Clinic context)');
-      return;
-    }
-    _cloudSub = _firebaseSync.getCollectionStream(
-      'todos',
-      clinicId: clinicId
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        bool changed = false;
-        final Set<String> cloudIds = {};
-        
-        for (var item in data) {
-           final cloudTodo = ToDoItem.fromJson(item);
-           cloudIds.add(cloudTodo.id);
-           
-           final index = _items.indexWhere((t) => t.id == cloudTodo.id);
-           if (index == -1) {
-             _items.add(cloudTodo);
-             changed = true;
-           } else {
-             _items[index] = cloudTodo;
-             changed = true;
-           }
-        }
-        
-        final idsToRemove = _items.where((t) => !cloudIds.contains(t.id)).map((t) => t.id).toList();
-        if (idsToRemove.isNotEmpty) {
-          _items.removeWhere((t) => idsToRemove.contains(t.id));
-          changed = true;
-        }
-
-        if (changed) {
-          _sortItems();
-          _saveItems();
-          notifyListeners();
-        }
-      }
-    }, onError: (e) => debugPrint('ToDoProvider: Cloud stream error: $e'));
   }
 
   Future<void> fetchInitialTodos() async {
     if (_isLoading && _items.isNotEmpty) return;
     _isLoading = true;
     _hasMore = true;
-    _lastSnapshot = null;
     notifyListeners();
 
     await _fetchTodos();
@@ -120,37 +78,15 @@ class ToDoProvider with ChangeNotifier {
 
   Future<void> _fetchTodos() async {
     try {
-      final snapshot = await _firebaseSync.fetchCollectionPaginated(
-        'todos',
-        limit: 30,
-        startAfter: _lastSnapshot,
-        orderByField: 'createdAt',
-        descending: true,
-        clinicId: _currentUser?.clinicId ?? 'main_clinic',
-      );
-
-      if (snapshot.docs.isNotEmpty) {
-        final newItems = snapshot.docs.map((doc) => ToDoItem.fromJson(doc.data())).toList();
-        
-        for (var item in newItems) {
-          final index = _items.indexWhere((ti) => ti.id == item.id);
-          if (index == -1) {
-            _items.add(item);
-          } else {
-            _items[index] = item;
-          }
-        }
-        
-        _lastSnapshot = snapshot.docs.last;
-        
-        if (snapshot.docs.length < 30) {
-          _hasMore = false;
-        }
-      } else {
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      if (!_api.isLoggedIn) {
         _hasMore = false;
+        return;
       }
-      
+      final raw = await _api.listTodoItems(clinicId);
+      _items = raw.map((item) => ToDoItem.fromJson(ClinicSystemApiService.todoItemResponseToJson(item))).toList();
       _sortItems();
+      _hasMore = false;
       await _saveItems();
     } catch (e) {
       debugPrint('Error fetching todos: $e');
@@ -172,51 +108,46 @@ class ToDoProvider with ChangeNotifier {
     notifyListeners();
     int pulled = 0;
     int pushed = 0;
-    
+
     try {
-      final cloudData = await _firebaseSync.fetchCollection(
-        'todos',
-        clinicId: clinicId
-      );
-      if (cloudData == null) {
-        debugPrint('TodoProvider: Cloud fetch failed, skipping sync.');
-        _isLoading = false;
-        notifyListeners();
-        return 'Sync Error: Connection/Permission Failure';
-      }
-      final Set<String> cloudIds = {};
-      
-      for (var item in cloudData) {
-         final cloudTodo = ToDoItem.fromJson(item);
-         cloudIds.add(cloudTodo.id);
-         
-         final index = _items.indexWhere((t) => t.id == cloudTodo.id);
+      final raw = await _api.listTodoItems(clinicId);
+      final Set<String> serverIds = {};
+
+      for (var item in raw) {
+         final serverTodo = ToDoItem.fromJson(ClinicSystemApiService.todoItemResponseToJson(item));
+         serverIds.add(serverTodo.id);
+
+         final index = _items.indexWhere((t) => t.id == serverTodo.id);
          if (index == -1) {
-           _items.add(cloudTodo);
+           _items.add(serverTodo);
            pulled++;
          } else {
-           _items[index] = cloudTodo;
+           _items[index] = serverTodo;
          }
       }
-      
+
       _sortItems();
       await _saveItems();
-      
+
       for (var t in _items) {
-        if (!cloudIds.contains(t.id)) {
+        if (!serverIds.contains(t.id)) {
           final todoToSync = t.clinicId.isEmpty ? t.copyWith(clinicId: clinicId) : t;
-          await _firebaseSync.syncData('todos', t.id, todoToSync.toJson());
-          pushed++;
+          try {
+            await _api.createTodoItem(clinicId: clinicId, itemJson: todoToSync.toJson());
+            pushed++;
+          } catch (e) {
+            debugPrint('ToDoProvider: push failed for ${t.id}: $e');
+          }
         }
       }
-      
+
     } catch (e) {
       debugPrint('Bidirectional Cloud Sync Error (Todos): $e');
       _isLoading = false;
       notifyListeners();
       return 'Sync Error: $e';
     }
-    
+
     _isLoading = false;
     notifyListeners();
     return 'Todos Synced: pulled $pulled, pushed $pushed';
@@ -252,7 +183,7 @@ class ToDoProvider with ChangeNotifier {
 
   void addItem(String title) {
     if (title.trim().isEmpty) return;
-    
+
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     final newItem = ToDoItem(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
@@ -260,10 +191,13 @@ class ToDoProvider with ChangeNotifier {
       createdAt: DateTime.now(),
       clinicId: clinicId,
     );
-    
+
     _items.insert(0, newItem);
     _saveItems();
-    _firebaseSync.syncData('todos', newItem.id, newItem.toJson());
+    _api.createTodoItem(clinicId: clinicId, itemJson: newItem.toJson()).catchError((e) {
+      debugPrint('ToDoProvider: create failed for ${newItem.id}: $e');
+      return <String, dynamic>{};
+    });
     syncTodosRemote();
     notifyListeners();
   }
@@ -274,7 +208,11 @@ class ToDoProvider with ChangeNotifier {
       _items[index].isCompleted = !_items[index].isCompleted;
       _sortItems();
       _saveItems();
-      _firebaseSync.syncData('todos', id, _items[index].toJson());
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      _api.updateTodoItemCompleted(clinicId: clinicId, itemId: id, isCompleted: _items[index].isCompleted).catchError((e) {
+        debugPrint('ToDoProvider: toggle failed for $id: $e');
+        return <String, dynamic>{};
+      });
       syncTodosRemote();
       notifyListeners();
     }
@@ -283,7 +221,10 @@ class ToDoProvider with ChangeNotifier {
   void deleteItem(String id) {
     _items.removeWhere((item) => item.id == id);
     _saveItems();
-    _firebaseSync.deleteData('todos', id);
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    _api.deleteTodoItem(clinicId: clinicId, itemId: id).catchError((e) {
+      debugPrint('ToDoProvider: delete failed for $id: $e');
+    });
     syncTodosRemote();
     notifyListeners();
   }

@@ -12,6 +12,8 @@ import com.clinicsystem.identity.user.ExposedClinicUserRepository
 import com.clinicsystem.patients.PatientMigrations
 import com.clinicsystem.finance.FinanceMigrations
 import com.clinicsystem.laboratory.LaboratoryMigrations
+import com.clinicsystem.conditions.ConditionsMigrations
+import com.clinicsystem.notes.NotesMigrations
 import com.clinicsystem.pharmacy.PharmacyMigrations
 import com.clinicsystem.queue.QueueMigrations
 import com.clinicsystem.xray.XRayMigrations
@@ -43,7 +45,8 @@ object TestSupport {
         MigrationRunner(dataSource).migrate(
             DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all() +
                 PrescriptionMigrations.all() + FinanceMigrations.all() + QueueMigrations.all() +
-                LaboratoryMigrations.all() + XRayMigrations.all() + PharmacyMigrations.all(),
+                LaboratoryMigrations.all() + XRayMigrations.all() + PharmacyMigrations.all() +
+                ConditionsMigrations.all() + NotesMigrations.all(),
         )
 
         val database = DatabaseFactory.connect(dataSource)

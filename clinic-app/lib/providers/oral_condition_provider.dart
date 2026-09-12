@@ -1,20 +1,17 @@
 import 'dart:convert';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import '../models/clinic_user.dart';
 import '../models/oral_condition.dart';
 import '../models/remote_command.dart';
 import '../services/remote_sync_service.dart';
-import '../services/firebase_sync_service.dart';
+import '../services/clinic_system_api_service.dart';
 import 'dart:async';
 
 class OralConditionProvider with ChangeNotifier {
   List<OralCondition> _conditions = [];
   bool _isLoading = false;
   bool _hasMore = true;
-  DocumentSnapshot? _lastSnapshot;
   ClinicUser? _currentUser;
 
   List<OralCondition> get conditions => _conditions;
@@ -22,7 +19,7 @@ class OralConditionProvider with ChangeNotifier {
   bool get hasMore => _hasMore;
 
   final RemoteSyncService _remoteService = RemoteSyncService();
-  final FirebaseSyncService _firebaseSync = FirebaseSyncService();
+  final ClinicSystemApiService _api = ClinicSystemApiService();
   StreamSubscription? _remoteSub;
   StreamSubscription? _cloudSub;
 
@@ -36,7 +33,6 @@ class OralConditionProvider with ChangeNotifier {
     if (_currentUser?.id != user?.id || _currentUser?.clinicId != user?.clinicId) {
       _currentUser = user;
       _conditions.clear();
-      _lastSnapshot = null;
       _hasMore = true;
       _initCloudListener(); // Re-init with filter
       fetchInitialConditions();
@@ -54,54 +50,17 @@ class OralConditionProvider with ChangeNotifier {
     });
   }
 
+  /// clinic-system has no realtime push yet — re-fetching via
+  /// `fetchInitialConditions`/`syncWithCloudBidirectional` is how this stays
+  /// current with other devices for now, same documented gap as elsewhere.
   void _initCloudListener() {
     _cloudSub?.cancel();
-    final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) {
-      debugPrint('OralConditionProvider: Skipping cloud listener (No Auth/Clinic context)');
-      return;
-    }
-    _cloudSub = _firebaseSync.getCollectionStream(
-      'oral_conditions',
-      clinicId: clinicId
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        bool changed = false;
-        final Set<String> cloudIds = {};
-        
-        for (var item in data) {
-           final cloudCondition = OralCondition.fromJson(item);
-           cloudIds.add(cloudCondition.id);
-           
-           final index = _conditions.indexWhere((c) => c.id == cloudCondition.id);
-           if (index == -1) {
-             _conditions.add(cloudCondition);
-             changed = true;
-           } else {
-             _conditions[index] = cloudCondition;
-             changed = true;
-           }
-        }
-        
-        final idsToRemove = _conditions.where((c) => !cloudIds.contains(c.id)).map((c) => c.id).toList();
-        if (idsToRemove.isNotEmpty) {
-          _conditions.removeWhere((c) => idsToRemove.contains(c.id));
-          changed = true;
-        }
-
-        if (changed) {
-          _saveConditions();
-          notifyListeners();
-        }
-      }
-    });
   }
 
   Future<void> fetchInitialConditions() async {
     if (_isLoading && _conditions.isNotEmpty) return;
     _isLoading = true;
     _hasMore = true;
-    _lastSnapshot = null;
     notifyListeners();
 
     await _fetchConditions();
@@ -117,39 +76,18 @@ class OralConditionProvider with ChangeNotifier {
 
   Future<void> _fetchConditions() async {
     try {
-      final snapshot = await _firebaseSync.fetchCollectionPaginated(
-        'oral_conditions',
-        limit: 30,
-        startAfter: _lastSnapshot,
-        orderByField: 'name',
-        descending: false,
-        clinicId: _currentUser?.clinicId ?? 'main_clinic',
-      );
-
-      if (snapshot.docs.isNotEmpty) {
-        final newItems = snapshot.docs.map((doc) => OralCondition.fromJson(doc.data())).toList();
-        
-        for (var item in newItems) {
-          final index = _conditions.indexWhere((c) => c.id == item.id);
-          if (index == -1) {
-            _conditions.add(item);
-          } else {
-            _conditions[index] = item;
-          }
-        }
-        
-        _lastSnapshot = snapshot.docs.last;
-        
-        if (snapshot.docs.length < 30) {
-          _hasMore = false;
-        }
-      } else {
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      if (!_api.isLoggedIn) {
         _hasMore = false;
+        return;
       }
-      
+      final raw = await _api.listOralConditions(clinicId);
+      _conditions = raw.map((item) => OralCondition.fromJson(ClinicSystemApiService.oralConditionResponseToJson(item))).toList();
+      _hasMore = false;
       await _saveConditions();
     } catch (e) {
       debugPrint('Error fetching oral conditions: $e');
+      _hasMore = false;
     } finally {
       _isLoading = false;
       notifyListeners();
@@ -167,57 +105,52 @@ class OralConditionProvider with ChangeNotifier {
     notifyListeners();
     int pulled = 0;
     int pushed = 0;
-    
+
     try {
-      final cloudData = await _firebaseSync.fetchCollection(
-        'oral_conditions',
-        clinicId: clinicId
-      );
-      if (cloudData == null) {
-        debugPrint('OralConditionProvider: Cloud fetch failed, skipping sync.');
-        _isLoading = false;
-        notifyListeners();
-        return 'Sync Error: Connection/Permission Failure';
-      }
-      final Set<String> cloudIds = {};
-      
-      for (var item in cloudData) {
-         final cloudCondition = OralCondition.fromJson(item);
-         cloudIds.add(cloudCondition.id);
-         
-         final index = _conditions.indexWhere((c) => c.id == cloudCondition.id);
+      final raw = await _api.listOralConditions(clinicId);
+      final Set<String> serverIds = {};
+
+      for (var item in raw) {
+         final serverCondition = OralCondition.fromJson(ClinicSystemApiService.oralConditionResponseToJson(item));
+         serverIds.add(serverCondition.id);
+
+         final index = _conditions.indexWhere((c) => c.id == serverCondition.id);
          if (index == -1) {
-           _conditions.add(cloudCondition);
+           _conditions.add(serverCondition);
            pulled++;
          } else {
-           _conditions[index] = cloudCondition;
+           _conditions[index] = serverCondition;
          }
       }
-      
+
       await _saveConditions();
-      
+
       // Safety check: Don't push data if we are in an uninitialized or default state
       final canPush = _currentUser != null && _currentUser!.clinicId != 'main_clinic';
 
       if (canPush) {
         for (var c in _conditions) {
-          if (!cloudIds.contains(c.id)) {
+          if (!serverIds.contains(c.id)) {
             final condToSync = c.clinicId.isEmpty ? c.copyWith(clinicId: clinicId) : c;
-            await _firebaseSync.syncData('oral_conditions', c.id, condToSync.toJson());
-            pushed++;
+            try {
+              await _api.createOralCondition(clinicId: clinicId, conditionJson: condToSync.toJson());
+              pushed++;
+            } catch (e) {
+              debugPrint('OralConditionProvider: push failed for ${c.id}: $e');
+            }
           }
         }
       } else {
         debugPrint('OralConditionProvider: Skipping push sync (User/Clinic not ready or default)');
       }
-      
+
     } catch (e) {
       debugPrint('Bidirectional Cloud Sync Error (Oral): $e');
       _isLoading = false;
       notifyListeners();
       return 'Sync Error: $e';
     }
-    
+
     _isLoading = false;
     notifyListeners();
     return 'Conditions Synced: pulled $pulled, pushed $pushed';
@@ -238,7 +171,7 @@ class OralConditionProvider with ChangeNotifier {
   Future<void> _loadConditions() async {
     final prefs = await SharedPreferences.getInstance();
     final String? data = prefs.getString('oral_conditions_catalog');
-    
+
     if (data != null) {
       final List<dynamic> decoded = jsonDecode(data);
       _conditions = decoded.map((item) => OralCondition.fromJson(item)).toList();
@@ -273,7 +206,11 @@ class OralConditionProvider with ChangeNotifier {
     final conditionWithClinic = condition.copyWith(clinicId: clinicId);
     _conditions.add(conditionWithClinic);
     await _saveConditions();
-    _firebaseSync.syncData('oral_conditions', condition.id, conditionWithClinic.toJson());
+    try {
+      await _api.createOralCondition(clinicId: clinicId, conditionJson: conditionWithClinic.toJson());
+    } catch (e) {
+      debugPrint('OralConditionProvider: create failed for ${condition.id}: $e');
+    }
     syncConditionsRemote();
     notifyListeners();
   }
@@ -283,7 +220,12 @@ class OralConditionProvider with ChangeNotifier {
     if (index != -1) {
       _conditions[index] = updated;
       await _saveConditions();
-      _firebaseSync.syncData('oral_conditions', updated.id, updated.toJson());
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.updateOralCondition(clinicId: clinicId, conditionId: updated.id, conditionJson: updated.toJson());
+      } catch (e) {
+        debugPrint('OralConditionProvider: update failed for ${updated.id}: $e');
+      }
       syncConditionsRemote();
       notifyListeners();
     }
@@ -292,14 +234,19 @@ class OralConditionProvider with ChangeNotifier {
   Future<void> deleteCondition(String id) async {
     _conditions.removeWhere((c) => c.id == id);
     await _saveConditions();
-    _firebaseSync.deleteData('oral_conditions', id);
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _api.deleteOralCondition(clinicId: clinicId, conditionId: id);
+    } catch (e) {
+      debugPrint('OralConditionProvider: delete failed for $id: $e');
+    }
     syncConditionsRemote();
     notifyListeners();
   }
 
   List<OralCondition> searchConditions(String query) {
     if (query.isEmpty) return _conditions;
-    return _conditions.where((c) => 
+    return _conditions.where((c) =>
       c.name.toLowerCase().contains(query.toLowerCase()) ||
       c.category.toLowerCase().contains(query.toLowerCase())
     ).toList();
