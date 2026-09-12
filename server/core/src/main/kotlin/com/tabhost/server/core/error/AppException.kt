@@ -1,0 +1,34 @@
+package com.tabhost.server.core.error
+
+/**
+ * Base of every business/application error the server raises deliberately.
+ *
+ * The API layer (phase 1's StatusPages plugin) catches this hierarchy and turns
+ * it into the unified `{ success: false, error: { code, message } }` envelope,
+ * using [httpStatusCode] for the response status — callers never see a raw
+ * stack trace or an ad-hoc error shape.
+ *
+ * [code] is a stable, machine-readable identifier (e.g. "PATIENT_NOT_FOUND")
+ * that client apps can branch on; it must never change once shipped.
+ */
+sealed class AppException(
+    val code: String,
+    override val message: String,
+    val httpStatusCode: Int,
+) : RuntimeException(message) {
+
+    class NotFound(code: String, message: String) : AppException(code, message, 404)
+
+    class Validation(code: String, message: String) : AppException(code, message, 400)
+
+    class Conflict(code: String, message: String) : AppException(code, message, 409)
+
+    class Unauthorized(code: String = "UNAUTHORIZED", message: String = "Authentication is required") :
+        AppException(code, message, 401)
+
+    class Forbidden(code: String = "FORBIDDEN", message: String = "You do not have permission to do this") :
+        AppException(code, message, 403)
+
+    class Internal(code: String = "INTERNAL_ERROR", message: String = "Internal server error") :
+        AppException(code, message, 500)
+}
