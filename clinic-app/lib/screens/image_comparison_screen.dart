@@ -1,5 +1,16 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../services/clinic_system_api_service.dart';
+
+/// Renders [path] whether it's still only on local device storage or has been uploaded to
+/// clinic-system — same reasoning as `patient_details_screen.dart`'s `_patientFileImage`.
+Widget _comparisonImage(String path, {BoxFit? fit}) {
+  if (ClinicSystemApiService.isRemoteFileRef(path)) {
+    final api = ClinicSystemApiService();
+    return Image.network(api.absoluteFileUrl(path), fit: fit, headers: api.fileAuthHeaders);
+  }
+  return Image.file(File(path), fit: fit);
+}
 
 class ImageComparisonScreen extends StatefulWidget {
   final String beforeImagePath;
@@ -39,10 +50,7 @@ class _ImageComparisonScreenState extends State<ImageComparisonScreen> {
               children: [
                 // Bottom Layer (After Image) - Full Width
                 Positioned.fill(
-                  child: Image.file(
-                    File(widget.afterImagePath),
-                    fit: BoxFit.contain,
-                  ),
+                  child: _comparisonImage(widget.afterImagePath, fit: BoxFit.contain),
                 ),
                 
                 // Top Layer (Before Image) - Clipped
@@ -54,10 +62,7 @@ class _ImageComparisonScreenState extends State<ImageComparisonScreen> {
                       child: SizedBox(
                         width: width,
                         height: height,
-                        child: Image.file(
-                          File(widget.beforeImagePath),
-                          fit: BoxFit.contain,
-                        ),
+                        child: _comparisonImage(widget.beforeImagePath, fit: BoxFit.contain),
                       ),
                     ),
                   ),

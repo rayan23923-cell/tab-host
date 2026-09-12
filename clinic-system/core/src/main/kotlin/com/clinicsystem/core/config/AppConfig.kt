@@ -33,6 +33,12 @@ data class AppConfig(
     val logRetentionDays: Int,
     val authRateLimitPerMinute: Int,
     val maxRequestBodyBytes: Long,
+    /** Where uploaded files (patient photos/radiographs, ...) are written on disk — a plain
+     * directory alongside [databasePath], not object storage; see `PatientFileStorage`. */
+    val uploadsPath: String,
+    /** A separate, larger limit than [maxRequestBodyBytes] for multipart file-upload requests
+     * specifically — see `configureRequestLimits`. */
+    val maxUploadBytes: Long,
 ) {
     val isProduction: Boolean get() = environment != "development"
 
@@ -60,6 +66,9 @@ data class AppConfig(
             val maxBodyBytes = env("MAX_REQUEST_BODY_BYTES")?.toLongOrNull() ?: DEFAULT_MAX_REQUEST_BODY_BYTES
             require(maxBodyBytes > 0) { "MAX_REQUEST_BODY_BYTES must be positive, was $maxBodyBytes" }
 
+            val maxUploadBytes = env("MAX_UPLOAD_BYTES")?.toLongOrNull() ?: DEFAULT_MAX_UPLOAD_BYTES
+            require(maxUploadBytes > 0) { "MAX_UPLOAD_BYTES must be positive, was $maxUploadBytes" }
+
             val timezone = env("TIMEZONE") ?: DEFAULT_TIMEZONE
             runCatching { ZoneId.of(timezone) }
                 .getOrElse { throw IllegalArgumentException("TIMEZONE '$timezone' is not a valid IANA zone id", it) }
@@ -81,6 +90,8 @@ data class AppConfig(
                 logRetentionDays = logRetention,
                 authRateLimitPerMinute = authRateLimit,
                 maxRequestBodyBytes = maxBodyBytes,
+                uploadsPath = env("UPLOADS_PATH") ?: DEFAULT_UPLOADS_PATH,
+                maxUploadBytes = maxUploadBytes,
             )
         }
 
@@ -98,6 +109,8 @@ data class AppConfig(
         private const val DEFAULT_LOG_RETENTION_DAYS = 14
         private const val DEFAULT_AUTH_RATE_LIMIT_PER_MINUTE = 10
         private const val DEFAULT_MAX_REQUEST_BODY_BYTES = 1_048_576L // 1 MiB
+        private const val DEFAULT_UPLOADS_PATH = "./data/uploads"
+        private const val DEFAULT_MAX_UPLOAD_BYTES = 15_728_640L // 15 MiB
 
         // Placeholders only: every non-development deployment (ENVIRONMENT != "development")
         // MUST set these explicitly — see AppConfig.isProduction and its startup check in :api.

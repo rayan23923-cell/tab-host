@@ -39,8 +39,16 @@ object TestSupport {
     }
 
     fun ApplicationTestBuilder.installTestApp(dbFile: File, extraEnv: Map<String, String> = emptyMap()): AppConfig {
+        val uploadsDir = Files.createTempDirectory("clinicsystem-api-test-uploads").toFile()
+        uploadsDir.deleteOnExit()
         val config = AppConfig.load(
-            env = { key -> if (key == "DATABASE_PATH") dbFile.absolutePath else extraEnv[key] },
+            env = { key ->
+                when (key) {
+                    "DATABASE_PATH" -> dbFile.absolutePath
+                    "UPLOADS_PATH" -> uploadsDir.absolutePath
+                    else -> extraEnv[key]
+                }
+            },
         )
         val dataSource = DataSourceFactory.create(config)
         MigrationRunner(dataSource).migrate(

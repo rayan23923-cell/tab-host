@@ -12,6 +12,7 @@ import com.clinicsystem.api.routes.clinicRoutes
 import com.clinicsystem.api.routes.clinicUserRoutes
 import com.clinicsystem.api.routes.roleRoutes
 import com.clinicsystem.api.routes.healthRoutes
+import com.clinicsystem.api.routes.patientFileRoutes
 import com.clinicsystem.api.routes.patientRoutes
 import com.clinicsystem.api.routes.financeRoutes
 import com.clinicsystem.api.routes.prescriptionRoutes
@@ -68,7 +69,10 @@ import com.clinicsystem.pharmacy.PharmacyDrugService
 import com.clinicsystem.pharmacy.PharmacyMigrations
 import com.clinicsystem.pharmacy.PharmacySupplierService
 import com.clinicsystem.pharmacy.PharmacyTransactionService
+import com.clinicsystem.patients.ExposedPatientFileRepository
 import com.clinicsystem.patients.ExposedPatientRepository
+import com.clinicsystem.patients.PatientFileService
+import com.clinicsystem.patients.PatientFileStorage
 import com.clinicsystem.patients.PatientMigrations
 import com.clinicsystem.patients.PatientService
 import com.clinicsystem.finance.CostEntryService
@@ -197,6 +201,7 @@ fun Application.module(
     val jwtService = JwtService(config.jwtSecret)
     val authService = AuthService(clinicUsers, refreshTokens, jwtService, config)
     val patientService = PatientService(ExposedPatientRepository(database))
+    val patientFileService = PatientFileService(ExposedPatientFileRepository(database), PatientFileStorage(java.io.File(config.uploadsPath)))
     val prescriptionService = PrescriptionService(ExposedPrescriptionRepository(database))
     val costEntryService = CostEntryService(ExposedCostEntryRepository(database))
     val expenseEntryService = ExpenseEntryService(ExposedExpenseEntryRepository(database))
@@ -224,7 +229,7 @@ fun Application.module(
     configureSerialization()
     configureErrorHandling()
     configureCallLogging()
-    configureRequestLimits(config.maxRequestBodyBytes)
+    configureRequestLimits(config.maxRequestBodyBytes, config.maxUploadBytes)
     configureRateLimiting(config.authRateLimitPerMinute)
 
     routing {
@@ -237,6 +242,7 @@ fun Application.module(
         clinicUserRoutes(clinicUsers, jwtService)
         roleRoutes(roleTemplateService, clinicUsers, jwtService)
         patientRoutes(patientService, clinicUsers, jwtService)
+        patientFileRoutes(patientFileService, clinicUsers, jwtService)
         prescriptionRoutes(prescriptionService, clinicUsers, jwtService)
         financeRoutes(costEntryService, expenseEntryService, clinicUsers, jwtService)
         queueRoutes(queueEntryService, clinicUsers, jwtService)

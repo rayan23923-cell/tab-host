@@ -552,6 +552,48 @@ class PatientProvider with ChangeNotifier {
       return savedImage.path;
   }
 
+  /// Uploads [file] to clinic-system so this [kind] ('photo'|'radiograph') is visible on every
+  /// device, not just the one that captured it — local-only storage otherwise means the image
+  /// is simply missing on any other device. Returns the server's relative file URL, or null if
+  /// the upload failed (offline, no clinic yet, ...); callers keep showing the local copy then.
+  Future<String?> _uploadToServer(String patientId, String kind, File file) async {
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId == null || clinicId == 'main_clinic') return null;
+    try {
+      final response = await _api.uploadPatientFile(clinicId: clinicId, patientId: patientId, kind: kind, file: file);
+      return response['url'] as String?;
+    } catch (e) {
+      debugPrint('PatientProvider: upload $kind failed for patient $patientId: $e');
+      return null;
+    }
+  }
+
+  /// Swaps a just-saved local path for its server file reference once the background upload in
+  /// [_uploadToServer] succeeds, carrying over any `radiographTags` entry keyed by that path.
+  Future<void> _promoteToRemoteFile(String patientId, {required bool isRadiograph, required String localPath, required String remoteUrl}) async {
+    final index = _patients.indexWhere((pp) => pp.id == patientId);
+    if (index == -1) return;
+    final patient = _patients[index];
+    Patient updated;
+    if (isRadiograph) {
+      final paths = List<String>.from(patient.radiographPaths);
+      final idx = paths.indexOf(localPath);
+      if (idx != -1) { paths[idx] = remoteUrl; } else { paths.add(remoteUrl); }
+      final tags = Map<String, List<String>>.from(patient.radiographTags);
+      final tagList = tags.remove(localPath);
+      if (tagList != null) tags[remoteUrl] = tagList;
+      updated = patient.copyWith(radiographPaths: paths, radiographTags: tags);
+    } else {
+      final paths = List<String>.from(patient.imagePaths);
+      final idx = paths.indexOf(localPath);
+      if (idx != -1) { paths[idx] = remoteUrl; } else { paths.add(remoteUrl); }
+      updated = patient.copyWith(imagePaths: paths);
+    }
+    _patients[index] = updated;
+    await _syncPatientToApi(updated);
+    notifyListeners();
+  }
+
   Future<void> replaceRadiograph(String patientId, String oldPath, File newFile) async {
     final index = _patients.indexWhere((p) => p.id == patientId);
     if (index != -1) {
@@ -568,6 +610,11 @@ class PatientProvider with ChangeNotifier {
       _patients[index] = updatedPatient;
       await _syncPatientToApi(updatedPatient);
       notifyListeners();
+
+      final remoteUrl = await _uploadToServer(patientId, 'radiograph', newFile);
+      if (remoteUrl != null) {
+        await _promoteToRemoteFile(patientId, isRadiograph: true, localPath: newPath, remoteUrl: remoteUrl);
+      }
     }
   }
 
@@ -587,6 +634,11 @@ class PatientProvider with ChangeNotifier {
       _patients[index] = updatedPatient;
       await _syncPatientToApi(updatedPatient);
       notifyListeners();
+
+      final remoteUrl = await _uploadToServer(patientId, 'photo', newFile);
+      if (remoteUrl != null) {
+        await _promoteToRemoteFile(patientId, isRadiograph: false, localPath: newPath, remoteUrl: remoteUrl);
+      }
     }
   }
 
@@ -600,15 +652,7 @@ class PatientProvider with ChangeNotifier {
       final patient = _patients[index];
       List<String> paths = List.from(patient.radiographPaths);
       paths.remove(path);
-      
-      try {
-        final file = File(path);
-        if (await file.exists()) {
-          await file.delete();
-        }
-      } catch (e) {
-        debugPrint('Error deleting file: $e');
-      }
+      await _deleteFileReference(path);
 
       final updatedPatient = patient.copyWith(radiographPaths: paths);
       _patients[index] = updatedPatient;
@@ -623,20 +667,36 @@ class PatientProvider with ChangeNotifier {
       final patient = _patients[index];
       List<String> paths = List.from(patient.imagePaths);
       paths.remove(path);
-      
-      try {
-        final file = File(path);
-        if (await file.exists()) {
-          await file.delete();
-        }
-      } catch (e) {
-        debugPrint('Error deleting file: $e');
-      }
+      await _deleteFileReference(path);
 
       final updatedPatient = patient.copyWith(imagePaths: paths);
       _patients[index] = updatedPatient;
       await _syncPatientToApi(updatedPatient);
       notifyListeners();
+    }
+  }
+
+  /// Deletes the bytes behind an `imagePaths`/`radiographPaths` entry — on local device
+  /// storage, or on clinic-system, whichever [path] actually refers to.
+  Future<void> _deleteFileReference(String path) async {
+    if (ClinicSystemApiService.isRemoteFileRef(path)) {
+      final clinicId = _currentUser?.clinicId;
+      if (clinicId == null || clinicId == 'main_clinic') return;
+      final fileId = path.split('/').last;
+      try {
+        await _api.deletePatientFile(clinicId: clinicId, fileId: fileId);
+      } catch (e) {
+        debugPrint('PatientProvider: delete file failed for $path: $e');
+      }
+      return;
+    }
+    try {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (e) {
+      debugPrint('Error deleting file: $e');
     }
   }
 
@@ -650,6 +710,11 @@ class PatientProvider with ChangeNotifier {
       _patients[index] = updatedPatient;
       await _syncPatientToApi(updatedPatient);
       notifyListeners();
+
+      final remoteUrl = await _uploadToServer(patientId, 'photo', file);
+      if (remoteUrl != null) {
+        await _promoteToRemoteFile(patientId, isRadiograph: false, localPath: newPath, remoteUrl: remoteUrl);
+      }
     }
   }
 
@@ -687,6 +752,16 @@ class PatientProvider with ChangeNotifier {
       _patients[index] = updatedPatient;
       await _syncPatientToApi(updatedPatient);
       notifyListeners();
+
+      // The last sourcePaths.length entries of updatedPaths are exactly the ones just added
+      // above, in the same order — upload each to make it visible on every device.
+      final newlyAddedPaths = updatedPaths.sublist(updatedPaths.length - sourcePaths.length);
+      for (final localPath in newlyAddedPaths) {
+        final remoteUrl = await _uploadToServer(patientId, 'radiograph', File(localPath));
+        if (remoteUrl != null) {
+          await _promoteToRemoteFile(patientId, isRadiograph: true, localPath: localPath, remoteUrl: remoteUrl);
+        }
+      }
     }
   }
 
@@ -700,6 +775,11 @@ class PatientProvider with ChangeNotifier {
       _patients[index] = updatedPatient;
       await _syncPatientToApi(updatedPatient);
       notifyListeners();
+
+      final remoteUrl = await _uploadToServer(patientId, 'radiograph', file);
+      if (remoteUrl != null) {
+        await _promoteToRemoteFile(patientId, isRadiograph: true, localPath: newPath, remoteUrl: remoteUrl);
+      }
     }
   }
 

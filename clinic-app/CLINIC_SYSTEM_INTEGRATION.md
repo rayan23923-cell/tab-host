@@ -5,11 +5,18 @@ wired to the Kotlin/Ktor backend in `../clinic-system/` for **login**, **patient
 **prescriptions**, **costs/expenses**, **queue**, **laboratory**, **x-ray**,
 **pharmacy (drugs + transactions + suppliers + category/box lists)**,
 **medical/oral conditions**, **notes**, **to-dos**,
-**cosmetic (sessions + packages + catalog + settings)**, and
-**staff accounts + role templates** — replacing Firebase Auth + Firestore for those flows.
-`pharmacy_provider.dart` no longer makes any Firebase/Firestore call at all.
+**cosmetic (sessions + packages + catalog + settings)**,
+**staff accounts + role templates**, and **patient photo/radiograph uploads** — replacing
+Firebase Auth + Firestore for those flows. `pharmacy_provider.dart` no longer makes any
+Firebase/Firestore call at all.
 
 Still on Firestore, deliberately: printing/tickets, Mikrotik/hotspot management — not started.
+
+**Not a Firebase migration**: patient photos/radiographs never went through Firebase Storage —
+that dependency was already absent from this app (confirmed by grep before building anything).
+The real gap was that `imagePaths`/`radiographPaths` were saved to local device storage only,
+so a photo captured on one tablet was simply missing/broken on every other device — this pass
+adds the missing upload capability from scratch, it doesn't replace anything.
 
 See `clinic-system/README.md` for the full remaining-domains list and the plan published
 as an artifact earlier in this session.
@@ -112,6 +119,20 @@ as an artifact earlier in this session.
   Auth" button plus an automatic `signUp` call after creating a user) was removed — it raced
   with reconciling the account to clinic-system's own server-generated id and served no purpose
   once creation goes through clinic-system.
+- **`lib/providers/patient_provider.dart`** — `uploadImage`/`uploadRadiograph`/`replaceImage`/
+  `replaceRadiograph`/`addRadiographs` still save to local device storage first (unchanged, fast
+  optimistic display), then upload the same file to clinic-system's new
+  `POST /clinics/{id}/patients/{id}/files` endpoint in the background and, on success, replace
+  that `imagePaths`/`radiographPaths` entry with the server's file reference (a relative URL)
+  instead of the local path — `deleteImage`/`deleteRadiograph` now delete the right one (local
+  file vs. server file) depending on which kind of reference the entry actually is. A failed
+  upload (offline, ...) just keeps the local-only entry, same graceful-degradation pattern used
+  everywhere else in this migration.
+- **`lib/screens/patient_details_screen.dart`** and **`lib/screens/image_comparison_screen.dart`**
+  — every `Image.file(File(path))` call site for a patient photo/radiograph now goes through a
+  small helper (`_patientFileImage`/`_comparisonImage`) that renders `Image.network` (with an
+  `Authorization` header) for a clinic-system file reference, or `Image.file` for anything still
+  local — using `ClinicSystemApiService.isRemoteFileRef` to tell the two apart.
 
 ## Known limitations of this pass
 
@@ -125,6 +146,25 @@ as an artifact earlier in this session.
 - **No permanent patient deletion.** clinic-system only supports archiving (`isArchived`), by
   design — `hardDeletePatient` now only clears the local cache; the record still exists on the
   server unless separately archived via `deletePatient`/`archivePatient`.
+- **`Image.network(url, headers: ...)` for a patient photo/radiograph uses a snapshot of the
+  current access token.** If that token has expired by the time the widget actually fetches the
+  image, the request 401s and the image just fails to load — unlike every JSON API call, image
+  loading doesn't go through `ClinicSystemApiService._authorized`'s refresh-and-retry. In
+  practice a screen navigation usually makes some other authorized call first, refreshing the
+  token before the image loads; a genuinely robust fix would mean a custom `ImageProvider` that
+  retries through `_authorized`, which wasn't built here.
+- **The printed/PDF patient report (`patient_report_screen.dart`) only embeds photos/radiographs
+  that exist as a local file on the device generating the report.** `_pwImageWidget` already
+  guarded on `file.existsSync()` before this change, so a clinic-system file reference (uploaded
+  from a different device) just renders as an empty placeholder box in the PDF — no crash, but
+  no image either. Fetching those bytes over HTTP before embedding would fix it; not built here,
+  since the report generator is synchronous and out of this pass's scope (patient photos/
+  radiographs' upload/display, not printing).
+- **Only patient photos/radiographs upload to clinic-system.** A user's `profileImage`, a
+  cosmetic session's before/after images, and a pharmacy drug's `imagePath` are all still local-
+  device-only paths (see `clinic-system/README.md`'s "القادم" section) — deliberately out of
+  scope for this pass; `PatientFileService`/`PatientFileStorage` on the server are written
+  generically enough to extend to them later without redesigning anything.
 - **`PermissionProvider`'s own background session-refresh (`initialize()`/`reAuthenticate()`)
   still calls Firebase's `cloudLogin`.** This is a *different* code path from the login screen —
   a silent revalidation attempt on app relaunch — and was deliberately left alone rather than

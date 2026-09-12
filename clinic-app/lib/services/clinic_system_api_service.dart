@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
@@ -1534,4 +1535,62 @@ class ClinicSystemApiService {
   static String serverRoleNameToDartName(String serverRoleName) => kDartRoleNameToServerRoleName.entries
       .firstWhere((e) => e.value == serverRoleName, orElse: () => MapEntry(serverRoleName.toLowerCase(), serverRoleName))
       .key;
+
+  // --- Patient files (photos/radiographs) ---
+  //
+  // Unlike every other resource here, uploads are multipart, not JSON, and downloads return raw
+  // bytes rather than a `{success,...}` envelope — so these don't go through `_decode`/
+  // `_authorized`'s JSON assumptions the same way; see each method's own handling below.
+
+  Future<List<Map<String, dynamic>>> listPatientFiles({required String clinicId, required String patientId}) {
+    return _authorized(() async {
+      final response = await http.get(
+        _uri('/api/v1/clinics/$clinicId/patients/$patientId/files'),
+        headers: _authHeaders,
+      );
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  /// [kind] is `"photo"` or `"radiograph"`, matching the server's own `PatientFile.kind`.
+  /// Returns the created `PatientFileResponse` map — the `url` field is a path relative to this
+  /// server, resolved via [absoluteFileUrl] wherever it's rendered (e.g. `Image.network`).
+  Future<Map<String, dynamic>> uploadPatientFile({
+    required String clinicId,
+    required String patientId,
+    required String kind,
+    required File file,
+  }) {
+    return _authorized(() async {
+      final request = http.MultipartRequest(
+        'POST',
+        _uri('/api/v1/clinics/$clinicId/patients/$patientId/files?kind=$kind'),
+      );
+      request.headers.addAll(fileAuthHeaders);
+      request.files.add(await http.MultipartFile.fromPath('file', file.path));
+      final streamedResponse = await request.send();
+      final response = await http.Response.fromStream(streamedResponse);
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deletePatientFile({required String clinicId, required String fileId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/files/$fileId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  /// Resolves a `PatientFileResponse.url` (a path relative to this server, e.g.
+  /// `/api/v1/clinics/c1/files/f1`) into an absolute URL for `Image.network`/`http.get`.
+  String absoluteFileUrl(String relativeUrl) => _uri(relativeUrl).toString();
+
+  /// Headers for fetching a file's bytes directly (`Image.network(..., headers: ...)`), i.e.
+  /// [_authHeaders] without the JSON `Content-Type` that doesn't belong on a GET/multipart POST.
+  Map<String, String> get fileAuthHeaders => {if (_accessToken != null) 'Authorization': 'Bearer $_accessToken'};
+
+  /// True when a patient's `imagePaths`/`radiographPaths` entry is a clinic-system file
+  /// reference (`uploadPatientFile`'s returned `url`) rather than a path on local device
+  /// storage — callers use this to pick `Image.network` vs `Image.file`.
+  static bool isRemoteFileRef(String path) => path.startsWith('/api/v1/') || path.startsWith('http://') || path.startsWith('https://');
 }

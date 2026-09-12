@@ -68,6 +68,31 @@ import '../models/ticket_template.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../utils/pdf_utils.dart';
+import '../services/clinic_system_api_service.dart';
+
+/// Renders a patient photo/radiograph whether [path] is still only on local device storage or
+/// has been uploaded to clinic-system (see `PatientProvider._uploadToServer`) — the one place
+/// that distinction should matter, since every other call site just has a path string.
+Widget _patientFileImage(
+  String path, {
+  BoxFit? fit,
+  double? width,
+  double? height,
+  Widget Function(BuildContext, Object, StackTrace?)? errorBuilder,
+}) {
+  if (ClinicSystemApiService.isRemoteFileRef(path)) {
+    final api = ClinicSystemApiService();
+    return Image.network(
+      api.absoluteFileUrl(path),
+      fit: fit,
+      width: width,
+      height: height,
+      headers: api.fileAuthHeaders,
+      errorBuilder: errorBuilder,
+    );
+  }
+  return Image.file(File(path), fit: fit, width: width, height: height, errorBuilder: errorBuilder);
+}
 
 class PatientDetailsScreen extends StatefulWidget {
   final String patientId;
@@ -1023,8 +1048,8 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                                 : null,
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(isSelected ? 4 : 8),
-                              child: Image.file(
-                                File(path),
+                              child: _patientFileImage(
+                                path,
                                 fit: BoxFit.cover,
                                 width: double.infinity,
                                 height: double.infinity,
@@ -2323,8 +2348,8 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         child: const Center(child: Icon(Icons.folder_zip, color: Colors.orange, size: 48)),
       );
     }
-    return Image.file(
-      File(path),
+    return _patientFileImage(
+      path,
       fit: BoxFit.cover,
       width: double.infinity,
       height: double.infinity,
@@ -2354,7 +2379,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
       builder: (context) => Dialog(
         child: Stack(
           children: [
-            Image.file(File(path)),
+            _patientFileImage(path),
             Positioned(
               right: 0,
               child: IconButton(
@@ -3792,7 +3817,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 16.0),
                     child: InteractiveViewer(
-                      child: Image.file(File(matchingRadiographs[index])),
+                      child: _patientFileImage(matchingRadiographs[index]),
                     ),
                   );
                 },
