@@ -4,6 +4,7 @@ import com.clinicsystem.core.error.AppException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
 class PatientServiceTest {
@@ -41,6 +42,27 @@ class PatientServiceTest {
         assertEquals(patient.id, updated.id)
         assertEquals(patient.clinicId, updated.clinicId)
         assertEquals(patient.createdAt, updated.createdAt)
+    }
+
+    @Test
+    fun `createPatient accepts a client-supplied id for offline-first clients`() = runTest {
+        val service = newService()
+
+        val patient = service.createPatient(clinicId = "c1", name = "Sam", age = "40", sex = "male", createdById = null, id = "client-uuid-1")
+
+        assertEquals("client-uuid-1", patient.id)
+        assertEquals(patient, service.getPatient("client-uuid-1"))
+    }
+
+    @Test
+    fun `createPatient rejects a client-supplied id that is already in use`() = runTest {
+        val service = newService()
+        service.createPatient(clinicId = "c1", name = "Sam", age = "40", sex = "male", createdById = null, id = "dup-id")
+
+        val error = assertFailsWith<AppException.Conflict> {
+            service.createPatient(clinicId = "c1", name = "Other", age = "20", sex = "female", createdById = null, id = "dup-id")
+        }
+        assertTrue(error.code == "PATIENT_ID_TAKEN")
     }
 
     @Test

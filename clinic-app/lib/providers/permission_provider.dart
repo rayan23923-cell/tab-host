@@ -1,0 +1,553 @@
+import 'dart:convert';
+import '../utils/permission_constants.dart';
+import 'package:flutter/foundation.dart';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:path_provider/path_provider.dart';
+import '../models/clinic_user.dart';
+import '../models/clinic.dart';
+import '../services/firestore_service.dart';
+import '../services/auth_service.dart';
+import '../services/firebase_sync_service.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'dart:async';
+
+enum UserRole { admin, doctor, reception, accountant, pharmacist, laboratory, cosmetic, xrayTechnician, dentist }
+
+class PermissionProvider with ChangeNotifier {
+  ClinicUser? _currentUser;
+  List<ClinicUser> _users = [];
+  Map<UserRole, List<String>> _roleTemplates = {};
+  Clinic? _currentClinic;
+  Clinic? _controlledClinic;
+  String? _originalClinicId;
+  List<ClinicUser> _savedUsers = [];
+  
+  ClinicUser? get currentUser => _currentUser;
+  List<ClinicUser> get users => _users;
+  Map<UserRole, List<String>> get roleTemplates => _roleTemplates;
+  Clinic? get currentClinic => _currentClinic;
+  Clinic? get controlledClinic => _controlledClinic;
+  List<ClinicUser> get savedUsers => _savedUsers;
+  
+  bool _isSyncing = false;
+  bool _hasLocalChanges = false;
+  bool _isInitialized = false;
+  bool _isInitializing = false;
+  String? _authError;
+  
+  bool get isSyncing => _isSyncing;
+  bool get hasLocalChanges => _hasLocalChanges;
+  bool get isInitialized => _isInitialized;
+  String? get authError => _authError;
+  
+  bool get isCloudAuthenticated => FirebaseAuth.instance.currentUser != null;
+
+  final FirebaseSyncService _firebaseSync = FirebaseSyncService();
+  StreamSubscription? _cloudSub;
+
+  bool get isClinicActive => _currentClinic?.isActive ?? true;
+  
+  bool get canModifyData {
+    if (_currentUser == null) return false;
+    if (_currentUser!.isSuperAdmin) return _controlledClinic != null;
+    return isClinicActive;
+  }
+
+  static List<String> get allFeatures {
+    final Set<String> perms = {};
+    for (var group in kPermissionGroups) {
+      perms.addAll(group.allPermissions);
+    }
+    return perms.toList();
+  }
+
+  PermissionProvider() {}
+
+  Future<void> initialize() async {
+    if (_isInitialized || _isInitializing) return;
+    _isInitializing = true;
+    try {
+      debugPrint('PermissionProvider: Initializing (Recovered Step 1)...');
+      await _loadData();
+      debugPrint('PermissionProvider: _loadData finished. Current user: ${_currentUser?.id}');
+      if (_currentUser != null) {
+        debugPrint('PermissionProvider: Checking Firebase Auth session...');
+        final auth = AuthService();
+        final firebaseUser = FirebaseAuth.instance.currentUser;
+        if (firebaseUser == null) {
+          debugPrint('PermissionProvider: No Firebase session. Attempting cloudLogin for ${_currentUser!.username}');
+          if (await auth.isConnected()) {
+             debugPrint('PermissionProvider: Online. Starting cloudLogin...');
+            final credential = await auth.cloudLogin(
+              _currentUser!.username, _currentUser!.password, 
+              targetEmail: _currentUser!.email.isNotEmpty ? _currentUser!.email : null
+            ).timeout(const Duration(seconds: 45), onTimeout: () {
+              debugPrint('PermissionProvider: cloudLogin timeout (45s reached)');
+              return null;
+            });
+            if (credential?.user != null) {
+              final uid = credential!.user!.uid;
+              await credential.user!.getIdToken(true);
+              if (_currentUser!.id != uid) await updateUserId(_currentUser!.id, uid);
+              // Ensure profile exists for all users
+              if (_currentUser!.id.isNotEmpty) await FirestoreService().ensureProfileExists(_currentUser!);
+              debugPrint('PermissionProvider: Cloud login successful');
+            } else {
+              debugPrint('PermissionProvider: Cloud login yielded no user (possibly error occurred)');
+            }
+          } else {
+            debugPrint('PermissionProvider: Offline, skipping cloudLogin');
+          }
+        } else {
+          debugPrint('PermissionProvider: Found existing Firebase session: ${firebaseUser.uid}');
+          try {
+            await firebaseUser.getIdToken(true);
+          } catch (e) {
+            debugPrint('PermissionProvider: Failed to refresh token: $e. Retrying cloudLogin...');
+            await auth.cloudLogin(
+              _currentUser!.username, _currentUser!.password, 
+              targetEmail: _currentUser!.email.isNotEmpty ? _currentUser!.email : null
+            );
+          }
+          if (_currentUser!.id != firebaseUser.uid) await updateUserId(_currentUser!.id, firebaseUser.uid);
+          // Ensure profile exists for all users to satisfy security rules (e.g. check clinicId)
+          if (_currentUser!.id.isNotEmpty) {
+            await FirestoreService().ensureProfileExists(_currentUser!);
+          }
+        }
+      }
+      debugPrint('PermissionProvider: Initializing cloud listener...');
+      _initCloudListener();
+      _isInitialized = true;
+      debugPrint('PermissionProvider: Initialized successfully');
+    } catch (e) {
+      debugPrint('PermissionProvider Init Error: $e');
+      _authError = e.toString();
+    } finally {
+      _isInitializing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<bool> reAuthenticate() async {
+    if (_currentUser == null) return false;
+    _isInitializing = true;
+    _authError = null;
+    notifyListeners();
+    
+    try {
+      final auth = AuthService();
+      final credential = await auth.cloudLogin(
+        _currentUser!.username, _currentUser!.password, 
+        targetEmail: _currentUser!.email.isNotEmpty ? _currentUser!.email : null
+      );
+      
+      if (credential?.user != null) {
+        await credential!.user!.getIdToken(true);
+        if (_currentUser!.id != credential.user!.uid) {
+          await updateUserId(_currentUser!.id, credential.user!.uid);
+        }
+        await FirestoreService().ensureProfileExists(_currentUser!);
+        _authError = null;
+        notifyListeners();
+        return true;
+      }
+    } catch (e) {
+      _authError = e.toString();
+      debugPrint('PermissionProvider: Re-auth failed: $e');
+    } finally {
+      _isInitializing = false;
+      notifyListeners();
+    }
+    return false;
+  }
+
+  // Placeholder for missing methods to keep file valid while incrementally building
+  void _initCloudListener() {
+    _cloudSub = _firebaseSync.getCollectionStream('users').listen((data) {
+      if (data.isNotEmpty) {
+        bool changed = false;
+        for (var item in data) {
+           final cloudUser = ClinicUser.fromMap(item);
+           final index = _users.indexWhere((u) => u.id == cloudUser.id);
+           if (index == -1) {
+             _users.add(cloudUser);
+             changed = true;
+           } else {
+             if (_users[index].toMap().toString() != cloudUser.toMap().toString()) {
+               _users[index] = cloudUser;
+               changed = true;
+             }
+           }
+        }
+        
+        if (changed) {
+          _saveUsers();
+          _updateSavedUsersFromList();
+          notifyListeners();
+        }
+      }
+    });
+  }
+
+  void _updateSavedUsersFromList() {
+    bool changed = false;
+    for (int i = 0; i < _savedUsers.length; i++) {
+      final updated = _users.cast<ClinicUser?>().firstWhere((u) => u?.id == _savedUsers[i].id, orElse: () => null);
+      if (updated != null && _savedUsers[i].toMap().toString() != updated.toMap().toString()) {
+        _savedUsers[i] = updated; changed = true;
+      }
+    }
+    if (changed) _saveSavedUserSessions();
+  }
+
+  Future<void> _loadData() async {
+    final prefs = await SharedPreferences.getInstance();
+    await _loadRoleTemplates();
+    final lastClinicId = prefs.getString('last_clinic_id') ?? 'main_clinic';
+    
+    // Backward compatibility for saved user sessions
+    String? savedJson = prefs.getString('saved_user_sessions_$lastClinicId');
+    if (savedJson == null) {
+      // Try old key if new key doesn't exist
+      savedJson = prefs.getString('saved_user_sessions');
+      if (savedJson != null) {
+        debugPrint('PermissionProvider: Migrated saved sessions to $lastClinicId');
+        await prefs.setString('saved_user_sessions_$lastClinicId', savedJson);
+      }
+    }
+    if (savedJson != null) {
+      _savedUsers = (jsonDecode(savedJson) as List).map((u) => ClinicUser.fromMap(u)).toList();
+    }
+    
+    // Backward compatibility for clinic users
+    String? usersJson = prefs.getString('clinic_users_$lastClinicId');
+    if (usersJson == null) {
+      usersJson = prefs.getString('clinic_users');
+      if (usersJson != null) {
+        debugPrint('PermissionProvider: Migrated clinic users to $lastClinicId');
+        await prefs.setString('clinic_users_$lastClinicId', usersJson);
+      }
+    }
+    if (usersJson != null) {
+      _users = (jsonDecode(usersJson) as List).map((u) => ClinicUser.fromMap(u)).toList();
+    }
+    
+    // Core Admin logic
+    if (_users.indexWhere((u) => u.isSuperAdmin) == -1) {
+      _users.add(ClinicUser(
+        id: 'superadmin_id', 
+        username: 'superadmin', 
+        email: 'master.superadmin@azo-clinic.com', 
+        password: 'superpassword', 
+        defaultRole: UserRole.admin, 
+        permissions: List.from(allFeatures), 
+        isSuperAdmin: true
+      ));
+      await _saveUsers();
+    }
+    
+    _users.removeWhere((u) => u.username == 'admin' && (u.password == 'admin' || u.password == '79133133'));
+    
+    bool changed = false;
+    for (int i = 0; i < _users.length; i++) {
+        if (_users[i].defaultRole == UserRole.admin && _users[i].permissions.length != allFeatures.length) {
+            _users[i] = _users[i].copyWith(permissions: List.from(allFeatures));
+            changed = true;
+        }
+        if (_users[i].defaultRole == UserRole.doctor || _users[i].defaultRole == UserRole.dentist) {
+            if (!_users[i].permissions.contains('patients_view_all')) {
+                _users[i].permissions.add('patients_view_all');
+                changed = true;
+            }
+            if (_users[i].permissions.contains('stock')) { _users[i].permissions.remove('stock'); changed = true; }
+            if (_users[i].permissions.contains('services')) { _users[i].permissions.remove('services'); changed = true; }
+        }
+    }
+    if (changed) await _saveUsers();
+
+    final lastId = prefs.getString('last_user_id');
+    if (lastId != null) {
+      _currentUser = _users.cast<ClinicUser?>().firstWhere((u) => u?.id == lastId, orElse: () => null);
+    }
+    notifyListeners();
+  }
+
+  Future<void> _saveUsers() async {
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('clinic_users_$clinicId', jsonEncode(_users.map((u) => u.toMap()).toList()));
+  }
+
+  Future<void> setCurrentUser(ClinicUser user) async {
+    ClinicUser u = user.defaultRole == UserRole.admin ? user.copyWith(permissions: List.from(allFeatures)) : user;
+    _currentUser = u;
+    _controlledClinic = null;
+    _originalClinicId = null;
+    final idx = _users.indexWhere((usr) => usr.id == u.id);
+    if (idx == -1) _users.add(u); else _users[idx] = u;
+    await _saveUsers();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('last_user_id', u.id);
+    await prefs.setString('last_clinic_id', u.clinicId);
+    if (u.language.isNotEmpty) await prefs.setString('language_code', u.language);
+    await _loadClinicStatus(u.clinicId);
+    syncUserGlobally(u);
+    _firebaseSync.syncData('users', u.id, u.toMap());
+    await saveUserSession(u);
+    notifyListeners();
+  }
+
+  Future<void> saveUserSession(ClinicUser user) async {
+    _savedUsers.removeWhere((u) => u.id == user.id);
+    _savedUsers.insert(0, user);
+    if (_savedUsers.length > 5) _savedUsers = _savedUsers.sublist(0, 5);
+    await _saveSavedUserSessions();
+    notifyListeners();
+  }
+
+  Future<void> _saveSavedUserSessions() async {
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('saved_user_sessions_$clinicId', jsonEncode(_savedUsers.map((u) => u.toMap()).toList()));
+  }
+
+  Future<void> forgetUserSession(String userId) async {
+    _savedUsers.removeWhere((u) => u.id == userId);
+    await _saveSavedUserSessions();
+    notifyListeners();
+  }
+  
+  Future<void> _loadClinicStatus(String cid) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cJson = prefs.getString('clinics');
+      if (cJson != null) {
+        final List clinics = (jsonDecode(cJson) as List).map((c) => Clinic.fromMap(c)).toList();
+        _currentClinic = clinics.cast<Clinic?>().firstWhere((c) => c?.id == cid, orElse: () => null);
+      }
+    } catch (_) {}
+  }
+
+  void enterClinic(Clinic clinic) {
+    if (_currentUser == null) return;
+    if (_originalClinicId == null) _originalClinicId = _currentUser!.clinicId;
+    _controlledClinic = clinic;
+    _currentClinic = clinic;
+    _currentUser = _currentUser!.copyWith(clinicId: clinic.id, defaultRole: UserRole.admin, permissions: List.from(allFeatures));
+    notifyListeners();
+  }
+
+  Future<void> exitClinic() async {
+    if (_originalClinicId != null && _currentUser?.isSuperAdmin == true) {
+      _currentUser = _currentUser!.copyWith(clinicId: _originalClinicId);
+      await _loadClinicStatus(_originalClinicId!);
+      _originalClinicId = null;
+    }
+    _controlledClinic = null;
+    notifyListeners();
+  }
+
+  Future<String> syncWithCloudBidirectional() async {
+    _isSyncing = true;
+    notifyListeners();
+    int pulled = 0; int pushed = 0;
+    try {
+      final cloudData = await _firebaseSync.fetchCollection('users');
+      if (cloudData == null) {
+        _isSyncing = false; notifyListeners();
+        return 'Sync Error: Connection/Permission Failure';
+      }
+      final Set<String> cloudIds = {};
+      for (var item in cloudData) {
+         final cloudUser = ClinicUser.fromMap(item);
+         cloudIds.add(cloudUser.id);
+         final index = _users.indexWhere((u) => u.id == cloudUser.id);
+         if (index == -1) { _users.add(cloudUser); pulled++; } else { _users[index] = cloudUser; }
+      }
+      await _saveUsers();
+      for (var u in _users) {
+        if (!cloudIds.contains(u.id)) {
+          await _firebaseSync.syncData('users', u.id, u.toMap());
+          pushed++;
+        }
+      }
+    } catch (e) {
+      _isSyncing = false; notifyListeners();
+      return 'Sync Error: $e';
+    }
+    _isSyncing = false; notifyListeners();
+    return 'Users Synced: pulled $pulled, pushed $pushed';
+  }
+
+  Future<void> syncUserGlobally(ClinicUser user, [dynamic router]) async {
+    try { if (await AuthService().isConnected()) await FirestoreService().saveUserProfile(user); } catch (_) {}
+    if (router?.isConnected == true) try { await syncWithRemote(router); } catch (_) {}
+    else _hasLocalChanges = true;
+  }
+
+  Future<void> addUser(ClinicUser user) async {
+    ClinicUser u = user.defaultRole == UserRole.admin ? user.copyWith(permissions: List.from(allFeatures)) : user;
+    _users.add(u); _hasLocalChanges = true; await _saveUsers();
+    await _firebaseSync.syncData('users', u.id, u.toMap());
+    notifyListeners();
+  }
+
+  Future<void> updateUser(ClinicUser user) async {
+    final idx = _users.indexWhere((u) => u.id == user.id);
+    if (idx == -1) return;
+    final oldEmail = _users[idx].email;
+    ClinicUser u = user.defaultRole == UserRole.admin ? user.copyWith(permissions: List.from(allFeatures)) : user;
+    _users[idx] = u;
+    if (_currentUser?.id == u.id) _currentUser = u;
+    _hasLocalChanges = true; await _saveUsers();
+    await _firebaseSync.syncData('users', u.id, u.toMap());
+    if (oldEmail != u.email && u.email.contains('@')) {
+      final auth = AuthService();
+      if (auth.currentUser?.uid == u.id) {
+        try { await auth.updateEmail(u.email); } catch (_) {}
+      }
+    }
+    notifyListeners();
+  }
+
+  ClinicUser? findUserByUsernameOrEmail(String identifier) {
+    try {
+      return _users.firstWhere((u) => u.username.toLowerCase() == identifier.toLowerCase() || u.email.toLowerCase() == identifier.toLowerCase());
+    } catch (_) { return null; }
+  }
+
+  Future<void> deleteUser(String id) async {
+    _users.removeWhere((u) => u.id == id);
+    if (_currentUser?.id == id && _users.isNotEmpty) _currentUser = _users.first;
+    _hasLocalChanges = true;
+    await _saveUsers();
+    _firebaseSync.deleteData('users', id);
+    notifyListeners();
+  }
+
+  Future<void> updateProfileImage(String userId, String imageId) async {
+    final index = _users.indexWhere((u) => u.id == userId);
+    if (index != -1) {
+      final updatedUser = _users[index].copyWith(profileImage: imageId);
+      _users[index] = updatedUser;
+      if (_currentUser?.id == userId) _currentUser = updatedUser;
+      await _saveUsers();
+      _firebaseSync.syncData('users', userId, updatedUser.toMap());
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateUserId(String oldId, String newId) async {
+    final idx = _users.indexWhere((u) => u.id == oldId);
+    if (idx != -1) {
+      _users[idx] = _users[idx].copyWith(id: newId);
+      if (_currentUser?.id == oldId) {
+        _currentUser = _users[idx];
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('last_user_id', newId);
+      }
+      await _saveUsers();
+      await _firebaseSync.syncData('users', newId, _users[idx].toMap());
+      if (oldId != newId && oldId.length > 5) await _firebaseSync.deleteData('users', oldId);
+    }
+    notifyListeners();
+  }
+
+  bool canAccess(String feature) {
+    if (_currentUser == null) return false;
+    if (_currentUser!.defaultRole == UserRole.admin || _currentUser!.permissions.contains('admin')) return true;
+    return _currentUser!.permissions.contains(feature);
+  }
+
+  Future<void> syncWithRemote(dynamic router) async {
+    if (router?.isConnected != true) return;
+    _isSyncing = true; notifyListeners();
+    try {
+      if (_hasLocalChanges) {
+        final f = File('${(await getTemporaryDirectory()).path}/local_users.json');
+        await f.writeAsString(jsonEncode(_users.map((u) => u.toMap()).toList()));
+        if (await router.uploadFileToPath(f, 'clinic/users.json')) _hasLocalChanges = false;
+      } else {
+        final rf = await router.downloadFile('clinic/users.json', 'remote_users.json');
+        if (rf != null && await rf.exists()) {
+          final List remotes = (jsonDecode(await rf.readAsString()) as List).map((u) => ClinicUser.fromMap(u)).toList();
+          _mergeUsers(remotes.cast<ClinicUser>());
+          await _saveUsers();
+        }
+      }
+    } catch (_) {} finally { _isSyncing = false; notifyListeners(); }
+  }
+
+  void _mergeUsers(List<ClinicUser> remoteUsers) {
+    for (var remote in remoteUsers) {
+      final index = _users.indexWhere((u) => u.id == remote.id);
+      if (index == -1) { _users.add(remote); } 
+      else { _users[index] = _users[index].copyWith(username: remote.username, password: remote.password, defaultRole: remote.defaultRole, permissions: remote.permissions, settings: remote.settings, language: remote.language, profileImage: remote.profileImage, preferences: remote.preferences); }
+    }
+    if (_currentUser != null) {
+      final stillExists = _users.any((u) => u.id == _currentUser!.id);
+      if (!stillExists && _users.isNotEmpty) { _currentUser = _users.first; } 
+      else if (stillExists) { _currentUser = _users.firstWhere((u) => u.id == _currentUser!.id); }
+    }
+  }
+
+  Future<void> _loadRoleTemplates() async {
+    final prefs = await SharedPreferences.getInstance();
+    final tJson = prefs.getString('role_templates');
+    if (tJson != null) {
+      final decoded = jsonDecode(tJson) as Map;
+      _roleTemplates = decoded.map((k, v) => MapEntry(UserRole.values[int.parse(k.toString())], List<String>.from(v)));
+    }
+    if (_roleTemplates.isEmpty || _areTemplatesOutdated()) {
+       _roleTemplates = {
+          UserRole.admin: List.from(allFeatures),
+          UserRole.doctor: ['patients', 'patients_view_all', 'prescription', 'history', 'queue', 'catalog', 'medical_conditions', 'notes', 'todo', 'appointments', 'expenses', 'logs', 'patient_tabs_basic', 'patient_tabs_anamnesis', 'patient_tabs_photos', 'patient_tabs_radiographs', 'patient_tabs_dental_chart', 'patient_tabs_oral_exam', 'patient_tabs_treatment_plan', 'patient_tabs_prescription', 'patient_tabs_ratings', 'patient_tabs_follow_ups', 'patient_tabs_costs', 'patient_tabs_xray', 'laboratory_view', 'cosmetic_view', 'patients_list', 'lab_tabs_requests', 'lab_tabs_catalog', 'lab_tabs_groups', 'lab_tabs_offers', 'lab_tabs_calculators', 'xray_tabs_catalog', 'xray_tabs_pending', 'xray_tabs_completed', 'pharmacy', 'pharmacy_tabs_inventory', 'pharmacy_tabs_sales', 'pharmacy_tabs_smart_add', 'pharmacy_tabs_drug_cats', 'pharmacy_tabs_form_cats', 'pharmacy_tabs_boxes', 'pharmacy_tabs_pending', 'pharmacy_tabs_alerts', 'pharmacy_tabs_history', 'pharmacy_tabs_label', 'x_ray', 'cosmetic', 'cosmetic_create', 'cosmetic_edit', 'cosmetic_delete', 'cosmetic_tabs_laser', 'cosmetic_tabs_botox', 'cosmetic_tabs_filler', 'cosmetic_tabs_skincare', 'inventory_todo', 'dashboard_todo', 'printers', 'templates', 'system_users', 'subscription', 'printing_settings'],
+          UserRole.reception: ['patients', 'patients_list', 'queue', 'history', 'appointments', 'todo', 'notes', 'patient_tabs_basic', 'patient_tabs_follow_ups', 'lab_tabs_requests', 'xray_tabs_pending'],
+          UserRole.accountant: ['cost', 'history', 'services', 'notes', 'expenses', 'patient_tabs_costs', 'acc_tabs_incoming', 'acc_tabs_pending', 'acc_tabs_completed'],
+          UserRole.pharmacist: ['stock', 'catalog', 'patients', 'queue', 'inventory_todo'],
+          UserRole.laboratory: ['patients', 'patients_list', 'queue', 'laboratory', 'laboratory_create', 'laboratory_edit', 'laboratory_delete', 'lab_tabs_requests', 'lab_tabs_catalog', 'lab_tabs_groups', 'lab_tabs_offers', 'lab_tabs_calculators', 'patient_tabs_basic', 'patient_tabs_xray', 'laboratory_view', 'x_ray', 'logs'],
+          UserRole.cosmetic: ['patients', 'patients_list', 'queue', 'cosmetic', 'cosmetic_create', 'cosmetic_edit', 'cosmetic_delete', 'cosmetic_tabs_laser', 'cosmetic_tabs_botox', 'cosmetic_tabs_filler', 'cosmetic_tabs_skincare', 'patient_tabs_basic', 'patient_tabs_photos', 'cosmetic_view', 'logs'],
+          UserRole.xrayTechnician: ['patients', 'patients_list', 'queue', 'x_ray', 'x_ray_create', 'x_ray_edit', 'x_ray_delete', 'xray_tabs_catalog', 'xray_tabs_pending', 'xray_tabs_completed', 'patient_tabs_basic', 'patient_tabs_xray', 'logs'],
+          UserRole.dentist: ['patients', 'patients_view_all', 'prescription', 'history', 'queue', 'catalog', 'medical_conditions', 'notes', 'todo', 'appointments', 'expenses', 'logs', 'patient_tabs_basic', 'patient_tabs_anamnesis', 'patient_tabs_photos', 'patient_tabs_radiographs', 'patient_tabs_dental_chart', 'patient_tabs_oral_exam', 'patient_tabs_treatment_plan', 'patient_tabs_prescription', 'patient_tabs_ratings', 'patient_tabs_follow_ups', 'patient_tabs_costs', 'patient_tabs_xray', 'laboratory_view', 'cosmetic_view', 'patients_list', 'lab_tabs_requests', 'lab_tabs_catalog', 'lab_tabs_groups', 'lab_tabs_offers', 'lab_tabs_calculators', 'xray_tabs_catalog', 'xray_tabs_pending', 'xray_tabs_completed', 'pharmacy', 'x_ray', 'inventory_todo', 'dashboard_todo', 'printers', 'templates', 'system_users'],
+       };
+       await _saveRoleTemplates();
+    }
+  }
+
+  Future<void> _saveRoleTemplates() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('role_templates', jsonEncode(_roleTemplates.map((k, v) => MapEntry(k.index.toString(), v))));
+  }
+
+  bool _areTemplatesOutdated() {
+    final admin = _roleTemplates[UserRole.admin] ?? [];
+    if (!admin.contains('clinic_info') || !admin.contains('archived_patients')) return true;
+    if (!_roleTemplates.containsKey(UserRole.laboratory) || !_roleTemplates.containsKey(UserRole.dentist)) return true;
+    return false;
+  }
+
+  Future<void> updateRoleTemplate(UserRole role, List<String> permissions) async {
+    _roleTemplates[role] = List.from(permissions);
+    await _saveRoleTemplates();
+    notifyListeners();
+  }
+
+  List<String> getRoleNameForEnum(UserRole role) => [role.toString().split('.').last];
+  List<String> getRoleTemplate(UserRole role) => List.from(_roleTemplates[role] ?? []);
+  List<String> getDefaultPermissions(UserRole role) => getRoleTemplate(role);
+  String getRoleName() => _currentUser == null ? 'NONE' : _currentUser!.defaultRole.toString().split('.').last.toUpperCase();
+
+  Future<void> logout() async {
+    _currentUser = null; _controlledClinic = null; _originalClinicId = null;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('last_user_id');
+    try { await AuthService().signOut(); } catch (e) {}
+    notifyListeners();
+  }
+
+  @override
+  void dispose() { _cloudSub?.cancel(); super.dispose(); }
+}

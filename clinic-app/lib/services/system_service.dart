@@ -1,0 +1,64 @@
+import 'dart:io';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+class SystemService {
+  static const MethodChannel _channel = MethodChannel('com.example.mikrotik_manager/system');
+
+  Future<void> openKeyboardSettings() async {
+    if (Platform.isAndroid) {
+      try {
+        await _channel.invokeMethod('openInputSettings');
+      } catch (e) {
+        // Fallback or log
+        // print("Error opening settings: $e");
+      }
+    } else if (Platform.isWindows) {
+      // Try specific keyboard settings first, then region
+      final Uri keyboardUrl = Uri.parse('ms-settings:keyboard');
+      if (await canLaunchUrl(keyboardUrl)) {
+        await launchUrl(keyboardUrl);
+      } else {
+         final Uri regionUrl = Uri.parse('ms-settings:regionlanguage');
+         if (await canLaunchUrl(regionUrl)) {
+           await launchUrl(regionUrl);
+         }
+      }
+    }
+  }
+
+  Future<void> openInputMethodPicker() async {
+    if (Platform.isAndroid) {
+      try {
+        await _channel.invokeMethod('openInputMethodPicker');
+      } catch (e) {
+        // print("Error opening picker: $e");
+      }
+    }
+    // Windows doesn't have a direct "picker" usually invoked this way, relies on taskbar
+  }
+
+  Future<bool> isAppInstalled(String packageName) async {
+    if (Platform.isAndroid) {
+      try {
+        final result = await _channel.invokeMethod('isAppInstalled', {'packageName': packageName});
+        return result == true;
+      } catch (e) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  Future<void> openPlayStore(String packageName) async {
+    final uri = Uri.parse("market://details?id=$packageName");
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri);
+    } else {
+      final webUri = Uri.parse("https://play.google.com/store/apps/details?id=$packageName");
+      if (await canLaunchUrl(webUri)) {
+        await launchUrl(webUri);
+      }
+    }
+  }
+}

@@ -51,6 +51,7 @@ fun Route.patientRoutes(patients: PatientService, clinicUsers: ClinicUserReposit
                 age = request.age,
                 sex = request.sex,
                 createdById = caller.id,
+                id = request.id,
             )
             call.respond(HttpStatusCode.Created, patient.toResponse())
         }

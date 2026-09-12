@@ -9,6 +9,9 @@ data class CreatePatientRequest(
     val name: String,
     val age: String,
     val sex: String,
+    /** Optional: lets an offline-first client supply its own id (e.g. one already used
+     * locally) instead of getting one assigned by the server. */
+    val id: String? = null,
 )
 
 /**

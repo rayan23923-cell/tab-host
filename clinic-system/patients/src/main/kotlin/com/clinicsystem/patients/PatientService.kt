@@ -10,6 +10,12 @@ import java.time.Instant
  */
 class PatientService(private val patients: PatientRepository) {
 
+    /**
+     * @param id lets an offline-first client (e.g. one that already generated a UUID and
+     * started using it locally before the record ever reaches the server) supply its own id
+     * instead of getting one assigned — the same id must then work for every later update.
+     * Rejected with [AppException.Conflict] if already in use.
+     */
     suspend fun createPatient(
         clinicId: String,
         name: String,
@@ -17,10 +23,14 @@ class PatientService(private val patients: PatientRepository) {
         sex: String,
         createdById: String?,
         clinicalDataJson: String = "{}",
+        id: String? = null,
     ): Patient {
+        if (id != null && patients.findById(id) != null) {
+            throw AppException.Conflict(code = "PATIENT_ID_TAKEN", message = "A patient with this id already exists")
+        }
         val now = Instant.now().toString()
         val patient = Patient(
-            id = Ids.newId(),
+            id = id ?: Ids.newId(),
             clinicId = clinicId,
             name = name,
             age = age,

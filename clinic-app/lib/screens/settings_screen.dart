@@ -1,0 +1,811 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../providers/permission_provider.dart';
+import '../providers/l10n_provider.dart';
+import '../providers/clinic_provider.dart';
+import '../providers/theme_provider.dart';
+import '../providers/router_provider.dart';
+import '../providers/backup_provider.dart';
+import '../providers/patient_provider.dart';
+import '../providers/queue_provider.dart';
+import '../providers/drug_catalog_provider.dart';
+import '../providers/prescription_history_provider.dart';
+import '../providers/ticket_provider.dart';
+import '../providers/cost_provider.dart';
+import '../services/system_service.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'profile_screen.dart';
+import 'notification_settings_screen.dart';
+import '../providers/update_provider.dart';
+
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.watch<L10nProvider>();
+    final userProvider = context.watch<PermissionProvider>();
+    final routerProvider = context.watch<RouterProvider>();
+    final user = userProvider.currentUser;
+
+    if (user == null) {
+      return const Scaffold(body: Center(child: Text('Not logged in')));
+    }
+
+    return Scaffold(
+      backgroundColor: Colors.grey.shade50,
+      appBar: AppBar(
+        title: Text(l10n.translate('settings')),
+        elevation: 0,
+        backgroundColor: Colors.white,
+        foregroundColor: Colors.black,
+      ),
+      body: ListView(
+        children: [
+          const SizedBox(height: 12),
+          // Profile Header Section
+          _buildProfileHeader(context, user, l10n, userProvider),
+          
+          const SizedBox(height: 24),
+          
+          _buildSettingsGroup(context, l10n.translate('general'), [
+            if (userProvider.canAccess('printers'))
+            _buildSettingItem(
+              context,
+              l10n.translate('printers'),
+              Icons.print_outlined,
+              '/printer',
+              color: Colors.blue,
+            ),
+            if (userProvider.canAccess('designer'))
+            _buildSettingItem(
+              context,
+              l10n.translate('designer'),
+              Icons.design_services_outlined,
+              '/ticket_designer',
+              color: Colors.indigo,
+            ),
+            if (userProvider.canAccess('templates'))
+            _buildSettingItem(
+              context,
+              l10n.translate('templates'),
+              Icons.list_alt_outlined,
+              '/templates',
+              color: Colors.deepPurple,
+            ),
+            if (userProvider.canAccess('system_users'))
+            _buildSettingItem(
+              context,
+              l10n.translate('system_users'),
+              Icons.admin_panel_settings_outlined,
+              '/system_users',
+              color: Colors.brown,
+            ),
+            if (userProvider.canAccess('archived_patients'))
+            _buildSettingItem(
+              context,
+              l10n.translate('archived_patients'),
+              Icons.archive_outlined,
+              '/archived_patients',
+              color: Colors.orange.shade700,
+            ),
+          ]),
+
+          _buildSettingsGroup(context, l10n.translate('connectivity'), [
+            if (routerProvider.isConnected && userProvider.canAccess('hotspot'))
+              _buildSettingItem(
+                context,
+                l10n.translate('hotspot'),
+                Icons.wifi_tethering_outlined,
+                '/hotspot_users',
+                color: Colors.red,
+              ),
+            _buildSettingItem(
+              context,
+              l10n.translate('keyboard'),
+              Icons.keyboard_outlined,
+              null,
+              color: Colors.blueGrey.shade800,
+              onTap: () => _showKeyboardOptions(context),
+            ),
+          ]),
+
+          _buildSettingsGroup(context, l10n.translate('management'), [
+            if (userProvider.canAccess('catalog_settings'))
+            _buildSettingItem(
+              context,
+              l10n.translate('catalog'),
+              Icons.book_outlined,
+              '/catalog',
+              color: Colors.green,
+            ),
+            if (userProvider.canAccess('conditions_settings'))
+            _buildSettingItem(
+              context,
+              l10n.translate('medical_conditions'),
+              Icons.health_and_safety_outlined,
+              '/medical_conditions',
+              color: Colors.redAccent,
+            ),
+            if (userProvider.canAccess('services'))
+            _buildSettingItem(
+              context,
+              l10n.translate('services'),
+              Icons.price_change_outlined,
+              '/services',
+              color: Colors.teal.shade800,
+            ),
+          ]),
+
+          _buildSettingsGroup(context, l10n.translate('subscription_and_printing'), [
+            if (userProvider.canAccess('subscription'))
+            _buildSettingItem(context, l10n.translate('subscription'), Icons.subscriptions, null),
+            if (userProvider.canAccess('printing_settings'))
+            _buildSettingItem(context, l10n.translate('printing_settings'), Icons.print_rounded, '/printing_settings'),
+          ]),
+
+          _buildSettingsGroup(context, l10n.translate('system_audio'), [
+             if (userProvider.canAccess('tv_setup'))
+             _buildSettingItem(
+              context,
+              l10n.translate('tv_setup_short'),
+              Icons.tv_outlined,
+              '/tv_setup',
+              color: Colors.blue.shade800,
+            ),
+            if (userProvider.canAccess('logs'))
+            _buildSettingItem(
+              context,
+              l10n.translate('logs'),
+              Icons.history_edu_outlined,
+              '/logs',
+              color: Colors.blueGrey,
+            ),
+            if (userProvider.canAccess('backup'))
+            _buildSettingItem(
+              context,
+              l10n.translate('backup'),
+              Icons.backup_outlined,
+              null,
+              color: Colors.blueGrey.shade600,
+              onTap: () => _showBackupDialog(context, l10n),
+            ),
+            _buildSettingItem(
+              context,
+              l10n.translate('theme'),
+              Icons.palette_outlined,
+              null,
+              color: Colors.purple,
+              onTap: () => _showThemeDialog(context, l10n),
+            ),
+            _buildSettingItem(
+              context,
+              l10n.translate('notification_settings'),
+              Icons.notifications_active_outlined,
+              null,
+              color: Colors.orange.shade800,
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (context) => const NotificationSettingsScreen()),
+              ),
+            ),
+            if (userProvider.canAccess('system_settings'))
+            _buildSettingItem(
+              context,
+              l10n.translate('system_settings'),
+              Icons.settings_applications_outlined,
+              null,
+              color: Colors.blueGrey,
+              onTap: () => _showSystemSettingsDialog(context, l10n),
+            ),
+          ]),
+          
+          _buildSettingsGroup(context, 'App Version & Updates', [
+            Consumer<UpdateProvider>(
+              builder: (context, update, child) {
+                return ListTile(
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: (update.hasUpdate ? Colors.red : Colors.blue).withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(
+                      update.hasUpdate ? Icons.system_update_alt : Icons.info_outline, 
+                      color: update.hasUpdate ? Colors.red : Colors.blue, 
+                      size: 22
+                    ),
+                  ),
+                  title: Text(
+                    update.hasUpdate 
+                      ? 'New Update Available: ${update.availableUpdate?.version}' 
+                      : 'App Version: ${update.currentVersion?.version ?? 'Unknown'}',
+                    style: TextStyle(
+                      fontSize: 15, 
+                      fontWeight: update.hasUpdate ? FontWeight.bold : FontWeight.normal
+                    ),
+                  ),
+                  subtitle: Text(
+                    update.status == UpdateStatus.downloading 
+                      ? 'Downloading: ${(update.downloadProgress * 100).toInt()}%'
+                      : update.status == UpdateStatus.downloaded
+                        ? 'Update downloaded, ready to install'
+                        : update.hasUpdate 
+                          ? 'Tap to see what\'s new' 
+                          : (update.status == UpdateStatus.checking ? 'Checking for updates...' : 'Your app is up to date'),
+                    style: TextStyle(
+                      fontSize: 12, 
+                      color: (update.hasUpdate || update.status == UpdateStatus.downloading) ? Colors.red.shade700 : Colors.grey
+                    ),
+                  ),
+                  trailing: (update.status == UpdateStatus.checking || update.status == UpdateStatus.installing)
+                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                    : update.status == UpdateStatus.downloading
+                      ? SizedBox(width: 24, height: 24, child: CircularProgressIndicator(value: update.downloadProgress, strokeWidth: 2))
+                      : const Icon(Icons.chevron_right, size: 20, color: Colors.grey),
+                  onTap: () {
+                    if (update.hasUpdate) {
+                      _showUpdateDetailsDialog(context, update);
+                    } else {
+                      update.checkForUpdate();
+                    }
+                  },
+                );
+              },
+            ),
+          ]),
+
+          const SizedBox(height: 32),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: OutlinedButton.icon(
+              onPressed: () => userProvider.logout().then((_) => Navigator.of(context).pushReplacementNamed('/login')),
+              icon: const Icon(Icons.logout),
+              label: Text(l10n.translate('logout')),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.red,
+                side: const BorderSide(color: Colors.red),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 48),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProfileHeader(BuildContext context, dynamic user, L10nProvider l10n, PermissionProvider userProvider) {
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.all(16),
+      child: InkWell(
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const ProfileScreen())),
+        child: Row(
+          children: [
+            CircleAvatar(
+              radius: 35,
+              backgroundColor: Colors.blue.shade50,
+              child: ClipOval(
+                child: user.profileImage != null
+                    ? CachedNetworkImage(
+                        imageUrl: 'https://drive.google.com/uc?id=${user.profileImage}&export=download',
+                        width: 70,
+                        height: 70,
+                        fit: BoxFit.cover,
+                        errorWidget: (ctx, url, err) => const Icon(Icons.person, size: 35, color: Colors.blue),
+                        placeholder: (ctx, url) => const CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.person, size: 35, color: Colors.blue),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    user.username,
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                  ),
+                  Text(
+                    userProvider.getRoleName(),
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: Colors.grey),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSettingsGroup(BuildContext context, String title, List<Widget> items) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: 14, // Slightly increased for readability
+              fontWeight: FontWeight.bold,
+              color: Colors.grey.shade700, // Darker for better contrast
+            ),
+          ),
+        ),
+        Container(
+          color: Colors.white,
+          child: Column(children: items),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSettingItem(
+    BuildContext context,
+    String title,
+    IconData icon,
+    String? route, {
+    Color? color,
+    VoidCallback? onTap,
+  }) {
+    return ListTile(
+      leading: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: (color ?? Colors.blue).withOpacity(0.1),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Icon(icon, color: color ?? Colors.blue, size: 22),
+      ),
+      title: Text(
+        title,
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.normal),
+      ),
+      trailing: const Icon(Icons.chevron_right, size: 20, color: Colors.grey),
+      onTap: onTap ?? () {
+        if (route != null) {
+          Navigator.pushNamed(context, route);
+        }
+      },
+    );
+  }
+
+  void _showKeyboardOptions(BuildContext context) async {
+    const gboardPackage = 'com.google.android.inputmethod.latin';
+    final isGboardInstalled = await SystemService().isAppInstalled(gboardPackage);
+
+    if (!context.mounted) return;
+
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!isGboardInstalled && Theme.of(context).platform == TargetPlatform.android)
+              ListTile(
+                leading: const Icon(Icons.download, color: Colors.red),
+                title: const Text('Install Gboard', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                subtitle: const Text('Required for Handwriting'),
+                onTap: () {
+                   Navigator.pop(ctx);
+                   SystemService().openPlayStore(gboardPackage);
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.settings),
+              title: const Text('Keyboard Settings'),
+              subtitle: const Text('Enable Gboard / Handwriting'),
+              onTap: () {
+                 Navigator.pop(ctx);
+                 SystemService().openKeyboardSettings();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.keyboard),
+              title: const Text('Switch Input Method'),
+              subtitle: const Text('Select active keyboard'),
+              onTap: () {
+                 Navigator.pop(ctx);
+                 SystemService().openInputMethodPicker();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showBackupDialog(BuildContext context, L10nProvider l10n) {
+    context.read<BackupProvider>().fetchBackups(context.read<RouterProvider>());
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${l10n.translate('backup')} / ${l10n.translate('restore')}'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(l10n.translate('backup_desc')),
+              const SizedBox(height: 12),
+              Consumer<BackupProvider>(
+                builder: (context, backup, child) {
+                  return Container(
+                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.blue.withOpacity(0.05),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.blue.withOpacity(0.2)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.cloud_queue, color: Colors.blue),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                backup.googleAccount ?? 'Google Drive: Not Connected',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                  color: backup.googleAccount != null ? Colors.blue : Colors.grey.shade700,
+                                ),
+                              ),
+                              if (backup.googleAccount == null)
+                                const Text(
+                                  'Login to enable cloud backups',
+                                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                                ),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => backup.signInGoogle(),
+                          child: Text(backup.googleAccount != null ? 'Switch' : 'Login'),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+              Consumer<BackupProvider>(
+                builder: (context, backup, child) {
+                  if (backup.isLoading) {
+                    return const Padding(
+                      padding: EdgeInsets.all(16.0),
+                      child: CircularProgressIndicator(),
+                    );
+                  }
+                  
+                  return Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: backup.availableBackups.length,
+                      separatorBuilder: (_, __) => const Divider(),
+                      itemBuilder: (context, index) {
+                        final item = backup.availableBackups[index];
+                        return ListTile(
+                          leading: Icon(
+                            item.isLocal 
+                              ? Icons.smartphone 
+                              : (item.isGoogle ? Icons.cloud_done : Icons.dns),
+                            color: item.isLocal 
+                              ? Colors.green 
+                              : (item.isGoogle ? Colors.orange : Colors.blue),
+                          ),
+                          title: Text(
+                            item.date.toString().split('.')[0],
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          subtitle: Text(item.isLocal ? l10n.translate('local') : l10n.translate('remote')),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.restore),
+                            tooltip: l10n.translate('restore'),
+                            onPressed: context.read<PermissionProvider>().canModifyData ? () => _confirmRestore(context, item, l10n) : null,
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.translate('cancel')),
+          ),
+          Consumer<BackupProvider>(
+            builder: (context, backup, child) {
+              return ElevatedButton.icon(
+                onPressed: backup.isLoading || !context.read<PermissionProvider>().canModifyData
+                  ? null 
+                  : () async {
+                      final router = context.read<RouterProvider>();
+                      final success = await backup.createBackup(router);
+                      if (ctx.mounted) {
+                        backup.fetchBackups(router);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(success 
+                              ? l10n.translate('backup_success')
+                              : l10n.translate('backup_failed')),
+                            backgroundColor: success ? Colors.green : Colors.red,
+                          ),
+                        );
+                      }
+                    },
+                icon: const Icon(Icons.save),
+                label: Text(l10n.translate('save')),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmRestore(BuildContext context, dynamic item, L10nProvider l10n) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('restore')),
+        content: Text(l10n.translate('restore_confirm')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.translate('cancel')),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx); 
+              final success = await context.read<BackupProvider>().restoreBackup(
+                item, 
+                context.read<RouterProvider>()
+              );
+              
+              if (context.mounted) {
+                 ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(success ? 'Restore successful' : 'Restore failed'),
+                      backgroundColor: success ? Colors.green : Colors.red,
+                    ),
+                 );
+              }
+            },
+            child: Text(l10n.translate('restore'), style: const TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showThemeDialog(BuildContext context, L10nProvider l10n) {
+    final themeProvider = context.read<ThemeProvider>();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('theme')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildThemeOption(ctx, l10n.translate('light_mode'), AppThemeMode.light, themeProvider),
+            _buildThemeOption(ctx, l10n.translate('dark_mode'), AppThemeMode.dark, themeProvider),
+            _buildThemeOption(ctx, l10n.translate('emerald'), AppThemeMode.emerald, themeProvider),
+            _buildThemeOption(ctx, l10n.translate('amethyst'), AppThemeMode.amethyst, themeProvider),
+            _buildThemeOption(ctx, 'Sumerian (Teal)', AppThemeMode.sumerian, themeProvider), // TODO: Translate key
+            _buildThemeOption(ctx, l10n.translate('system_default'), AppThemeMode.system, themeProvider),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThemeOption(BuildContext context, String label, AppThemeMode mode, ThemeProvider provider) {
+    return RadioListTile<AppThemeMode>(
+      title: Text(label),
+      value: mode,
+      groupValue: provider.themeMode,
+      onChanged: (val) {
+        if (val != null) {
+          provider.setTheme(val);
+          Navigator.pop(context);
+        }
+      },
+    );
+  }
+
+  void _showSystemSettingsDialog(BuildContext context, L10nProvider l10n) {
+    final nameController = TextEditingController(text: l10n.clinicName);
+    final currencyController = TextEditingController(text: l10n.currencySymbol);
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('system_settings')),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameController,
+                decoration: InputDecoration(labelText: l10n.translate('clinic_name')),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: currencyController,
+                decoration: InputDecoration(labelText: l10n.translate('currency')),
+              ),
+              const SizedBox(height: 24),
+              const Divider(),
+              Text(l10n.translate('language'), style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              
+              // Refactored Language Selector: Dropdown with Flags
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(
+                  border: Border.all(color: Colors.grey.shade300),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: l10n.locale.languageCode,
+                    isExpanded: true,
+                    items: const [
+                       DropdownMenuItem(
+                        value: 'en',
+                        child: Row(
+                          children: [
+                            Text('🇺🇸', style: TextStyle(fontSize: 20)),
+                            SizedBox(width: 12),
+                            Text('English'),
+                          ],
+                        ),
+                      ),
+                       DropdownMenuItem(
+                        value: 'ar',
+                        child: Row(
+                          children: [
+                            Text('🇮🇶', style: TextStyle(fontSize: 20)),
+                            SizedBox(width: 12),
+                            Text('العربية'),
+                          ],
+                        ),
+                      ),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) {
+                        l10n.setLocale(Locale(val));
+                        Navigator.pop(ctx);
+                        // Re-open dialog to reflect language change if needed, or just close
+                      }
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.translate('cancel'))),
+          ElevatedButton(
+            onPressed: context.read<PermissionProvider>().canModifyData ? () {
+              // 1. Update L10nProvider (General Settings)
+              l10n.setClinicName(nameController.text);
+              l10n.setCurrencySymbol(currencyController.text);
+
+              // 2. Update ClinicProvider (Detailed Info) - Solving persistence conflict
+              context.read<ClinicProvider>().updateInfo(
+                name: nameController.text,
+              );
+
+              Navigator.pop(ctx);
+            } : null,
+            child: Text(l10n.translate('save')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showUpdateDetailsDialog(BuildContext context, UpdateProvider update) {
+    final version = update.availableUpdate;
+    if (version == null) return;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.system_update, color: Colors.blue),
+            const SizedBox(width: 12),
+            const Text('New Update Ready'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Version: ${version.version}', style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text('Size: ${version.formattedFileSize}'),
+            const SizedBox(height: 16),
+            const Text('What\'s New:', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.all(8),
+              width: double.maxFinite,
+              decoration: BoxDecoration(
+                color: Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(version.releaseNotes),
+            ),
+            if (version.isMandatory) ...[
+              const SizedBox(height: 16),
+              const Row(
+                children: [
+                  Icon(Icons.warning, color: Colors.red, size: 16),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'This is a mandatory update required for continued operation.',
+                      style: TextStyle(color: Colors.red, fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          if (!version.isMandatory && update.status != UpdateStatus.downloading && update.status != UpdateStatus.installing)
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Later'),
+            ),
+          if (update.status == UpdateStatus.downloading)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                   LinearProgressIndicator(value: update.downloadProgress),
+                   const SizedBox(height: 4),
+                   Text('${(update.downloadProgress * 100).toInt()}% downloaded', style: const TextStyle(fontSize: 10)),
+                ],
+              ),
+            )
+          else
+            ElevatedButton(
+              onPressed: update.status == UpdateStatus.installing 
+                ? null 
+                : () {
+                  if (update.status == UpdateStatus.downloaded) {
+                    update.installUpdate();
+                  } else {
+                    update.downloadUpdate();
+                  }
+                },
+              child: Text(update.status == UpdateStatus.downloaded ? 'Install & Restart' : 'Download & Update'),
+            ),
+        ],
+      ),
+    );
+  }
+}

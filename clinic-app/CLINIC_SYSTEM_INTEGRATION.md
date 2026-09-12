@@ -1,0 +1,72 @@
+# Integration with clinic-system (replaces Firebase for login + patients)
+
+This copy of the app (originally `mikrotik_manager`, Dart package `azo_clinic`) has been
+wired to the Kotlin/Ktor backend in `../clinic-system/` for **login** and **patient data**,
+replacing Firebase Auth + Firestore for those two flows specifically. Every other domain
+(pharmacy, lab, x-ray, cosmetic, finance, prescriptions, queue, tickets, Mikrotik/hotspot
+management, ...) still goes through Firestore as before — clinic-system only covers
+Auth + Clinics + Users + Patients so far (see `clinic-system/README.md`).
+
+## What changed
+
+- **`lib/config/api_config.dart`** (new) — the clinic-system server's base URL, persisted via
+  `shared_preferences`. Defaults to `http://localhost:8080`. **Set this to the LAN address of
+  the machine running `clinic-system`'s `:api` module** before this app is used for real
+  (`ApiConfig.setBaseUrl('http://192.168.x.x:8080')`) — there's no discovery for it yet, unlike
+  the Mikrotik router's own `DiscoveryService`. Wire a settings-screen field to it when one is
+  wanted; none exists yet.
+- **`lib/services/clinic_system_api_service.dart`** (new) — the HTTP client for clinic-system:
+  login/refresh/logout, and patient CRUD. Splits a full `Patient.toJson()` map into the
+  server's typed fields plus one opaque `clinicalData` JSON object (dental chart, tooth
+  surfaces, radiograph tags, anamnesis, treatment plans, ratings, follow-ups, image/drive
+  references — see `kPatientClinicalDataKeys`), and flattens a `PatientResponse` back into the
+  shape `Patient.fromJson` expects.
+- **`lib/services/auth_service.dart`** — added `apiLogin(email, password)`, which calls
+  clinic-system and builds a `ClinicUser` straight from its response. The existing Firebase
+  methods (`signIn`, `signUp`, `sendPasswordResetEmail`, `cloudLogin`, ...) are untouched.
+- **`lib/screens/login_screen.dart`** — both login paths (the main "Connect" button and the
+  saved-account quick-login dialog) now call `apiLogin` instead of Firebase's `cloudLogin` +
+  `FirestoreService().getUserProfile`. **Login is now by email**, not username — the app's own
+  local/offline fallback (comparing a locally cached `ClinicUser`) is unchanged.
+- **`lib/providers/patient_provider.dart`** — every `_firebaseSync.syncData('patients', ...)`
+  call now goes through a single new `_syncPatientToApi` helper instead (create-then-update for
+  new patients, plain update for every mutation — ratings, follow-ups, treatment plans, dental
+  chart, images, radiographs, etc. all funnel through the same call). Fetching now calls
+  `GET /clinics/{id}/patients` directly rather than Firestore's paginated query.
+- **`lib/main.dart`** — loads the saved API base URL at startup (`ApiConfig.load()`).
+
+## Known limitations of this pass
+
+- **No realtime patient updates.** clinic-system has no WebSocket/SSE endpoint yet, so
+  `PatientProvider`'s old Firestore live-query listener is now a no-op; the patient list only
+  refreshes when explicitly re-fetched (login, pull-to-refresh, screen re-entry). Documented as
+  a known gap in `clinic-system/README.md`'s "القادم" section, not an oversight.
+- **No pagination.** `GET /clinics/{id}/patients` returns the whole clinic's list in one call.
+  Fine for a single clinic's realistic patient count; would need real pagination before that
+  stops being true.
+- **No permanent patient deletion.** clinic-system only supports archiving (`isArchived`), by
+  design — `hardDeletePatient` now only clears the local cache; the record still exists on the
+  server unless separately archived via `deletePatient`/`archivePatient`.
+- **`PermissionProvider`'s own background session-refresh (`initialize()`/`reAuthenticate()`)
+  still calls Firebase's `cloudLogin`.** This is a *different* code path from the login screen —
+  a silent revalidation attempt on app relaunch — and was deliberately left alone rather than
+  restructuring the large, central `PermissionProvider` (554 lines, also handles the local user
+  cache, saved sessions, role templates, and a Firestore realtime listener for the `users`
+  collection) without being able to compile/test the result. For an account created only
+  through clinic-system (no matching Firebase Auth user), this silent attempt will fail and get
+  caught — harmless, since app-level gating (`AuthWrapper`) checks `PermissionProvider.currentUser`
+  (the locally cached profile), not Firebase's session state. Fully removing Firebase from that
+  provider is a reasonable next step, just a separate one.
+- **This was written and reviewed without a Flutter/Dart SDK available in the environment that
+  made these changes** — no `flutter analyze` / `flutter pub get` / `flutter test` was run.
+  Every edit was checked manually (brace/paren balance, JSON field names cross-checked
+  line-by-line against clinic-system's actual DTOs, import correctness) but **run
+  `flutter analyze` and `flutter pub get` before trusting this to build.**
+
+## Server-side change that came with this
+
+`clinic-system`'s `POST /clinics/{id}/patients` now accepts an optional `id` in the request
+body. This app generates a patient's UUID client-side before it's ever synced anywhere (so it
+can render an optimistic local list entry immediately) — the server needs to accept that same
+id rather than minting its own, or every later update would 404 against an id the server never
+issued. See `clinic-system/patients/.../PatientService.kt`.

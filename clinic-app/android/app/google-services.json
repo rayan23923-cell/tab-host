@@ -1,0 +1,29 @@
+{
+    "project_info": {
+        "project_number": "717540642752",
+        "project_id": "mikrotik-manager-sync",
+        "storage_bucket": "mikrotik-manager-sync.firebasestorage.app"
+    },
+    "client": [
+        {
+            "client_info": {
+                "mobilesdk_app_id": "1:717540642752:android:56c1944a62538eda8d0225",
+                "android_client_info": {
+                    "package_name": "com.example.mikrotik_manager"
+                }
+            },
+            "oauth_client": [],
+            "api_key": [
+                {
+                    "current_key": "AIzaSyCV0j85QZ0ymNvVl7OrRc5CXUvtZpVhgrw"
+                }
+            ],
+            "services": {
+                "appinvite_service": {
+                    "other_platform_oauth_client": []
+                }
+            }
+        }
+    ],
+    "configuration_version": "1"
+}
