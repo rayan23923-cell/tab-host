@@ -12,7 +12,9 @@ import com.clinicsystem.api.routes.clinicRoutes
 import com.clinicsystem.api.routes.clinicUserRoutes
 import com.clinicsystem.api.routes.healthRoutes
 import com.clinicsystem.api.routes.patientRoutes
+import com.clinicsystem.api.routes.financeRoutes
 import com.clinicsystem.api.routes.prescriptionRoutes
+import com.clinicsystem.api.routes.queueRoutes
 import com.clinicsystem.core.config.AppConfig
 import com.clinicsystem.database.DataSourceFactory
 import com.clinicsystem.database.DatabaseFactory
@@ -30,9 +32,17 @@ import com.clinicsystem.identity.user.ExposedClinicUserRepository
 import com.clinicsystem.patients.ExposedPatientRepository
 import com.clinicsystem.patients.PatientMigrations
 import com.clinicsystem.patients.PatientService
+import com.clinicsystem.finance.CostEntryService
+import com.clinicsystem.finance.ExposedCostEntryRepository
+import com.clinicsystem.finance.ExposedExpenseEntryRepository
+import com.clinicsystem.finance.ExpenseEntryService
+import com.clinicsystem.finance.FinanceMigrations
 import com.clinicsystem.prescriptions.ExposedPrescriptionRepository
 import com.clinicsystem.prescriptions.PrescriptionMigrations
 import com.clinicsystem.prescriptions.PrescriptionService
+import com.clinicsystem.queue.ExposedQueueEntryRepository
+import com.clinicsystem.queue.QueueEntryService
+import com.clinicsystem.queue.QueueMigrations
 import io.ktor.server.application.Application
 import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
@@ -91,7 +101,8 @@ fun startServer(config: AppConfig): ServerHandle {
 
     val dataSource = DataSourceFactory.create(config)
     MigrationRunner(dataSource).migrate(
-        DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all() + PrescriptionMigrations.all(),
+        DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all() +
+            PrescriptionMigrations.all() + FinanceMigrations.all() + QueueMigrations.all(),
     )
     logger.info("DATABASE_CONNECTED")
 
@@ -134,6 +145,9 @@ fun Application.module(
     val authService = AuthService(clinicUsers, refreshTokens, jwtService, config)
     val patientService = PatientService(ExposedPatientRepository(database))
     val prescriptionService = PrescriptionService(ExposedPrescriptionRepository(database))
+    val costEntryService = CostEntryService(ExposedCostEntryRepository(database))
+    val expenseEntryService = ExpenseEntryService(ExposedExpenseEntryRepository(database))
+    val queueEntryService = QueueEntryService(ExposedQueueEntryRepository(database))
 
     configureSerialization()
     configureErrorHandling()
@@ -151,5 +165,7 @@ fun Application.module(
         clinicUserRoutes(clinicUsers, jwtService)
         patientRoutes(patientService, clinicUsers, jwtService)
         prescriptionRoutes(prescriptionService, clinicUsers, jwtService)
+        financeRoutes(costEntryService, expenseEntryService, clinicUsers, jwtService)
+        queueRoutes(queueEntryService, clinicUsers, jwtService)
     }
 }

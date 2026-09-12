@@ -360,4 +360,174 @@ class ClinicSystemApiService {
   /// map directly once `date` is already an ISO string (it is).
   static Map<String, dynamic> prescriptionResponseToJson(Map<String, dynamic> response) =>
       Map<String, dynamic>.from(response);
+
+  Future<List<Map<String, dynamic>>> listCosts(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/costs'), headers: _authHeaders);
+      final body = _decode(response) as List;
+      return body.cast<Map<String, dynamic>>();
+    });
+  }
+
+  Map<String, dynamic> _costRequestBody(Map<String, dynamic> costJson) => {
+        'patientId': costJson['patientId'],
+        'serviceName': costJson['serviceName'],
+        'totalAmount': costJson['totalAmount'],
+        'paidAmount': costJson['paidAmount'],
+        'date': costJson['date'],
+        'department': costJson['department'],
+        'doctorId': costJson['doctorId'],
+        'technicianId': costJson['technicianId'],
+        'isDevice': costJson['isDevice'] ?? false,
+        'isMaterial': costJson['isMaterial'] ?? false,
+      };
+
+  /// [costJson] is a full `Cost.toJson()` map.
+  Future<Map<String, dynamic>> createCost({required String clinicId, required Map<String, dynamic> costJson}) {
+    return _authorized(() async {
+      final body = {..._costRequestBody(costJson), 'id': costJson['id']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/costs'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateCost({
+    required String clinicId,
+    required String costId,
+    required Map<String, dynamic> costJson,
+  }) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/costs/$costId'),
+        headers: _authHeaders,
+        body: jsonEncode(_costRequestBody(costJson)),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteCost({required String clinicId, required String costId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/costs/$costId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  /// `Cost.fromJson`/`toJson` already use the same flat field names clinic-system's
+  /// `CostEntryResponse` returns, so no key remapping is needed here (unlike patients).
+  static Map<String, dynamic> costResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  Future<List<Map<String, dynamic>>> listExpenses(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/expenses'), headers: _authHeaders);
+      final body = _decode(response) as List;
+      return body.cast<Map<String, dynamic>>();
+    });
+  }
+
+  Map<String, dynamic> _expenseRequestBody(Map<String, dynamic> expenseJson) => {
+        'description': expenseJson['description'],
+        'amount': expenseJson['amount'],
+        'date': expenseJson['date'],
+        // Server stores/returns the enum's *name* (e.g. "supplies"), matching
+        // ExpenseCategory.values[expenseJson['category']].name below.
+        'category': _expenseCategoryNames[expenseJson['category'] as int? ?? 0],
+        'paymentMethod': _paymentMethodNames[expenseJson['paymentMethod'] as int? ?? 0],
+        'notes': expenseJson['notes'] ?? '',
+        'attachmentPaths': expenseJson['attachmentPaths'] ?? [],
+        'department': expenseJson['department'],
+        'staffId': expenseJson['staffId'],
+      };
+
+  /// Mirrors `ExpenseCategory`/`PaymentMethod`'s declaration order in
+  /// `lib/models/expense.dart` — `Expense.toMap`/`fromMap` store the enum's
+  /// *index*, but the server stores/returns a stable *name* instead (indices
+  /// aren't safe to persist across app versions if the enum is ever reordered).
+  static const List<String> _expenseCategoryNames = [
+    'rent', 'utilities', 'salaries', 'supplies', 'equipment', 'marketing', 'maintenance', 'taxes', 'other',
+  ];
+  static const List<String> _paymentMethodNames = ['cash', 'card', 'bankTransfer', 'other'];
+
+  Future<Map<String, dynamic>> createExpense({required String clinicId, required Map<String, dynamic> expenseJson}) {
+    return _authorized(() async {
+      final body = {..._expenseRequestBody(expenseJson), 'id': expenseJson['id']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/expenses'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateExpense({
+    required String clinicId,
+    required String expenseId,
+    required Map<String, dynamic> expenseJson,
+  }) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/expenses/$expenseId'),
+        headers: _authHeaders,
+        body: jsonEncode(_expenseRequestBody(expenseJson)),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteExpense({required String clinicId, required String expenseId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/expenses/$expenseId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  /// Flattens an `ExpenseEntryResponse` back into the shape `Expense.fromMap`
+  /// expects: `category`/`paymentMethod` come back from the server as names,
+  /// converted here back to the enum indices `Expense.fromMap` reads.
+  static Map<String, dynamic> expenseResponseToJson(Map<String, dynamic> response) {
+    final flat = Map<String, dynamic>.from(response);
+    flat['category'] = _expenseCategoryNames.indexOf(flat['category'] as String).clamp(0, _expenseCategoryNames.length - 1);
+    flat['paymentMethod'] = _paymentMethodNames.indexOf(flat['paymentMethod'] as String).clamp(0, _paymentMethodNames.length - 1);
+    return flat;
+  }
+
+  Future<List<Map<String, dynamic>>> listQueueEntries(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/queue'), headers: _authHeaders);
+      final body = _decode(response) as List;
+      return body.cast<Map<String, dynamic>>();
+    });
+  }
+
+  /// [queueItemJson] is a full `QueueItem.toJson()` map.
+  Future<Map<String, dynamic>> createQueueEntry({required String clinicId, required Map<String, dynamic> queueItemJson}) {
+    return _authorized(() async {
+      final body = {
+        'id': queueItemJson['id'],
+        'patientName': queueItemJson['patientName'],
+        'serviceType': queueItemJson['serviceType'] ?? '',
+        'timestamp': queueItemJson['timestamp'],
+        'sequenceNumber': queueItemJson['sequenceNumber'],
+        'base64Audio': queueItemJson['base64Audio'],
+      };
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/queue'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> markQueueEntryCalled({required String clinicId, required String queueEntryId}) {
+    return _authorized(() async {
+      final response = await http.put(_uri('/api/v1/clinics/$clinicId/queue/$queueEntryId/called'), headers: _authHeaders);
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteQueueEntry({required String clinicId, required String queueEntryId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/queue/$queueEntryId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  /// `QueueItem.fromJson`/`toJson` already use the same flat field names
+  /// clinic-system's `QueueEntryResponse` returns, so no key remapping is
+  /// needed here (unlike patients/expenses).
+  static Map<String, dynamic> queueEntryResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
 }

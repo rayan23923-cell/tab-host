@@ -1,11 +1,9 @@
 import 'dart:convert';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/queue_item.dart';
 import '../services/remote_sync_service.dart';
-import '../services/firebase_sync_service.dart';
+import '../services/clinic_system_api_service.dart';
 import '../models/clinic_user.dart';
 import '../models/remote_command.dart';
 import 'dart:async';
@@ -22,7 +20,6 @@ class QueueProvider with ChangeNotifier {
   List<QueueItem> _history = [];
   bool _isLoading = true;
   bool _hasMore = true;
-  DocumentSnapshot? _lastSnapshot;
   ClinicUser? _currentUser;
 
   void updateCurrentUser(ClinicUser? user) {
@@ -82,8 +79,7 @@ class QueueProvider with ChangeNotifier {
   bool _isInitializing = false;
   bool get isInitialized => _isInitialized;
   
-  // Firebase
-  final FirebaseSyncService _firebaseSync = FirebaseSyncService();
+  final ClinicSystemApiService _api = ClinicSystemApiService();
   final LocalDbService _dbService = LocalDbService();
   
   // Callback for UI to trigger TTS
@@ -124,7 +120,7 @@ class QueueProvider with ChangeNotifier {
       _startReconnectTimer();
       
       // BACKGROUND heavy initialization tasks
-      // fetchInitialQueue involves network and Firestore calls
+      // fetchInitialQueue involves a network call to clinic-system
       fetchInitialQueue().catchError((e) => debugPrint('QueueProvider: Background fetch error: $e'));
       
       // Clean up audio files older than 12 hours
@@ -146,61 +142,21 @@ class QueueProvider with ChangeNotifier {
     }
   }
 
+  /// clinic-system has no realtime push yet (unlike Firestore's live query
+  /// streams) — `fetchInitialQueue`/`_fetchQueue` re-pulling the full list is
+  /// the only way this app's queue stays current with other devices for now,
+  /// same known gap already documented for patients/prescriptions. The LAN
+  /// `RemoteSyncService` broadcast (`RemoteCommandType.syncQueue`, used for
+  /// the TV/receiver announcement flow) is unrelated to Firestore and still
+  /// provides near-instant updates between devices on the same network.
   void _initCloudListener() {
     _cloudSub?.cancel();
-    final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) {
-      debugPrint('QueueProvider: Skipping cloud listener (No Auth/Clinic context)');
-      return;
-    }
-    _cloudSub = _firebaseSync.getCollectionStream(
-      'queue',
-      clinicId: clinicId
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        bool changed = false;
-        final Set<String> cloudIds = {};
-        
-        for (var item in data) {
-           final cloudQueueItem = QueueItem.fromJson(item);
-           cloudIds.add(cloudQueueItem.id);
-           
-           final index = _queue.indexWhere((q) => q.id == cloudQueueItem.id);
-           if (index == -1) {
-             _queue.add(cloudQueueItem);
-             changed = true;
-           } else {
-             _queue[index] = cloudQueueItem;
-             changed = true;
-           }
-        }
-        
-        final idsToRemove = _queue.where((q) => !cloudIds.contains(q.id)).map((q) => q.id).toList();
-        if (idsToRemove.isNotEmpty) {
-          _queue.removeWhere((q) => idsToRemove.contains(q.id));
-          changed = true;
-        }
-
-        if (changed) {
-          _queue.sort((a, b) => a.sequenceNumber.compareTo(b.sequenceNumber));
-          _saveHistory();
-          notifyListeners();
-        }
-      } else {
-        if (_queue.isNotEmpty) {
-           _queue.clear();
-           _saveHistory();
-           notifyListeners();
-        }
-      }
-    }, onError: (e) => debugPrint('QueueProvider: Cloud stream error: $e'));
   }
 
   Future<void> fetchInitialQueue() async {
     if (_isLoading && _queue.isNotEmpty) return;
     _isLoading = true;
     _hasMore = true;
-    _lastSnapshot = null;
     notifyListeners();
 
     await _fetchQueue();
@@ -214,39 +170,24 @@ class QueueProvider with ChangeNotifier {
     await _fetchQueue();
   }
 
+  /// clinic-system's `GET /clinics/{id}/queue` returns the whole clinic's
+  /// queue in one call — no cursor-based pagination yet (unlike the
+  /// Firestore query this replaces) — so this always fetches everything and
+  /// marks the list complete; a later `fetchMore` call is therefore a
+  /// harmless no-op.
   Future<void> _fetchQueue() async {
     try {
-      final snapshot = await _firebaseSync.fetchCollectionPaginated(
-        'queue',
-        limit: 50,
-        startAfter: _lastSnapshot,
-        orderByField: 'sequenceNumber',
-        descending: false,
-        clinicId: _currentUser?.clinicId ?? 'main_clinic',
-      );
-
-      if (snapshot.docs.isNotEmpty) {
-        final newItems = snapshot.docs.map((doc) => QueueItem.fromJson(doc.data())).toList();
-        
-        for (var item in newItems) {
-          final index = _queue.indexWhere((q) => q.id == item.id);
-          if (index == -1) {
-            _queue.add(item);
-          } else {
-            _queue[index] = item;
-          }
-        }
-        
-        _lastSnapshot = snapshot.docs.last;
-        
-        if (snapshot.docs.length < 50) {
-          _hasMore = false;
-        }
-      } else {
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      if (!_api.isLoggedIn) {
+        debugPrint('QueueProvider: Skipping fetch (not logged in to clinic-system)');
         _hasMore = false;
+        return;
       }
-      
+
+      final raw = await _api.listQueueEntries(clinicId);
+      _queue = raw.map((item) => QueueItem.fromJson(ClinicSystemApiService.queueEntryResponseToJson(item))).toList();
       _queue.sort((a, b) => a.sequenceNumber.compareTo(b.sequenceNumber));
+      _hasMore = false;
       await _saveHistory();
     } catch (e) {
       debugPrint('Error fetching queue: $e');
@@ -454,6 +395,8 @@ class QueueProvider with ChangeNotifier {
     } catch (_) {}
   }
   
+  /// Pulls clinic-system's full queue (server truth) and pushes up any entry
+  /// this app has locally that the server doesn't know about yet.
   Future<String> syncWithCloudBidirectional() async {
     final clinicId = _currentUser?.clinicId;
     if (clinicId == null || clinicId == 'main_clinic') {
@@ -465,51 +408,46 @@ class QueueProvider with ChangeNotifier {
     notifyListeners();
     int pulled = 0;
     int pushed = 0;
-    
+
     try {
-      final cloudData = await _firebaseSync.fetchCollection(
-        'queue',
-        clinicId: clinicId
-      );
-      if (cloudData == null) {
-        debugPrint('QueueProvider: Cloud fetch failed, skipping sync.');
-        _isLoading = false;
-        notifyListeners();
-        return 'Sync Error: Connection/Permission Failure';
-      }
-      final Set<String> cloudIds = {};
-      
-      for (var item in cloudData) {
-         final cloudQueueItem = QueueItem.fromJson(item);
-         cloudIds.add(cloudQueueItem.id);
-         
-         final index = _queue.indexWhere((q) => q.id == cloudQueueItem.id);
+      final raw = await _api.listQueueEntries(clinicId);
+      final Set<String> serverIds = {};
+
+      for (var item in raw) {
+         final serverQueueItem = QueueItem.fromJson(ClinicSystemApiService.queueEntryResponseToJson(item));
+         serverIds.add(serverQueueItem.id);
+
+         final index = _queue.indexWhere((q) => q.id == serverQueueItem.id);
          if (index == -1) {
-           _queue.add(cloudQueueItem);
+           _queue.add(serverQueueItem);
            pulled++;
          } else {
-           _queue[index] = cloudQueueItem;
+           _queue[index] = serverQueueItem;
          }
       }
-      
+
       _queue.sort((a, b) => a.sequenceNumber.compareTo(b.sequenceNumber));
       await _saveHistory();
-      
+
       for (var q in _queue) {
-        if (!cloudIds.contains(q.id)) {
+        if (!serverIds.contains(q.id)) {
           final queueItemToSync = q.clinicId.isEmpty ? q.copyWith(clinicId: clinicId) : q;
-          await _firebaseSync.syncData('queue', q.id, queueItemToSync.toJson());
-          pushed++;
+          try {
+            await _api.createQueueEntry(clinicId: clinicId, queueItemJson: queueItemToSync.toJson());
+            pushed++;
+          } catch (e) {
+            debugPrint('QueueProvider: push failed for ${q.id}: $e');
+          }
         }
       }
-      
+
     } catch (e) {
       debugPrint('Bidirectional Cloud Sync Error (Queue): $e');
       _isLoading = false;
       notifyListeners();
       return 'Sync Error: $e';
     }
-    
+
     _isLoading = false;
     notifyListeners();
     return 'Queue Synced: pulled $pulled, pushed $pushed';
@@ -687,7 +625,12 @@ class QueueProvider with ChangeNotifier {
 
     _queue.add(newItem);
     await _saveHistory();
-    _firebaseSync.syncData('queue', newItem.id, newItem.toJson());
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _api.createQueueEntry(clinicId: clinicId, queueItemJson: newItem.toJson());
+    } catch (e) {
+      debugPrint('QueueProvider: create failed for ${newItem.id}: $e');
+    }
     syncQueueRemote(); // Sync after adding (includes audio if generated)
     notifyListeners();
   }
@@ -697,7 +640,12 @@ class QueueProvider with ChangeNotifier {
     if (index != -1) {
       _queue[index].isCalled = true;
       await _saveHistory();
-      _firebaseSync.syncData('queue', id, _queue[index].toJson());
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.markQueueEntryCalled(clinicId: clinicId, queueEntryId: id);
+      } catch (e) {
+        debugPrint('QueueProvider: mark-called failed for $id: $e');
+      }
       syncQueueRemote(); // Sync after calling
       notifyListeners();
     }
@@ -710,14 +658,24 @@ class QueueProvider with ChangeNotifier {
     }
     _queue.removeWhere((item) => item.id == id);
     await _saveHistory();
-    _firebaseSync.deleteData('queue', id);
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _api.deleteQueueEntry(clinicId: clinicId, queueEntryId: id);
+    } catch (e) {
+      debugPrint('QueueProvider: delete failed for $id: $e');
+    }
     syncQueueRemote(); // Sync after removing
     notifyListeners();
   }
 
   Future<void> clearQueue() async {
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     for (var item in _queue) {
-      _firebaseSync.deleteData('queue', item.id);
+      try {
+        await _api.deleteQueueEntry(clinicId: clinicId, queueEntryId: item.id);
+      } catch (e) {
+        debugPrint('QueueProvider: delete failed for ${item.id}: $e');
+      }
     }
     _queue.clear();
     await _saveHistory();
