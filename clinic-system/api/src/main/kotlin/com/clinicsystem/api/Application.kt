@@ -17,6 +17,7 @@ import com.clinicsystem.api.routes.prescriptionRoutes
 import com.clinicsystem.api.routes.laboratoryRoutes
 import com.clinicsystem.api.routes.conditionsRoutes
 import com.clinicsystem.api.routes.notesRoutes
+import com.clinicsystem.api.routes.cosmeticRoutes
 import com.clinicsystem.api.routes.pharmacyRoutes
 import com.clinicsystem.api.routes.queueRoutes
 import com.clinicsystem.api.routes.xrayRoutes
@@ -44,6 +45,15 @@ import com.clinicsystem.notes.ExposedTodoItemRepository
 import com.clinicsystem.notes.NoteService
 import com.clinicsystem.notes.NotesMigrations
 import com.clinicsystem.notes.TodoItemService
+import com.clinicsystem.cosmetic.CosmeticCatalogServiceService
+import com.clinicsystem.cosmetic.CosmeticMigrations
+import com.clinicsystem.cosmetic.CosmeticPackageService
+import com.clinicsystem.cosmetic.CosmeticSessionService
+import com.clinicsystem.cosmetic.CosmeticSettingsService
+import com.clinicsystem.cosmetic.ExposedCosmeticCatalogServiceRepository
+import com.clinicsystem.cosmetic.ExposedCosmeticPackageRepository
+import com.clinicsystem.cosmetic.ExposedCosmeticSessionRepository
+import com.clinicsystem.cosmetic.ExposedCosmeticSettingsRepository
 import com.clinicsystem.pharmacy.ExposedPharmacyDrugRepository
 import com.clinicsystem.pharmacy.ExposedPharmacyTransactionRepository
 import com.clinicsystem.pharmacy.PharmacyDrugService
@@ -136,7 +146,7 @@ fun startServer(config: AppConfig): ServerHandle {
         DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all() +
             PrescriptionMigrations.all() + FinanceMigrations.all() + QueueMigrations.all() +
             LaboratoryMigrations.all() + XRayMigrations.all() + PharmacyMigrations.all() +
-            ConditionsMigrations.all() + NotesMigrations.all(),
+            ConditionsMigrations.all() + NotesMigrations.all() + CosmeticMigrations.all(),
     )
     logger.info("DATABASE_CONNECTED")
 
@@ -193,6 +203,10 @@ fun Application.module(
     val oralConditionService = OralConditionService(ExposedOralConditionRepository(database))
     val noteService = NoteService(ExposedNoteRepository(database))
     val todoItemService = TodoItemService(ExposedTodoItemRepository(database))
+    val cosmeticSessionService = CosmeticSessionService(ExposedCosmeticSessionRepository(database))
+    val cosmeticPackageService = CosmeticPackageService(ExposedCosmeticPackageRepository(database))
+    val cosmeticCatalogServiceService = CosmeticCatalogServiceService(ExposedCosmeticCatalogServiceRepository(database))
+    val cosmeticSettingsService = CosmeticSettingsService(ExposedCosmeticSettingsRepository(database))
 
     configureSerialization()
     configureErrorHandling()
@@ -217,5 +231,13 @@ fun Application.module(
         pharmacyRoutes(pharmacyDrugService, pharmacyTransactionService, clinicUsers, jwtService)
         conditionsRoutes(medicalConditionService, oralConditionService, clinicUsers, jwtService)
         notesRoutes(noteService, todoItemService, clinicUsers, jwtService)
+        cosmeticRoutes(
+            cosmeticSessionService,
+            cosmeticPackageService,
+            cosmeticCatalogServiceService,
+            cosmeticSettingsService,
+            clinicUsers,
+            jwtService,
+        )
     }
 }

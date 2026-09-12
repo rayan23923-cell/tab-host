@@ -3,18 +3,14 @@
 This copy of the app (originally `mikrotik_manager`, Dart package `azo_clinic`) has been
 wired to the Kotlin/Ktor backend in `../clinic-system/` for **login**, **patients**,
 **prescriptions**, **costs/expenses**, **queue**, **laboratory**, **x-ray**,
-**pharmacy (drugs + transactions)**, **medical/oral conditions**, **notes**, and **to-dos** —
-replacing Firebase Auth + Firestore for those flows.
+**pharmacy (drugs + transactions)**, **medical/oral conditions**, **notes**, **to-dos**, and
+**cosmetic (sessions + packages + catalog + settings)** — replacing Firebase Auth + Firestore
+for those flows.
 
 Still on Firestore, deliberately:
-- **Cosmetic** — not started yet. Its real data model (polymorphic session types,
-  packages with auto-deduction, a settings blob of laser machines/brands/exchange rate)
-  needs its own dedicated design pass rather than being forced into the pattern used for
-  everything else in a rush.
 - **Pharmacy's suppliers, and its form/drug category + storage-box name lists** — simple
   reference data, not core clinical/financial records; deferred to keep this pass focused.
-- Medical/oral conditions, notes, todos, printing/tickets, Mikrotik/hotspot management —
-  not started.
+- Printing/tickets, Mikrotik/hotspot management — not started.
 
 See `clinic-system/README.md` for the full remaining-domains list and the plan published
 as an artifact earlier in this session.
@@ -80,6 +76,22 @@ as an artifact earlier in this session.
   treatment. To-dos use the client's `dashboard_todo` permission specifically; its separate
   `inventory_todo` permission group has no backing data model in the app yet, so nothing was
   wired for it.
+- **`lib/providers/cosmetic_provider.dart`** — every `_firebaseSync` call replaced with the
+  matching `ClinicSystemApiService` call. The interesting part is `CosmeticSession`: it's an
+  abstract Dart class with 4 concrete subtypes (`LaserSession`/`BotoxSession`/`FillerSession`/
+  `SkinCareSession`), each with materially different fields. `_cosmeticSessionRequestBody` in
+  `clinic_system_api_service.dart` splits any subtype's `toJson()` into the server's typed
+  columns (patient/price/paid/doctor/notes/type) plus everything else — the type-specific
+  fields, `visits`, before/after image paths — as one opaque `details` object;
+  `cosmeticSessionResponseToJson` flattens it back so `CosmeticSession.fromJson`'s own
+  `type`-based dispatch still works unmodified. Packages and catalog services follow the same
+  create/update pattern as lab groups (no blob needed, their fields are all typed). Settings are
+  one row per clinic (`GET` returns 204 until a clinic saves once); `patientLaserDefaults` (a
+  per-patient laser-settings cache that used to sync to its own Firestore collection) was folded
+  into the same settings blob rather than given its own server table, since it's clinic-scoped
+  convenience data, not a core record. Local file backup (`cosmetic_backup.json`) and all
+  business-logic methods (`getDoctorCommissions`, `getFillerConsumption`,
+  `canRequestFreeRetouch`, `isRoomFunctional`, machine/brand list setters) are unchanged.
 
 ## Known limitations of this pass
 

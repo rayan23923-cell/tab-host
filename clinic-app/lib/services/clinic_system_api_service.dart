@@ -43,10 +43,10 @@ const List<String> kPatientClinicalDataKeys = [
 ];
 
 /// HTTP client for the clinic-system Ktor backend (`clinic-system/` in this
-/// repository), which replaces Firebase Auth + Firestore for login and
-/// patient data. Every other domain (pharmacy, lab, x-ray, cosmetic, finance,
-/// ...) still goes through Firestore for now — clinic-system only covers
-/// Auth + Clinics + Users + Patients so far; see its README for what's next.
+/// repository), which replaces Firebase Auth + Firestore for login and every
+/// domain wired below (patients, prescriptions, finance, queue, laboratory,
+/// x-ray, pharmacy, conditions, notes/todos, cosmetic); see its README for
+/// what's next.
 class ClinicSystemApiService {
   static final ClinicSystemApiService _instance = ClinicSystemApiService._internal();
   factory ClinicSystemApiService() => _instance;
@@ -1080,4 +1080,188 @@ class ClinicSystemApiService {
   }
 
   static Map<String, dynamic> todoItemResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  // --- Cosmetic ---
+
+  Future<List<Map<String, dynamic>>> listCosmeticSessions(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/cosmetic-sessions'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  /// Keys `CosmeticSession.toJson()` (across all four subtypes — laser,
+  /// botox, filler, skin-care) keeps as type-specific fields (machine/
+  /// fluence/wavelength, brand/areas, volume/batch, treatmentType/cocktail),
+  /// plus the shared `visits` list and before/after image paths —
+  /// round-tripped as one opaque `details` object server-side, since which
+  /// fields exist depends entirely on `type`.
+  static const List<String> _cosmeticSessionTypedKeys = [
+    'id', 'patientId', 'patientName', 'date', 'priceIQD', 'priceUSD',
+    'paidIQD', 'paidUSD', 'doctorId', 'notes', 'type',
+  ];
+
+  Map<String, dynamic> _cosmeticSessionRequestBody(Map<String, dynamic> sessionJson) {
+    final details = <String, dynamic>{};
+    sessionJson.forEach((key, value) {
+      if (!_cosmeticSessionTypedKeys.contains(key)) details[key] = value;
+    });
+    return {
+      'patientId': sessionJson['patientId'],
+      'patientName': sessionJson['patientName'],
+      'date': sessionJson['date'],
+      'priceIQD': sessionJson['priceIQD'] ?? 0.0,
+      'priceUSD': sessionJson['priceUSD'] ?? 0.0,
+      'paidIQD': sessionJson['paidIQD'] ?? 0.0,
+      'paidUSD': sessionJson['paidUSD'] ?? 0.0,
+      'doctorId': sessionJson['doctorId'],
+      'notes': sessionJson['notes'],
+      'type': sessionJson['type'],
+      'details': details,
+    };
+  }
+
+  Future<Map<String, dynamic>> createCosmeticSession({required String clinicId, required Map<String, dynamic> sessionJson}) {
+    return _authorized(() async {
+      final body = {..._cosmeticSessionRequestBody(sessionJson), 'id': sessionJson['id']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/cosmetic-sessions'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateCosmeticSession({required String clinicId, required String sessionId, required Map<String, dynamic> sessionJson}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/cosmetic-sessions/$sessionId'),
+        headers: _authHeaders,
+        body: jsonEncode(_cosmeticSessionRequestBody(sessionJson)),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  static Map<String, dynamic> cosmeticSessionResponseToJson(Map<String, dynamic> response) {
+    final flat = Map<String, dynamic>.from(response);
+    final details = flat.remove('details');
+    if (details is Map) flat.addAll(Map<String, dynamic>.from(details));
+    return flat;
+  }
+
+  Future<List<Map<String, dynamic>>> listCosmeticPackages(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/cosmetic-packages'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Map<String, dynamic> _cosmeticPackageRequestBody(Map<String, dynamic> packageJson) => {
+        'patientId': packageJson['patientId'],
+        'name': packageJson['name'],
+        'type': packageJson['type'],
+        'totalSessions': packageJson['totalSessions'],
+        'usedSessions': packageJson['usedSessions'] ?? 0,
+        'totalPriceIQD': packageJson['totalPriceIQD'] ?? 0.0,
+        'totalPriceUSD': packageJson['totalPriceUSD'] ?? 0.0,
+        'purchaseDate': packageJson['purchaseDate'],
+      };
+
+  Future<Map<String, dynamic>> createCosmeticPackage({required String clinicId, required Map<String, dynamic> packageJson}) {
+    return _authorized(() async {
+      final body = {..._cosmeticPackageRequestBody(packageJson), 'id': packageJson['id']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/cosmetic-packages'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  /// clinic-system has no delete endpoint for packages — matches this app's
+  /// own `CosmeticProvider`, which never removes a package once purchased,
+  /// only deducts sessions from it via this same update call.
+  Future<Map<String, dynamic>> updateCosmeticPackage({required String clinicId, required String packageId, required Map<String, dynamic> packageJson}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/cosmetic-packages/$packageId'),
+        headers: _authHeaders,
+        body: jsonEncode(_cosmeticPackageRequestBody(packageJson)),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  static Map<String, dynamic> cosmeticPackageResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  Future<List<Map<String, dynamic>>> listCosmeticCatalogServices(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/cosmetic-catalog'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Map<String, dynamic> _cosmeticCatalogServiceRequestBody(Map<String, dynamic> serviceJson) => {
+        'name': serviceJson['name'],
+        'type': serviceJson['type'],
+        'price': serviceJson['price'] ?? 0.0,
+        'cost': serviceJson['cost'] ?? 0.0,
+        'doctorPercentage': serviceJson['doctorPercentage'] ?? 0.0,
+      };
+
+  Future<Map<String, dynamic>> createCosmeticCatalogService({required String clinicId, required Map<String, dynamic> serviceJson}) {
+    return _authorized(() async {
+      final body = {..._cosmeticCatalogServiceRequestBody(serviceJson), 'id': serviceJson['id']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/cosmetic-catalog'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateCosmeticCatalogService({required String clinicId, required String serviceId, required Map<String, dynamic> serviceJson}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/cosmetic-catalog/$serviceId'),
+        headers: _authHeaders,
+        body: jsonEncode(_cosmeticCatalogServiceRequestBody(serviceJson)),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteCosmeticCatalogService({required String clinicId, required String serviceId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/cosmetic-catalog/$serviceId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  static Map<String, dynamic> cosmeticCatalogServiceResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  /// One row per clinic. Returns null when nothing has been saved yet (the
+  /// server responds 204 rather than a default row), matching this app's own
+  /// in-memory defaults (1500 IQD/USD, the three seeded laser machines, ...)
+  /// until the clinic explicitly saves settings once.
+  Future<Map<String, dynamic>?> getCosmeticSettings(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/cosmetic-settings'), headers: _authHeaders);
+      if (response.statusCode == 204) return null;
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  /// [details] holds laser machine settings, botox/filler brand lists,
+  /// skin-care treatment/serum lists, and per-patient laser defaults — one
+  /// opaque object the server never interprets.
+  Future<Map<String, dynamic>> upsertCosmeticSettings({required String clinicId, required double exchangeRate, required Map<String, dynamic> details}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/cosmetic-settings'),
+        headers: _authHeaders,
+        body: jsonEncode({'exchangeRate': exchangeRate, 'details': details}),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  static Map<String, dynamic> cosmeticSettingsResponseToJson(Map<String, dynamic> response) {
+    final flat = Map<String, dynamic>.from(response);
+    final details = flat.remove('details');
+    if (details is Map) flat.addAll(Map<String, dynamic>.from(details));
+    return flat;
+  }
 }

@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/clinic_user.dart';
 import '../models/cosmetic_service.dart';
-import '../services/firebase_sync_service.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '../services/clinic_system_api_service.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
@@ -12,7 +11,7 @@ class CosmeticProvider with ChangeNotifier {
   final List<CosmeticSession> _sessions = [];
   final List<CosmeticPackage> _packages = [];
   final List<CosmeticCatalogService> _catalogServices = [];
-  final FirebaseSyncService _firebaseSync = FirebaseSyncService();
+  final ClinicSystemApiService _api = ClinicSystemApiService();
   ClinicUser? _currentUser;
 
   void updateCurrentUser(ClinicUser? user) {
@@ -21,7 +20,7 @@ class CosmeticProvider with ChangeNotifier {
       _sessions.clear();
       _packages.clear();
       _catalogServices.clear();
-      
+
       final clinicId = _currentUser?.clinicId;
       if (clinicId != null && clinicId != 'main_clinic') {
          loadData();
@@ -34,10 +33,10 @@ class CosmeticProvider with ChangeNotifier {
   CosmeticProvider() {
     // loadData init moved to updateCurrentUser to ensure filter is applied
   }
-  
+
   // Exchange rate: 1 USD = X IQD
   double _exchangeRate = 1500.0;
-  
+
   // Machine Settings: Machine Name -> LaserMachine
   final Map<String, LaserMachine> _laserMachineSettings = {
     'Candela': LaserMachine(
@@ -75,7 +74,7 @@ class CosmeticProvider with ChangeNotifier {
 
   // Patient Laser Settings: PatientID -> Machine Name -> Settings
   final Map<String, Map<String, Map<String, dynamic>>> _patientLaserDefaults = {};
-  
+
   List<CosmeticSession> get sessions => List.unmodifiable(_sessions);
   List<CosmeticPackage> get collections => List.unmodifiable(_packages);
   List<CosmeticCatalogService> get catalogServices => List.unmodifiable(_catalogServices);
@@ -142,9 +141,10 @@ class CosmeticProvider with ChangeNotifier {
   void updatePatientLaserSettings(String patientId, String machine, Map<String, dynamic> settings) {
     _patientLaserDefaults.putIfAbsent(patientId, () => {});
     _patientLaserDefaults[patientId]![machine] = settings;
-    _firebaseSync.syncData('patient_laser_settings', patientId, {
-      'settings': _patientLaserDefaults[patientId]
-    });
+    // Folded into the same one-row-per-clinic cosmetic settings blob as the
+    // machine/brand lists below — it's clinic-scoped convenience data too,
+    // just keyed by patient, and doesn't warrant its own server table.
+    _syncSettings();
     notifyListeners();
   }
 
@@ -152,15 +152,19 @@ class CosmeticProvider with ChangeNotifier {
 
   void addSession(CosmeticSession session) {
     _sessions.add(session);
-    
+
     // Auto-deduct from package if applicable
     if (session is LaserSession && session.isPackageSession) {
       _deductFromPackage(session.patientId, CosmeticServiceType.laser);
     } else if (session is SkinCareSession && session.isPackageSession) {
       _deductFromPackage(session.patientId, CosmeticServiceType.skinCare);
     }
-    
-    _firebaseSync.syncData('cosmetic_sessions', session.id, session.toJson());
+
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    _api.createCosmeticSession(clinicId: clinicId, sessionJson: session.toJson()).catchError((e) {
+      debugPrint('CosmeticProvider: create session failed for ${session.id}: $e');
+      return <String, dynamic>{};
+    });
     _saveToLocalFile(); // Redundancy
     notifyListeners();
   }
@@ -169,7 +173,11 @@ class CosmeticProvider with ChangeNotifier {
     final index = _sessions.indexWhere((s) => s.id == session.id);
     if (index != -1) {
       _sessions[index] = session;
-      _firebaseSync.syncData('cosmetic_sessions', session.id, session.toJson());
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      _api.updateCosmeticSession(clinicId: clinicId, sessionId: session.id, sessionJson: session.toJson()).catchError((e) {
+        debugPrint('CosmeticProvider: update session failed for ${session.id}: $e');
+        return <String, dynamic>{};
+      });
       _saveToLocalFile();
       notifyListeners();
     }
@@ -178,7 +186,11 @@ class CosmeticProvider with ChangeNotifier {
   void addVisitToSession(String sessionId, CosmeticVisit visit) {
     final session = _sessions.firstWhere((s) => s.id == sessionId);
     session.visits.add(visit);
-    _firebaseSync.syncData('cosmetic_sessions', session.id, session.toJson());
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    _api.updateCosmeticSession(clinicId: clinicId, sessionId: session.id, sessionJson: session.toJson()).catchError((e) {
+      debugPrint('CosmeticProvider: add visit failed for $sessionId: $e');
+      return <String, dynamic>{};
+    });
     _saveToLocalFile();
     notifyListeners();
   }
@@ -186,7 +198,11 @@ class CosmeticProvider with ChangeNotifier {
   void removeVisitFromSession(String sessionId, String visitId) {
     final session = _sessions.firstWhere((s) => s.id == sessionId);
     session.visits.removeWhere((v) => v.id == visitId);
-    _firebaseSync.syncData('cosmetic_sessions', session.id, session.toJson());
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    _api.updateCosmeticSession(clinicId: clinicId, sessionId: session.id, sessionJson: session.toJson()).catchError((e) {
+      debugPrint('CosmeticProvider: remove visit failed for $sessionId: $e');
+      return <String, dynamic>{};
+    });
     _saveToLocalFile();
     notifyListeners();
   }
@@ -197,7 +213,11 @@ class CosmeticProvider with ChangeNotifier {
       orElse: () => throw Exception('No active package found for this service'),
     );
     package.usedSessions++;
-    _firebaseSync.syncData('cosmetic_packages', package.id, package.toJson());
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    _api.updateCosmeticPackage(clinicId: clinicId, packageId: package.id, packageJson: package.toJson()).catchError((e) {
+      debugPrint('CosmeticProvider: deduct package session failed for ${package.id}: $e');
+      return <String, dynamic>{};
+    });
     _saveToLocalFile(); // Keep local sync updated
   }
 
@@ -205,7 +225,11 @@ class CosmeticProvider with ChangeNotifier {
 
   void addPackage(CosmeticPackage package) {
     _packages.add(package);
-    _firebaseSync.syncData('cosmetic_packages', package.id, package.toJson());
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    _api.createCosmeticPackage(clinicId: clinicId, packageJson: package.toJson()).catchError((e) {
+      debugPrint('CosmeticProvider: create package failed for ${package.id}: $e');
+      return <String, dynamic>{};
+    });
     _saveToLocalFile();
     notifyListeners();
   }
@@ -218,7 +242,11 @@ class CosmeticProvider with ChangeNotifier {
 
   void addCatalogService(CosmeticCatalogService service) {
     _catalogServices.add(service);
-    _firebaseSync.syncData('cosmetic_catalog', service.id, service.toJson());
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    _api.createCosmeticCatalogService(clinicId: clinicId, serviceJson: service.toJson()).catchError((e) {
+      debugPrint('CosmeticProvider: create catalog service failed for ${service.id}: $e');
+      return <String, dynamic>{};
+    });
     _saveToLocalFile();
     notifyListeners();
   }
@@ -227,7 +255,11 @@ class CosmeticProvider with ChangeNotifier {
     final index = _catalogServices.indexWhere((s) => s.id == service.id);
     if (index != -1) {
       _catalogServices[index] = service;
-      _firebaseSync.syncData('cosmetic_catalog', service.id, service.toJson());
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      _api.updateCosmeticCatalogService(clinicId: clinicId, serviceId: service.id, serviceJson: service.toJson()).catchError((e) {
+        debugPrint('CosmeticProvider: update catalog service failed for ${service.id}: $e');
+        return <String, dynamic>{};
+      });
       _saveToLocalFile();
       notifyListeners();
     }
@@ -235,7 +267,10 @@ class CosmeticProvider with ChangeNotifier {
 
   void deleteCatalogService(String id) {
     _catalogServices.removeWhere((s) => s.id == id);
-    _firebaseSync.deleteData('cosmetic_catalog', id);
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    _api.deleteCosmeticCatalogService(clinicId: clinicId, serviceId: id).catchError((e) {
+      debugPrint('CosmeticProvider: delete catalog service failed for $id: $e');
+    });
     _saveToLocalFile();
     notifyListeners();
   }
@@ -254,7 +289,7 @@ class CosmeticProvider with ChangeNotifier {
 
     final now = DateTime.now();
     final difference = now.difference(originalSession.date).inDays;
-    
+
     return difference >= 14 && difference <= 21;
   }
 
@@ -264,9 +299,9 @@ class CosmeticProvider with ChangeNotifier {
     double totalIncomeIQD = 0;
     double totalIncomeUSD = 0;
 
-    final periodSessions = _sessions.where((s) => 
-      s.doctorId == doctorId && 
-      s.date.isAfter(start) && 
+    final periodSessions = _sessions.where((s) =>
+      s.doctorId == doctorId &&
+      s.date.isAfter(start) &&
       s.date.isBefore(end)
     );
 
@@ -288,55 +323,61 @@ class CosmeticProvider with ChangeNotifier {
 
   double getFillerConsumption(DateTime date) {
     return _sessions
-        .where((s) => s.type == CosmeticServiceType.filler && 
-                s.date.year == date.year && 
-                s.date.month == date.month && 
+        .where((s) => s.type == CosmeticServiceType.filler &&
+                s.date.year == date.year &&
+                s.date.month == date.month &&
                 s.date.day == date.day)
         .cast<FillerSession>()
         .fold(0.0, (sum, s) => sum + s.volume);
   }
 
   // --- Initialization / Persistence ---
-  
+
   Future<void> loadData() async {
     final clinicId = _currentUser?.clinicId;
     if (clinicId == null || clinicId == 'main_clinic') return;
 
     try {
       // Load Settings
-      final settingsDoc = await FirebaseFirestore.instance.collection('settings').doc('cosmetic_settings_$clinicId').get();
-      if (settingsDoc.exists) {
-        final data = settingsDoc.data()!;
+      final settings = await _api.getCosmeticSettings(clinicId);
+      if (settings != null) {
+        final data = ClinicSystemApiService.cosmeticSettingsResponseToJson(settings);
         if (data.containsKey('exchangeRate')) _exchangeRate = (data['exchangeRate'] as num).toDouble();
-        if (data.containsKey('laserMachineSettings')) {
+        if (data['laserMachineSettings'] != null) {
           final loadedSettings = Map<String, dynamic>.from(data['laserMachineSettings']);
           loadedSettings.forEach((key, value) {
             _laserMachineSettings[key] = LaserMachine.fromJson(Map<String, dynamic>.from(value));
           });
         }
+        if (data['botoxBrands'] != null) _botoxBrands = List<String>.from(data['botoxBrands']);
+        if (data['fillerBrands'] != null) _fillerBrands = List<String>.from(data['fillerBrands']);
+        if (data['skinCareTreatments'] != null) _skinCareTreatments = List<String>.from(data['skinCareTreatments']);
+        if (data['skinCareSerums'] != null) _skinCareSerums = List<String>.from(data['skinCareSerums']);
+        if (data['patientLaserDefaults'] != null) {
+          _patientLaserDefaults.clear();
+          (data['patientLaserDefaults'] as Map).forEach((patientId, machines) {
+            _patientLaserDefaults[patientId as String] = (machines as Map).map(
+              (machine, value) => MapEntry(machine as String, Map<String, dynamic>.from(value)),
+            );
+          });
+        }
       }
 
       // Load Sessions
-      final sessionsData = await _firebaseSync.fetchCollection('cosmetic_sessions', clinicId: clinicId);
-      if (sessionsData != null) {
-        _sessions.clear();
-        _sessions.addAll(sessionsData.map((data) => CosmeticSession.fromJson(data)));
-      }
+      final sessionsData = await _api.listCosmeticSessions(clinicId);
+      _sessions.clear();
+      _sessions.addAll(sessionsData.map((data) => CosmeticSession.fromJson(ClinicSystemApiService.cosmeticSessionResponseToJson(data))));
 
       // Load Packages
-      final packagesData = await _firebaseSync.fetchCollection('cosmetic_packages', clinicId: clinicId);
-      if (packagesData != null) {
-        _packages.clear();
-        _packages.addAll(packagesData.map((data) => CosmeticPackage.fromJson(data)));
-      }
+      final packagesData = await _api.listCosmeticPackages(clinicId);
+      _packages.clear();
+      _packages.addAll(packagesData.map((data) => CosmeticPackage.fromJson(ClinicSystemApiService.cosmeticPackageResponseToJson(data))));
 
       // Load Catalog Services
-      final catalogData = await _firebaseSync.fetchCollection('cosmetic_catalog', clinicId: clinicId);
-      if (catalogData != null) {
-        _catalogServices.clear();
-        _catalogServices.addAll(catalogData.map((data) => CosmeticCatalogService.fromJson(data)));
-      }
-      
+      final catalogData = await _api.listCosmeticCatalogServices(clinicId);
+      _catalogServices.clear();
+      _catalogServices.addAll(catalogData.map((data) => CosmeticCatalogService.fromJson(ClinicSystemApiService.cosmeticCatalogServiceResponseToJson(data))));
+
       notifyListeners();
       _saveToLocalFile(); // Sync cloud -> local
     } catch (e) {
@@ -375,15 +416,21 @@ class CosmeticProvider with ChangeNotifier {
     _isSyncing = true;
     notifyListeners();
     try {
-      await _firebaseSync.syncData('settings', 'cosmetic_settings_$clinicId', {
-        'exchangeRate': _exchangeRate,
-        'laserMachineSettings': _laserMachineSettings.map((k, v) => MapEntry(k, v.toJson())),
-        'botoxBrands': _botoxBrands,
-        'fillerBrands': _fillerBrands,
-        'skinCareTreatments': _skinCareTreatments,
-        'skinCareSerums': _skinCareSerums,
-      });
+      await _api.upsertCosmeticSettings(
+        clinicId: clinicId,
+        exchangeRate: _exchangeRate,
+        details: {
+          'laserMachineSettings': _laserMachineSettings.map((k, v) => MapEntry(k, v.toJson())),
+          'botoxBrands': _botoxBrands,
+          'fillerBrands': _fillerBrands,
+          'skinCareTreatments': _skinCareTreatments,
+          'skinCareSerums': _skinCareSerums,
+          'patientLaserDefaults': _patientLaserDefaults,
+        },
+      );
       _lastSyncTime = DateTime.now();
+    } catch (e) {
+      debugPrint('CosmeticProvider: settings sync failed: $e');
     } finally {
       _isSyncing = false;
       notifyListeners();
@@ -400,7 +447,7 @@ class CosmeticProvider with ChangeNotifier {
     try {
       final directory = await getApplicationDocumentsDirectory();
       final file = File('${directory.path}/cosmetic_backup.json');
-      
+
       final data = {
         'sessions': _sessions.map((s) => s.toJson()).toList(),
         'packages': _packages.map((p) => p.toJson()).toList(),
@@ -415,7 +462,7 @@ class CosmeticProvider with ChangeNotifier {
         },
         'patientLaserDefaults': _patientLaserDefaults, // Ensure this map is encodable
       };
-      
+
       await file.writeAsString(jsonEncode(data));
       debugPrint('CosmeticProvider: Saved local backup.');
     } catch (e) {
@@ -459,7 +506,7 @@ class CosmeticProvider with ChangeNotifier {
         _catalogServices.clear();
         _catalogServices.addAll((data['catalogServices'] as List).map((e) => CosmeticCatalogService.fromJson(e)));
       }
-      
+
       notifyListeners();
       debugPrint('CosmeticProvider: Loaded from local backup.');
     } catch (e) {
