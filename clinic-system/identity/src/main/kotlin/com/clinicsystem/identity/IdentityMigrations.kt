@@ -8,6 +8,7 @@ import com.clinicsystem.database.migration.MigrationLoader
 object IdentityMigrations {
     private val entries = listOf(
         MigrationEntry(version = 2, name = "identity", fileName = "V2__identity.sql"),
+        MigrationEntry(version = 15, name = "role_templates", fileName = "V15__role_templates.sql"),
     )
 
     fun all(): List<Migration> = MigrationLoader.load(entries)

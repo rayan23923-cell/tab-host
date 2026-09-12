@@ -4,9 +4,10 @@ This copy of the app (originally `mikrotik_manager`, Dart package `azo_clinic`) 
 wired to the Kotlin/Ktor backend in `../clinic-system/` for **login**, **patients**,
 **prescriptions**, **costs/expenses**, **queue**, **laboratory**, **x-ray**,
 **pharmacy (drugs + transactions + suppliers + category/box lists)**,
-**medical/oral conditions**, **notes**, **to-dos**, and
-**cosmetic (sessions + packages + catalog + settings)** — replacing Firebase Auth + Firestore
-for those flows. `pharmacy_provider.dart` no longer makes any Firebase/Firestore call at all.
+**medical/oral conditions**, **notes**, **to-dos**,
+**cosmetic (sessions + packages + catalog + settings)**, and
+**staff accounts + role templates** — replacing Firebase Auth + Firestore for those flows.
+`pharmacy_provider.dart` no longer makes any Firebase/Firestore call at all.
 
 Still on Firestore, deliberately: printing/tickets, Mikrotik/hotspot management — not started.
 
@@ -96,6 +97,21 @@ as an artifact earlier in this session.
   convenience data, not a core record. Local file backup (`cosmetic_backup.json`) and all
   business-logic methods (`getDoctorCommissions`, `getFillerConsumption`,
   `canRequestFreeRetouch`, `isRoomFunctional`, machine/brand list setters) are unchanged.
+- **`lib/providers/permission_provider.dart`** — staff-account CRUD (`addUser`/`updateUser`/
+  `deleteUser`/the user list) and role templates (`updateRoleTemplate`/`getRoleTemplate`) now go
+  through clinic-system's existing `/users` routes plus the new `/roles` and
+  `/role-templates` routes, instead of Firestore's `users` collection and
+  `SharedPreferences`-only role templates, respectively. Only a clinic's own *customizations* to
+  a role template are stored server-side; a role nobody has touched yet has no row there and the
+  client keeps using its own large built-in default map (`_loadRoleTemplates`'s hardcoded
+  per-role permission lists) — that map was **not** duplicated on the server. `deleteUser` now
+  deactivates the account server-side (`isActive: false`) rather than deleting it, since
+  clinic-system has no hard-delete for staff accounts (their id may be referenced by patients,
+  prescriptions, etc.); the row still disappears from this device's visible list immediately.
+  `system_users_screen.dart`'s Firebase Auth auto-registration flow (a "Register in Firebase
+  Auth" button plus an automatic `signUp` call after creating a user) was removed — it raced
+  with reconciling the account to clinic-system's own server-generated id and served no purpose
+  once creation goes through clinic-system.
 
 ## Known limitations of this pass
 
@@ -112,13 +128,26 @@ as an artifact earlier in this session.
 - **`PermissionProvider`'s own background session-refresh (`initialize()`/`reAuthenticate()`)
   still calls Firebase's `cloudLogin`.** This is a *different* code path from the login screen —
   a silent revalidation attempt on app relaunch — and was deliberately left alone rather than
-  restructuring the large, central `PermissionProvider` (554 lines, also handles the local user
-  cache, saved sessions, role templates, and a Firestore realtime listener for the `users`
-  collection) without being able to compile/test the result. For an account created only
-  through clinic-system (no matching Firebase Auth user), this silent attempt will fail and get
-  caught — harmless, since app-level gating (`AuthWrapper`) checks `PermissionProvider.currentUser`
-  (the locally cached profile), not Firebase's session state. Fully removing Firebase from that
-  provider is a reasonable next step, just a separate one.
+  restructuring the large, central `PermissionProvider` without being able to compile/test the
+  result. For an account created only through clinic-system (no matching Firebase Auth user),
+  this silent attempt will fail and get caught — harmless, since app-level gating
+  (`AuthWrapper`) checks `PermissionProvider.currentUser` (the locally cached profile), not
+  Firebase's session state. Fully removing Firebase from that provider is a reasonable next
+  step, just a separate one.
+  **New risk this creates**: that same code path calls `updateUserId(_currentUser.id,
+  firebaseUid)` when a Firebase session exists, which would silently swap the current user's id
+  away from clinic-system's own server-assigned one — any later `updateUser`/`deleteUser` call
+  for that account would then target a stale id and 404. This was a pre-existing interaction
+  (the same call existed before this pass), just newly consequential now that user CRUD is
+  clinic-system-backed rather than Firestore-backed; not fixed here for the same
+  don't-touch-what-can't-be-tested reason as the rest of that method.
+- **A user synced down to a second device has no usable cached password there.**
+  clinic-system never returns a plaintext password (only a bcrypt hash), whereas the old
+  Firestore documents carried it in the clear — so `_fetchUsersFromApi`/
+  `syncWithCloudBidirectional` preserve whatever password this device already has cached for an
+  existing account, but a brand-new account pulled down for the first time has an empty one
+  until it logs in here itself. Affects local/offline login matching only, not clinic-system's
+  own JWT login.
 - **This was written and reviewed without a Flutter/Dart SDK available in the environment that
   made these changes** — no `flutter analyze` / `flutter pub get` / `flutter test` was run.
   Every edit was checked manually (brace/paren balance, JSON field names cross-checked

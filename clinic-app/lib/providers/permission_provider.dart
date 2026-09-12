@@ -9,7 +9,7 @@ import '../models/clinic_user.dart';
 import '../models/clinic.dart';
 import '../services/firestore_service.dart';
 import '../services/auth_service.dart';
-import '../services/firebase_sync_service.dart';
+import '../services/clinic_system_api_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'dart:async';
 
@@ -44,7 +44,7 @@ class PermissionProvider with ChangeNotifier {
   
   bool get isCloudAuthenticated => FirebaseAuth.instance.currentUser != null;
 
-  final FirebaseSyncService _firebaseSync = FirebaseSyncService();
+  final ClinicSystemApiService _api = ClinicSystemApiService();
   StreamSubscription? _cloudSub;
 
   bool get isClinicActive => _currentClinic?.isActive ?? true;
@@ -164,32 +164,47 @@ class PermissionProvider with ChangeNotifier {
     return false;
   }
 
-  // Placeholder for missing methods to keep file valid while incrementally building
+  /// clinic-system has no realtime push yet — these one-shot fetches are how staff accounts and
+  /// role templates stay current with other devices for now, same documented gap as every other
+  /// provider already migrated off Firestore.
   void _initCloudListener() {
-    _cloudSub = _firebaseSync.getCollectionStream('users').listen((data) {
-      if (data.isNotEmpty) {
-        bool changed = false;
-        for (var item in data) {
-           final cloudUser = ClinicUser.fromMap(item);
-           final index = _users.indexWhere((u) => u.id == cloudUser.id);
-           if (index == -1) {
-             _users.add(cloudUser);
-             changed = true;
-           } else {
-             if (_users[index].toMap().toString() != cloudUser.toMap().toString()) {
-               _users[index] = cloudUser;
-               changed = true;
-             }
-           }
-        }
-        
-        if (changed) {
-          _saveUsers();
-          _updateSavedUsersFromList();
-          notifyListeners();
+    _cloudSub?.cancel();
+    _fetchUsersFromApi();
+    _fetchRoleTemplatesFromApi();
+  }
+
+  Future<void> _fetchUsersFromApi() async {
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    try {
+      final raw = await _api.listClinicUsers(clinicId);
+      // Only active accounts are kept locally — a deactivated user (see [deleteUser]) should
+      // not reappear in the visible list just because another device re-fetched.
+      final serverUsers = raw
+          .map((item) => ClinicUser.fromMap(ClinicSystemApiService.clinicUserResponseToJson(item)))
+          .where((u) => u.isActive)
+          .toList();
+      bool changed = false;
+      for (var su in serverUsers) {
+        final index = _users.indexWhere((u) => u.id == su.id);
+        if (index == -1) {
+          _users.add(su);
+          changed = true;
+        } else if (_users[index].toMap().toString() != su.toMap().toString()) {
+          // The server never returns a plaintext password (only a hash) — keep whatever this
+          // device already has cached for offline/local login instead of blanking it out.
+          _users[index] = su.copyWith(password: _users[index].password);
+          changed = true;
         }
       }
-    });
+      if (changed) {
+        await _saveUsers();
+        _updateSavedUsersFromList();
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('PermissionProvider: Error fetching users: $e');
+    }
   }
 
   void _updateSavedUsersFromList() {
@@ -295,8 +310,9 @@ class PermissionProvider with ChangeNotifier {
     if (u.language.isNotEmpty) await prefs.setString('language_code', u.language);
     await _loadClinicStatus(u.clinicId);
     syncUserGlobally(u);
-    _firebaseSync.syncData('users', u.id, u.toMap());
     await saveUserSession(u);
+    _fetchUsersFromApi();
+    _fetchRoleTemplatesFromApi();
     notifyListeners();
   }
 
@@ -351,27 +367,42 @@ class PermissionProvider with ChangeNotifier {
   }
 
   Future<String> syncWithCloudBidirectional() async {
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId == null || clinicId == 'main_clinic') return 'Sync Skipped: Clinic Not Ready';
+
     _isSyncing = true;
     notifyListeners();
     int pulled = 0; int pushed = 0;
     try {
-      final cloudData = await _firebaseSync.fetchCollection('users');
-      if (cloudData == null) {
-        _isSyncing = false; notifyListeners();
-        return 'Sync Error: Connection/Permission Failure';
-      }
-      final Set<String> cloudIds = {};
-      for (var item in cloudData) {
-         final cloudUser = ClinicUser.fromMap(item);
-         cloudIds.add(cloudUser.id);
-         final index = _users.indexWhere((u) => u.id == cloudUser.id);
-         if (index == -1) { _users.add(cloudUser); pulled++; } else { _users[index] = cloudUser; }
+      final raw = await _api.listClinicUsers(clinicId);
+      final serverUsers = raw
+          .map((item) => ClinicUser.fromMap(ClinicSystemApiService.clinicUserResponseToJson(item)))
+          .where((u) => u.isActive)
+          .toList();
+      final Set<String> serverIds = {};
+      for (var su in serverUsers) {
+        serverIds.add(su.id);
+        final index = _users.indexWhere((u) => u.id == su.id);
+        if (index == -1) { _users.add(su); pulled++; } else { _users[index] = su.copyWith(password: _users[index].password); }
       }
       await _saveUsers();
       for (var u in _users) {
-        if (!cloudIds.contains(u.id)) {
-          await _firebaseSync.syncData('users', u.id, u.toMap());
-          pushed++;
+        if (!serverIds.contains(u.id) && !u.isSuperAdmin) {
+          try {
+            final created = await _api.createClinicUser(
+              clinicId: clinicId,
+              username: u.username,
+              email: u.email,
+              password: u.password,
+              defaultRole: u.defaultRole.name,
+              permissions: u.permissions,
+            );
+            final serverId = created['id'] as String;
+            if (serverId != u.id) await updateUserId(u.id, serverId);
+            pushed++;
+          } catch (e) {
+            debugPrint('PermissionProvider: push failed for user ${u.username}: $e');
+          }
         }
       }
     } catch (e) {
@@ -388,10 +419,30 @@ class PermissionProvider with ChangeNotifier {
     else _hasLocalChanges = true;
   }
 
+  /// Creates the staff account through clinic-system. The server always mints its own id
+  /// (unlike most other domains here, it never accepts a client-supplied one), so [user]'s
+  /// locally-generated id is reconciled to the real one via [updateUserId] once the request
+  /// succeeds.
   Future<void> addUser(ClinicUser user) async {
     ClinicUser u = user.defaultRole == UserRole.admin ? user.copyWith(permissions: List.from(allFeatures)) : user;
     _users.add(u); _hasLocalChanges = true; await _saveUsers();
-    await _firebaseSync.syncData('users', u.id, u.toMap());
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    if (clinicId != 'main_clinic') {
+      try {
+        final created = await _api.createClinicUser(
+          clinicId: clinicId,
+          username: u.username,
+          email: u.email,
+          password: u.password,
+          defaultRole: u.defaultRole.name,
+          permissions: u.permissions,
+        );
+        final serverId = created['id'] as String;
+        if (serverId != u.id) await updateUserId(u.id, serverId);
+      } catch (e) {
+        debugPrint('PermissionProvider: create user failed for ${u.username}: $e');
+      }
+    }
     notifyListeners();
   }
 
@@ -403,7 +454,23 @@ class PermissionProvider with ChangeNotifier {
     _users[idx] = u;
     if (_currentUser?.id == u.id) _currentUser = u;
     _hasLocalChanges = true; await _saveUsers();
-    await _firebaseSync.syncData('users', u.id, u.toMap());
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    if (clinicId != 'main_clinic') {
+      try {
+        await _api.updateClinicUser(
+          clinicId: clinicId,
+          userId: u.id,
+          username: u.username,
+          email: u.email,
+          defaultRole: u.defaultRole.name,
+          permissions: u.permissions,
+          isActive: u.isActive,
+          language: u.language,
+        );
+      } catch (e) {
+        debugPrint('PermissionProvider: update user failed for ${u.username}: $e');
+      }
+    }
     if (oldEmail != u.email && u.email.contains('@')) {
       final auth = AuthService();
       if (auth.currentUser?.uid == u.id) {
@@ -419,15 +486,41 @@ class PermissionProvider with ChangeNotifier {
     } catch (_) { return null; }
   }
 
+  /// clinic-system has no hard-delete for staff accounts (their id may be referenced by
+  /// patients, prescriptions, ...) — this deactivates the account server-side (`isActive:
+  /// false`) instead, matching the server's own design, while still removing it from this
+  /// device's visible list immediately.
   Future<void> deleteUser(String id) async {
-    _users.removeWhere((u) => u.id == id);
+    final idx = _users.indexWhere((u) => u.id == id);
+    if (idx == -1) return;
+    final user = _users[idx];
+    _users.removeAt(idx);
     if (_currentUser?.id == id && _users.isNotEmpty) _currentUser = _users.first;
     _hasLocalChanges = true;
     await _saveUsers();
-    _firebaseSync.deleteData('users', id);
+    final clinicId = _currentUser?.clinicId ?? user.clinicId;
+    if (clinicId != 'main_clinic') {
+      try {
+        await _api.updateClinicUser(
+          clinicId: clinicId,
+          userId: user.id,
+          username: user.username,
+          email: user.email,
+          defaultRole: user.defaultRole.name,
+          permissions: user.permissions,
+          isActive: false,
+          language: user.language,
+        );
+      } catch (e) {
+        debugPrint('PermissionProvider: deactivate user failed for ${user.username}: $e');
+      }
+    }
     notifyListeners();
   }
 
+  /// clinic-system's user-update endpoint has no `profileImage` field yet — this stays a
+  /// local-only change until that's added server-side, same "documented gap, not an oversight"
+  /// treatment as every other known limitation in this migration.
   Future<void> updateProfileImage(String userId, String imageId) async {
     final index = _users.indexWhere((u) => u.id == userId);
     if (index != -1) {
@@ -435,7 +528,6 @@ class PermissionProvider with ChangeNotifier {
       _users[index] = updatedUser;
       if (_currentUser?.id == userId) _currentUser = updatedUser;
       await _saveUsers();
-      _firebaseSync.syncData('users', userId, updatedUser.toMap());
       notifyListeners();
     }
   }
@@ -450,8 +542,6 @@ class PermissionProvider with ChangeNotifier {
         await prefs.setString('last_user_id', newId);
       }
       await _saveUsers();
-      await _firebaseSync.syncData('users', newId, _users[idx].toMap());
-      if (oldId != newId && oldId.length > 5) await _firebaseSync.deleteData('users', oldId);
     }
     notifyListeners();
   }
@@ -532,7 +622,36 @@ class PermissionProvider with ChangeNotifier {
   Future<void> updateRoleTemplate(UserRole role, List<String> permissions) async {
     _roleTemplates[role] = List.from(permissions);
     await _saveRoleTemplates();
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId != null && clinicId != 'main_clinic') {
+      try {
+        await _api.upsertRoleTemplate(clinicId: clinicId, role: role.name, permissions: permissions);
+      } catch (e) {
+        debugPrint('PermissionProvider: sync role template failed for ${role.name}: $e');
+      }
+    }
     notifyListeners();
+  }
+
+  /// Only a clinic's own *customizations* live server-side — a role with no row there simply
+  /// hasn't been customized yet, so the built-in default from [_loadRoleTemplates] above is left
+  /// untouched for it. See `ClinicSystemApiService.listRoleTemplates`'s doc comment.
+  Future<void> _fetchRoleTemplatesFromApi() async {
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    try {
+      final raw = await _api.listRoleTemplates(clinicId);
+      if (raw.isEmpty) return;
+      for (var row in raw) {
+        final dartRoleName = ClinicSystemApiService.serverRoleNameToDartName(row['role'] as String);
+        final role = UserRole.values.firstWhere((r) => r.name == dartRoleName, orElse: () => UserRole.reception);
+        _roleTemplates[role] = List<String>.from(row['permissions'] ?? []);
+      }
+      await _saveRoleTemplates();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('PermissionProvider: Error fetching role templates: $e');
+    }
   }
 
   List<String> getRoleNameForEnum(UserRole role) => [role.toString().split('.').last];

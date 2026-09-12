@@ -13,6 +13,7 @@ class ClinicUser {
   final Map<String, dynamic> preferences;
   final String clinicId; // Clinic this user belongs to
   final bool isSuperAdmin; // Can manage multiple clinics
+  final bool isActive; // clinic-system has no hard-delete for staff accounts — see PermissionProvider.deleteUser
 
   ClinicUser({
     required this.id,
@@ -27,6 +28,7 @@ class ClinicUser {
     this.preferences = const {},
     this.clinicId = 'main_clinic', // Default to main clinic
     this.isSuperAdmin = false,
+    this.isActive = true,
   });
 
   Map<String, dynamic> toMap() {
@@ -43,6 +45,7 @@ class ClinicUser {
       'preferences': preferences,
       'clinicId': clinicId,
       'isSuperAdmin': isSuperAdmin,
+      'isActive': isActive,
     };
   }
 
@@ -60,6 +63,7 @@ class ClinicUser {
       preferences: Map<String, dynamic>.from(map['preferences'] ?? {}),
       clinicId: map['clinicId'] ?? 'main_clinic',
       isSuperAdmin: map['isSuperAdmin'] ?? false,
+      isActive: map['isActive'] ?? true,
     );
   }
 
@@ -76,6 +80,7 @@ class ClinicUser {
     Map<String, dynamic>? preferences,
     String? clinicId,
     bool? isSuperAdmin,
+    bool? isActive,
   }) {
     return ClinicUser(
       id: id ?? this.id,
@@ -90,6 +95,7 @@ class ClinicUser {
       preferences: preferences ?? this.preferences,
       clinicId: clinicId ?? this.clinicId,
       isSuperAdmin: isSuperAdmin ?? this.isSuperAdmin,
+      isActive: isActive ?? this.isActive,
     );
   }
 }

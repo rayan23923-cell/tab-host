@@ -22,6 +22,28 @@ class ClinicSystemApiException implements Exception {
 /// mirroring how this app already treats them locally. Every other
 /// `Patient.toJson()` key is a typed, queryable field on the server. See
 /// clinic-system/README.md for the full rationale.
+/// Maps this app's local `UserRole` enum names (declared in `permission_provider.dart`, e.g.
+/// `xrayTechnician`) to clinic-system's own `UserRole` enum names (e.g. `XRAY_TECHNICIAN`).
+/// Both list the same 9 roles in the same order, but the wire format is always the server's
+/// own upper-snake-case name — never an index, since the DTOs carry it as a plain string.
+const Map<String, String> kDartRoleNameToServerRoleName = {
+  'admin': 'ADMIN',
+  'doctor': 'DOCTOR',
+  'reception': 'RECEPTION',
+  'accountant': 'ACCOUNTANT',
+  'pharmacist': 'PHARMACIST',
+  'laboratory': 'LABORATORY',
+  'cosmetic': 'COSMETIC',
+  'xrayTechnician': 'XRAY_TECHNICIAN',
+  'dentist': 'DENTIST',
+};
+
+/// This app's local `UserRole` enum values in their declared order — used to convert a role
+/// name back into the plain `int` index `ClinicUser.fromMap`/`UserRole.values[...]` expect.
+const List<String> kDartRoleOrder = [
+  'admin', 'doctor', 'reception', 'accountant', 'pharmacist', 'laboratory', 'cosmetic', 'xrayTechnician', 'dentist',
+];
+
 const List<String> kPatientClinicalDataKeys = [
   'imagePaths',
   'radiographPaths',
@@ -1397,4 +1419,119 @@ class ClinicSystemApiService {
     if (details is Map) flat.addAll(Map<String, dynamic>.from(details));
     return flat;
   }
+
+  // --- Clinic users (staff accounts) ---
+
+  Future<List<Map<String, dynamic>>> listClinicUsers(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/users'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> createClinicUser({
+    required String clinicId,
+    required String username,
+    required String email,
+    required String password,
+    required String defaultRole,
+    required List<String> permissions,
+  }) {
+    return _authorized(() async {
+      final body = {
+        'username': username,
+        'email': email,
+        'password': password,
+        'defaultRole': kDartRoleNameToServerRoleName[defaultRole] ?? defaultRole.toUpperCase(),
+        'permissions': permissions,
+      };
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/users'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  /// clinic-system has no hard-delete for staff accounts (their id may be referenced by
+  /// patients, prescriptions, ...) — pass `isActive: false` to deactivate instead, matching the
+  /// server's own design; see `PermissionProvider.deleteUser`.
+  Future<Map<String, dynamic>> updateClinicUser({
+    required String clinicId,
+    required String userId,
+    required String username,
+    required String email,
+    required String defaultRole,
+    required List<String> permissions,
+    required bool isActive,
+    String language = 'en',
+  }) {
+    return _authorized(() async {
+      final body = {
+        'username': username,
+        'email': email,
+        'defaultRole': kDartRoleNameToServerRoleName[defaultRole] ?? defaultRole.toUpperCase(),
+        'permissions': permissions,
+        'isActive': isActive,
+        'language': language,
+      };
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/users/$userId'),
+        headers: _authHeaders,
+        body: jsonEncode(body),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  /// Flattens a `ClinicUserResponse` into the shape `ClinicUser.fromMap` expects — `defaultRole`
+  /// becomes this app's local enum index rather than the server's upper-snake-case name string.
+  /// The server never returns a plaintext password (it only ever stores a hash), so the caller
+  /// is responsible for preserving any locally-cached password for an existing user; a user
+  /// synced down for the first time on this device has no cached password until it logs in here.
+  static Map<String, dynamic> clinicUserResponseToJson(Map<String, dynamic> response) {
+    final flat = Map<String, dynamic>.from(response);
+    final serverRole = flat.remove('defaultRole') as String?;
+    final dartRoleName = kDartRoleNameToServerRoleName.entries
+        .firstWhere((e) => e.value == serverRole, orElse: () => const MapEntry('reception', 'RECEPTION'))
+        .key;
+    flat['defaultRole'] = kDartRoleOrder.indexOf(dartRoleName);
+    return flat;
+  }
+
+  // --- Roles & role templates ---
+
+  Future<List<String>> listRoles() {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/roles'), headers: _authHeaders);
+      final list = _decode(response) as List;
+      return list.map((item) => (item as Map)['name'] as String).toList();
+    });
+  }
+
+  /// Only a clinic's own *customizations* live server-side (one row per clinic + role) — a
+  /// role nobody has customized yet simply has no row, and the caller should fall back to this
+  /// app's own built-in default template for it (`PermissionProvider._loadRoleTemplates`'s
+  /// hardcoded map), same as `getCosmeticSettings` returning nothing until a clinic saves once.
+  Future<List<Map<String, dynamic>>> listRoleTemplates(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/role-templates'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> upsertRoleTemplate({required String clinicId, required String role, required List<String> permissions}) {
+    return _authorized(() async {
+      final serverRole = kDartRoleNameToServerRoleName[role] ?? role.toUpperCase();
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/role-templates/$serverRole'),
+        headers: _authHeaders,
+        body: jsonEncode({'permissions': permissions}),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  /// Converts a `RoleTemplateResponse.role` (the server's upper-snake-case name) back to this
+  /// app's local `UserRole` enum name.
+  static String serverRoleNameToDartName(String serverRoleName) => kDartRoleNameToServerRoleName.entries
+      .firstWhere((e) => e.value == serverRoleName, orElse: () => MapEntry(serverRoleName.toLowerCase(), serverRoleName))
+      .key;
 }

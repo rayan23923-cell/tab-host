@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 import '../providers/permission_provider.dart';
 import '../providers/l10n_provider.dart';
 import '../models/clinic_user.dart';
-import '../services/auth_service.dart';
 import 'role_templates_screen.dart';
 
 class SystemUsersScreen extends StatefulWidget {
@@ -170,20 +169,8 @@ class _SystemUsersScreenState extends State<SystemUsersScreen> {
                 } else {
                   permissions.addUser(newUser);
                   debugPrint('Added user: ${newUser.username} with ${newUser.permissions.length} permissions');
-                  
-                  // Background sign-up if online
-                  if (newUser.email.contains('@')) {
-                    AuthService().signUp(newUser.email, newUser.password).then((credential) {
-                      if (credential?.user != null) {
-                        debugPrint('Auto-registered ${newUser.username} in Firebase Auth. Updating ID to ${credential!.user!.uid}');
-                        permissions.updateUserId(newUser.id, credential.user!.uid);
-                      }
-                    }).catchError((e) {
-                      debugPrint('Auto-registration failed for ${newUser.username}: $e');
-                    });
-                  }
                 }
-                
+
                 Navigator.pop(ctx);
               } : null,
               child: const Text('Save'),
@@ -245,24 +232,6 @@ class _SystemUsersScreenState extends State<SystemUsersScreen> {
                         icon: const Icon(Icons.edit),
                         onPressed: permissionProvider.canModifyData ? () => _showUserDialog(user) : null,
                       ),
-                      if (!isCurrent)
-                        IconButton(
-                          icon: const Icon(Icons.cloud_upload_outlined),
-                          tooltip: 'Register in Firebase Auth',
-                          onPressed: permissionProvider.canModifyData ? () async {
-                            final messenger = ScaffoldMessenger.of(context);
-                            try {
-                              await AuthService().signUp(user.email, user.password);
-                              messenger.showSnackBar(
-                                SnackBar(content: Text('Registered ${user.username} in Firebase Auth')),
-                              );
-                            } catch (e) {
-                              messenger.showSnackBar(
-                                SnackBar(content: Text('Error: $e')),
-                              );
-                            }
-                          } : null,
-                        ),
                       if (!isCurrent)
                         IconButton(
                           icon: const Icon(Icons.delete, color: Colors.red),
