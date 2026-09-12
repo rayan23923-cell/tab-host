@@ -154,13 +154,26 @@ Flutter دفعة واحدة (صيدلية، مختبر، أشعة، تجميل،
 | GET | `/api/v1/clinics/{id}/prescriptions/{id}` | نفس ما سبق |
 | PUT | `/api/v1/clinics/{id}/prescriptions/{id}/status` | نفس ما سبق |
 | DELETE | `/api/v1/clinics/{id}/prescriptions/{id}` | نفس ما سبق |
+| GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/costs[/​{id}]` | صلاحية `cost` |
+| GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/expenses[/​{id}]` | صلاحية `cost` |
+| GET, POST | `/api/v1/clinics/{id}/queue` | صلاحية `queue` |
+| PUT | `/api/v1/clinics/{id}/queue/{id}/called` | نفس ما سبق |
+| DELETE | `/api/v1/clinics/{id}/queue/{id}` | نفس ما سبق |
+| GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/lab-tests[/​{id}]` | صلاحية `laboratory` |
+| GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/lab-groups[/​{id}]` | نفس ما سبق |
+| GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/lab-requests[/​{id}]` | نفس ما سبق |
+| GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/xray-types[/​{id}]` | صلاحية `x_ray` |
+| GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/xray-requests[/​{id}]` | نفس ما سبق |
+| GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/pharmacy-drugs[/​{id}]` | صلاحية `pharmacy` |
+| GET, POST, DELETE | `/api/v1/clinics/{id}/pharmacy-transactions[/​{id}]` | نفس ما سبق |
 
 ## التحقق الذي تم فعليًا
 
-- `gradle clean build` من جذر `clinic-system/` — **ناجح**، **49 اختبارًا** عبر
-  كل الموديولات الخمسة (unit + migration + repository tests على SQLite حقيقي +
+- `gradle clean build` من جذر `clinic-system/` — **ناجح**، **116 اختبارًا** عبر
+  كل الموديولات (unit + migration + repository tests على SQLite حقيقي +
   API integration عبر `testApplication` + rate-limit + عزل بين العيادات +
-  صلاحيات super-admin)، **صفر إخفاقات**.
+  صلاحيات super-admin)، **صفر إخفاقات**. (كان 49 اختبارًا عند نهاية Phase 3؛ ارتفع
+  مع كل موديول Domain أُضيف لاحقًا — راجع تحديثات هذا الملف أدناه لتفاصيل كل واحد.)
 - سيناريو حقيقي كامل على سيرفر فعلي عبر `curl`: تسجيل دخول super-admin
   الافتراضي → إنشاء عيادة جديدة وربط admin بها → تسجيل دخول ذلك الـadmin →
   إنشاء موظف استقبال بصلاحيات محددة → إنشاء مريض → تحديثه ببيانات سريرية
@@ -208,13 +221,50 @@ xerial's sqlite-jdbc الافتراضي لا يعمل على Android — الت�
 المتحقق منها بعد (لا بيئة أندرويد فعلية توفّرت لاختبارها) في
 `clinic-host/README.md`.
 
+## تحديث: خمسة موديولات جديدة — `:finance`، `:queue`، `:laboratory`، `:xray`، `:pharmacy`
+
+استمرار لنفس نمط `:patients`/`:prescriptions` (أعمدة مكتوبة النوع للحقول البسيطة
++ حقل/حقول JSON مبهمة للبيانات المتداخلة/القوائم)، دومين تلو الآخر، كل واحد بموديول
+Gradle مستقل واختباراته الخاصة:
+
+- **`:finance`** — `CostEntry` (دخل مرتبط بمريض) و`ExpenseEntry` (مصاريف العيادة)،
+  كلاهما تحت صلاحية `cost` الواحدة (تطابق كيف يجمّعهما تطبيق Flutter فعليًا).
+- **`:queue`** — تذاكر الانتظار (إنشاء/عرض/تحديد كمُنادى/حذف). منطق الصوت/TTS
+  والبث عبر الشبكة المحلية في `queue_provider.dart` بقي كما هو تمامًا — غير مرتبط
+  بـ Firestore أصلًا.
+- **`:laboratory`** — `LabTest` (كتالوج الفحوصات) + `LabGroup` (باقات/عروض) +
+  `LabRequest` (طلب فحص لمريض، بمسار حالة pending→completed ونتائج).
+- **`:xray`** — نفس نمط المختبر بالضبط: `XRayType` (كتالوج) + `XRayRequest`، لكن
+  بدون "مجموعات" (لا مفهوم مكافئ لها في الأشعة أصلًا).
+- **`:pharmacy`** — `PharmacyDrug` (كتالوج/مخزون) + `PharmacyTransaction` (بيع/شراء).
+  **قرار نطاق واعٍ**: الموردون (`pharmacy_suppliers`) وقوائم الفئات/الأدراج
+  (`pharmacy_categories`/`pharmacy_drug_categories`/`pharmacy_boxes`) **بقيت على
+  Firestore عمدًا** في هذا التمرير — بيانات مرجعية بسيطة (قوائم أسماء) وليست سجلات
+  سريرية/مالية جوهرية، ودمجها الآن كان سيضخّم الدفعة بدل تركيز الجهد على الأساسيات
+  الفعلية (الدواء والمعاملة). عند الحاجة تُضاف كموديول صغير لاحق بنفس النمط.
+  تعديل تبعي واحد: `_initPrescriptionCloudListener` في `pharmacy_provider.dart` كان
+  يقرأ `prescription_history` مباشرة من Firestore — بعد ترحيل الوصفات لـ
+  clinic-system، هذا كان سيصبح مصدرًا فارغًا/قديمًا بصمت، فاستُبدل بجلب من
+  `/prescriptions` هنا بدل تجاهل الخطأ.
+
+عميل Flutter مربوط بكل هذا الآن (`cost_provider.dart`، `expense_provider.dart`،
+`queue_provider.dart`، `laboratory_provider.dart`، `xray_provider.dart`،
+`pharmacy_provider.dart`) بنفس أسلوب `PatientProvider`. **116 اختبارًا، صفر إخفاقات**
+عبر `gradle clean build` الكامل (تحقّق فعلي، وليس افتراضًا).
+
 ## القادم (لم يُبنَ بعد، بانتظار قرار)
 
-- بقية الـ~28 domain المتبقية في التطبيق: صيدلية، مختبر، أشعة، تجميل، مالية
-  (تكاليف/مصاريف)، طوابير، ملاحظات، مهام، طباعة/تذاكر، وإدارة أجهزة
-  Mikrotik/hotspot — كل واحدة تُضاف كموديول جديد بنفس نمط `:patients`/`:prescriptions`
-  عند الحاجة؛ التفاصيل والترتيب المقترح في خطة `clinic-plan.html` المنشورة.
-- Audit logging (مثل `server/`) للتعديلات على سجلات المرضى/الوصفات — لم يُبنَ في
+- **`Cosmetic`** — عمدًا لم يُبنَ في هذه الدفعة. نموذج بياناته الحقيقي معقّد فعلًا:
+  جلسات متعددة الأنواع (`LaserSession`/`BotoxSession`/`SkinCareSession`/`FillerSession`،
+  كل واحد بحقول مختلفة)، باقات (`CosmeticPackage`) بمنطق خصم تلقائي، وكتلة إعدادات
+  (أسعار الصرف، أجهزة الليزر بحالاتها، علامات البوتوكس/الفيلر التجارية) — يحتاج جلسة
+  تصميم بيانات مستقلة ومركّزة بدل حشره على عجل بنفس قالب الدومينات الأخرى؛ إجباره
+  في هذا التمرير كان بالضبط نوع "الهلوسة" (تخمين تصميم دون تحقق كافٍ) المطلوب تجنبه.
+- بقية الدومينات الصغيرة: الحالات المرضية/الفموية (medical/oral conditions)،
+  الملاحظات (notes)، المهام (todos)، طباعة/تذاكر، وإدارة أجهزة Mikrotik/hotspot —
+  لم تُبنَ بعد أيضًا.
+- الموردون وقوائم الفئات/الأدراج للصيدلية (أعلاه) — تُركت على Firestore عمدًا.
+- Audit logging (مثل `server/`) للتعديلات على كل هذه السجلات — لم يُبنَ في
   هذا التمرير عمدًا، لكنه إضافة طبيعية تالية.
 - التحقق الفعلي من `clinic-host/` على جهاز أندرويد حقيقي (خصوصًا سائق SQLDroid) —
   لم يتوفر SDK/محاكي أندرويد في البيئة التي كتبت هذا المشروع.

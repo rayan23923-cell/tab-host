@@ -14,7 +14,10 @@ import com.clinicsystem.api.routes.healthRoutes
 import com.clinicsystem.api.routes.patientRoutes
 import com.clinicsystem.api.routes.financeRoutes
 import com.clinicsystem.api.routes.prescriptionRoutes
+import com.clinicsystem.api.routes.laboratoryRoutes
+import com.clinicsystem.api.routes.pharmacyRoutes
 import com.clinicsystem.api.routes.queueRoutes
+import com.clinicsystem.api.routes.xrayRoutes
 import com.clinicsystem.core.config.AppConfig
 import com.clinicsystem.database.DataSourceFactory
 import com.clinicsystem.database.DatabaseFactory
@@ -29,6 +32,11 @@ import com.clinicsystem.identity.clinic.ClinicRepository
 import com.clinicsystem.identity.clinic.ExposedClinicRepository
 import com.clinicsystem.identity.user.ClinicUserRepository
 import com.clinicsystem.identity.user.ExposedClinicUserRepository
+import com.clinicsystem.pharmacy.ExposedPharmacyDrugRepository
+import com.clinicsystem.pharmacy.ExposedPharmacyTransactionRepository
+import com.clinicsystem.pharmacy.PharmacyDrugService
+import com.clinicsystem.pharmacy.PharmacyMigrations
+import com.clinicsystem.pharmacy.PharmacyTransactionService
 import com.clinicsystem.patients.ExposedPatientRepository
 import com.clinicsystem.patients.PatientMigrations
 import com.clinicsystem.patients.PatientService
@@ -40,9 +48,21 @@ import com.clinicsystem.finance.FinanceMigrations
 import com.clinicsystem.prescriptions.ExposedPrescriptionRepository
 import com.clinicsystem.prescriptions.PrescriptionMigrations
 import com.clinicsystem.prescriptions.PrescriptionService
+import com.clinicsystem.laboratory.ExposedLabGroupRepository
+import com.clinicsystem.laboratory.ExposedLabRequestRepository
+import com.clinicsystem.laboratory.ExposedLabTestRepository
+import com.clinicsystem.laboratory.LabGroupService
+import com.clinicsystem.laboratory.LabRequestService
+import com.clinicsystem.laboratory.LabTestService
+import com.clinicsystem.laboratory.LaboratoryMigrations
 import com.clinicsystem.queue.ExposedQueueEntryRepository
 import com.clinicsystem.queue.QueueEntryService
 import com.clinicsystem.queue.QueueMigrations
+import com.clinicsystem.xray.ExposedXRayRequestRepository
+import com.clinicsystem.xray.ExposedXRayTypeRepository
+import com.clinicsystem.xray.XRayMigrations
+import com.clinicsystem.xray.XRayRequestService
+import com.clinicsystem.xray.XRayTypeService
 import io.ktor.server.application.Application
 import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
@@ -102,7 +122,8 @@ fun startServer(config: AppConfig): ServerHandle {
     val dataSource = DataSourceFactory.create(config)
     MigrationRunner(dataSource).migrate(
         DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all() +
-            PrescriptionMigrations.all() + FinanceMigrations.all() + QueueMigrations.all(),
+            PrescriptionMigrations.all() + FinanceMigrations.all() + QueueMigrations.all() +
+            LaboratoryMigrations.all() + XRayMigrations.all() + PharmacyMigrations.all(),
     )
     logger.info("DATABASE_CONNECTED")
 
@@ -148,6 +169,13 @@ fun Application.module(
     val costEntryService = CostEntryService(ExposedCostEntryRepository(database))
     val expenseEntryService = ExpenseEntryService(ExposedExpenseEntryRepository(database))
     val queueEntryService = QueueEntryService(ExposedQueueEntryRepository(database))
+    val labTestService = LabTestService(ExposedLabTestRepository(database))
+    val labGroupService = LabGroupService(ExposedLabGroupRepository(database))
+    val labRequestService = LabRequestService(ExposedLabRequestRepository(database))
+    val xrayTypeService = XRayTypeService(ExposedXRayTypeRepository(database))
+    val xrayRequestService = XRayRequestService(ExposedXRayRequestRepository(database))
+    val pharmacyDrugService = PharmacyDrugService(ExposedPharmacyDrugRepository(database))
+    val pharmacyTransactionService = PharmacyTransactionService(ExposedPharmacyTransactionRepository(database))
 
     configureSerialization()
     configureErrorHandling()
@@ -167,5 +195,8 @@ fun Application.module(
         prescriptionRoutes(prescriptionService, clinicUsers, jwtService)
         financeRoutes(costEntryService, expenseEntryService, clinicUsers, jwtService)
         queueRoutes(queueEntryService, clinicUsers, jwtService)
+        laboratoryRoutes(labTestService, labGroupService, labRequestService, clinicUsers, jwtService)
+        xrayRoutes(xrayTypeService, xrayRequestService, clinicUsers, jwtService)
+        pharmacyRoutes(pharmacyDrugService, pharmacyTransactionService, clinicUsers, jwtService)
     }
 }

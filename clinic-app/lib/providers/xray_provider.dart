@@ -5,8 +5,7 @@ import 'dart:async';
 import '../models/xray_request.dart';
 import '../models/xray_type.dart';
 import '../data/xray_data.dart';
-import '../services/firebase_sync_service.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import '../services/clinic_system_api_service.dart';
 import '../models/clinic_user.dart';
 
 import '../services/local_db_service.dart';
@@ -20,7 +19,7 @@ class XRayProvider with ChangeNotifier {
   bool _isLoading = false;
   ClinicUser? _currentUser;
   StreamSubscription? _typesSub;
-  final FirebaseSyncService _firebaseSync = FirebaseSyncService();
+  final ClinicSystemApiService _api = ClinicSystemApiService();
 
   void updateCurrentUser(ClinicUser? user) {
     if (_currentUser?.id != user?.id || _currentUser?.clinicId != user?.clinicId) {
@@ -97,110 +96,73 @@ class XRayProvider with ChangeNotifier {
 
   // --- Data Loading & Persistence ---
 
+  /// clinic-system has no realtime push yet — re-fetching via
+  /// `syncWithCloudBidirectional`/`_loadData` is how this provider stays
+  /// current with other devices for now, same documented gap as
+  /// patients/prescriptions/queue/laboratory.
   void _initRequestCloudListener() {
     _requestSub?.cancel();
-    final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) {
-      debugPrint('XRayProvider: Skipping cloud listener (No Firebase Auth/Clinic context)');
-      return;
-    }
-
-    _requestSub = _firebaseSync.getCollectionStream(
-      'xray_requests',
-      clinicId: clinicId
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        final all = data.map((item) => XRayRequest.fromJson(item as Map<String, dynamic>)).toList();
-        
-        _pendingRequests = all.where((r) => r.status == 'pending').toList();
-        _pendingRequests.sort((a, b) => b.date.compareTo(a.date));
-        
-        _completedRequests = all.where((r) => r.status == 'completed').toList();
-        _completedRequests.sort((a, b) => b.date.compareTo(a.date));
-        
-        // Save to local cache
-        for (var r in all) {
-          _localDb.saveXRayRequest(r.toJson(), isSynced: true);
-        }
-        
-        // Deletion Reconciliation: Remove local synced items that no longer exist in cloud
-        final cloudIds = all.map((r) => r.id).toList();
-        _localDb.reconcileClinicalData('xray_requests', clinicId, cloudIds);
-        
-        notifyListeners();
-      } else {
-        _pendingRequests = [];
-        _completedRequests = [];
-        notifyListeners();
-      }
-    },
-      onError: (e) => debugPrint('XRayProvider: Request stream error: $e')
-    );
   }
 
   void _initTypesCloudListener() {
     _typesSub?.cancel();
-    final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || FirebaseAuth.instance.currentUser == null) return;
-
-    _typesSub = _firebaseSync.getCollectionStream(
-      'xray_types',
-      clinicId: clinicId
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        final List<XRayType> cloudTypes = data.map((item) => XRayType.fromMap(item as Map<String, dynamic>)).toList();
-        _xrayTypes = cloudTypes;
-        
-        // Background Save to SQLite
-        for (var t in cloudTypes) {
-          _localDb.saveMasterData('xray_types', t.toMap(), isSynced: true);
-        }
-        
-        // Reconciliation
-        _localDb.reconcileMasterData('xray_types', clinicId, cloudTypes.map((e) => e.id).toList());
-        
-        notifyListeners();
-      } else {
-        // Automatically restore defaults if cloud is empty and local cache is empty
-        if (_xrayTypes.isEmpty) {
-          restoreDefaults();
-        }
-      }
-    });
   }
 
   Future<void> syncWithCloudBidirectional() async {
     final clinicId = _currentUser?.clinicId;
     if (clinicId == null || clinicId == 'main_clinic') return;
+    if (!_api.isLoggedIn) return;
 
     _isLoading = true;
     notifyListeners();
     try {
-       final cloudData = await _firebaseSync.fetchCollection('xray_requests', clinicId: clinicId);
-       final Set<String> cloudIds = {};
-       if (cloudData != null) {
-          final all = cloudData.map((item) => XRayRequest.fromJson(item)).toList();
-          for (var r in all) {
-            cloudIds.add(r.id);
-            if (r.status == 'pending') {
-               final idx = _pendingRequests.indexWhere((pr) => pr.id == r.id);
-               if (idx == -1) _pendingRequests.add(r); else _pendingRequests[idx] = r;
-            } else {
-               final idx = _completedRequests.indexWhere((cr) => cr.id == r.id);
-               if (idx == -1) _completedRequests.add(r); else _completedRequests[idx] = r;
-            }
-          }
-          _pendingRequests.sort((a, b) => b.date.compareTo(a.date));
-          _completedRequests.sort((a, b) => b.date.compareTo(a.date));
-          notifyListeners();
+       final rawRequests = await _api.listXRayRequests(clinicId);
+       final Set<String> serverIds = {};
+       final all = rawRequests.map((item) => XRayRequest.fromJson(ClinicSystemApiService.xrayRequestResponseToJson(item))).toList();
+       for (var r in all) {
+         serverIds.add(r.id);
+         if (r.status == 'pending') {
+            final idx = _pendingRequests.indexWhere((pr) => pr.id == r.id);
+            if (idx == -1) _pendingRequests.add(r); else _pendingRequests[idx] = r;
+         } else {
+            final idx = _completedRequests.indexWhere((cr) => cr.id == r.id);
+            if (idx == -1) _completedRequests.add(r); else _completedRequests[idx] = r;
+         }
        }
+       _pendingRequests.sort((a, b) => b.date.compareTo(a.date));
+       _completedRequests.sort((a, b) => b.date.compareTo(a.date));
+       notifyListeners();
 
        // Push
        final allLocal = [..._pendingRequests, ..._completedRequests];
        for (var r in allLocal) {
-         if (!cloudIds.contains(r.id)) {
+         if (!serverIds.contains(r.id)) {
            final reqToSync = r.clinicId.isEmpty ? r.copyWith(clinicId: clinicId) : r;
-           await _firebaseSync.syncData('xray_requests', r.id, reqToSync.toJson());
+           try {
+             await _api.createXRayRequest(clinicId: clinicId, requestJson: reqToSync.toJson());
+           } catch (e) {
+             debugPrint('XRayProvider: push failed for request ${r.id}: $e');
+           }
+         }
+       }
+
+       // Types (simplified: server wins on pull, local pushes if missing)
+       final rawTypes = await _api.listXRayTypes(clinicId);
+       final Set<String> serverTypeIds = {};
+       for (var raw in rawTypes) {
+         final item = XRayType.fromMap(ClinicSystemApiService.xrayTypeResponseToJson(raw));
+         serverTypeIds.add(item.id);
+         final idx = _xrayTypes.indexWhere((t) => t.id == item.id);
+         if (idx == -1) _xrayTypes.add(item); else _xrayTypes[idx] = item;
+       }
+       for (var t in _xrayTypes) {
+         if (!serverTypeIds.contains(t.id)) {
+           final tWithClinic = t.clinicId.isEmpty ? t.copyWith(clinicId: clinicId) : t;
+           try {
+             await _api.createXRayType(clinicId: clinicId, typeJson: tWithClinic.toMap());
+           } catch (e) {
+             debugPrint('XRayProvider: push failed for type ${t.id}: $e');
+           }
          }
        }
     } catch (e) {
@@ -295,7 +257,11 @@ class XRayProvider with ChangeNotifier {
     final typeWithClinic = type.copyWith(clinicId: clinicId);
     _xrayTypes.add(typeWithClinic);
     await _localDb.saveMasterData('xray_types', typeWithClinic.toMap(), isSynced: false);
-    await _firebaseSync.syncData('xray_types', type.id, typeWithClinic.toMap());
+    try {
+      await _api.createXRayType(clinicId: clinicId, typeJson: typeWithClinic.toMap());
+    } catch (e) {
+      debugPrint('XRayProvider: create type failed for ${type.id}: $e');
+    }
     notifyListeners();
   }
 
@@ -304,7 +270,12 @@ class XRayProvider with ChangeNotifier {
     if (index != -1) {
       _xrayTypes[index] = type;
       await _localDb.saveMasterData('xray_types', type.toMap(), isSynced: false);
-      await _firebaseSync.syncData('xray_types', type.id, type.toMap());
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.updateXRayType(clinicId: clinicId, typeId: type.id, typeJson: type.toMap());
+      } catch (e) {
+        debugPrint('XRayProvider: update type failed for ${type.id}: $e');
+      }
       notifyListeners();
     }
   }
@@ -312,7 +283,12 @@ class XRayProvider with ChangeNotifier {
   Future<void> deleteXRayType(String id) async {
     _xrayTypes.removeWhere((t) => t.id == id);
     await _localDb.deleteMasterData('xray_types', id);
-    await _firebaseSync.deleteData('xray_types', id);
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _api.deleteXRayType(clinicId: clinicId, typeId: id);
+    } catch (e) {
+      debugPrint('XRayProvider: delete type failed for $id: $e');
+    }
     notifyListeners();
   }
 
@@ -332,14 +308,14 @@ class XRayProvider with ChangeNotifier {
   Future<void> createRequest(XRayRequest request) async {
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     final requestWithClinic = request.copyWith(clinicId: clinicId);
-    // Optimistic local update (though cloud listener will overwrite)
+    // Optimistic local update
     _pendingRequests.insert(0, requestWithClinic);
     notifyListeners();
-    
+
     try {
       await _localDb.saveXRayRequest(requestWithClinic.toJson(), isSynced: false);
-      await _firebaseSync.syncData('xray_requests', request.id, requestWithClinic.toJson());
-      notifyListeners(); 
+      await _api.createXRayRequest(clinicId: clinicId, requestJson: requestWithClinic.toJson());
+      notifyListeners();
     } catch (e) {
       debugPrint('Error creating xray request: $e');
     }
@@ -352,15 +328,9 @@ class XRayProvider with ChangeNotifier {
       technicianNotes: notes,
       sentToAccountant: true, // Automatically send to accountant
     );
-    
-    // Optimistic local update
+
+    // Optimistic local update + sync (updateRequest already does both)
     await updateRequest(updated);
-    
-    try {
-      await _firebaseSync.syncData('xray_requests', request.id, updated.toJson());
-    } catch (e) {
-      debugPrint('Error completing xray request: $e');
-    }
   }
 
   Future<void> updateRequest(XRayRequest request) async {
@@ -384,7 +354,8 @@ class XRayProvider with ChangeNotifier {
 
     try {
       await _localDb.saveXRayRequest(request.toJson(), isSynced: false);
-      await _firebaseSync.syncData('xray_requests', request.id, request.toJson());
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      await _api.updateXRayRequest(clinicId: clinicId, requestId: request.id, requestJson: request.toJson());
       debugPrint('XRayProvider: Updated request ${request.id}');
     } catch (e) {
       debugPrint('Error updating xray request: $e');
@@ -394,7 +365,8 @@ class XRayProvider with ChangeNotifier {
   Future<void> deleteRequest(String id) async {
     try {
       await _localDb.deleteXRayRequest(id);
-      await _firebaseSync.deleteData('xray_requests', id);
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      await _api.deleteXRayRequest(clinicId: clinicId, requestId: id);
       notifyListeners();
     } catch (e) {
       debugPrint('Error deleting xray request: $e');
@@ -473,7 +445,11 @@ class XRayProvider with ChangeNotifier {
       debugPrint('XRayProvider: Restoring default X-Ray types...');
       for (var type in XRayData.initialXRayTypes) {
         final typeToSync = type.copyWith(clinicId: clinicId);
-        await _firebaseSync.syncData('xray_types', typeToSync.id, typeToSync.toMap());
+        try {
+          await _api.createXRayType(clinicId: clinicId, typeJson: typeToSync.toMap());
+        } catch (e) {
+          debugPrint('XRayProvider: restore type failed for ${type.id}: $e');
+        }
       }
       debugPrint('XRayProvider: Default X-Ray types restored.');
     } catch (e) {

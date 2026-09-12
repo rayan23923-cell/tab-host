@@ -530,4 +530,398 @@ class ClinicSystemApiService {
   /// clinic-system's `QueueEntryResponse` returns, so no key remapping is
   /// needed here (unlike patients/expenses).
   static Map<String, dynamic> queueEntryResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  // --- Laboratory ---
+
+  Future<List<Map<String, dynamic>>> listLabTests(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/lab-tests'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Map<String, dynamic> _labTestRequestBody(Map<String, dynamic> testJson) => {
+        'name': testJson['name'],
+        'department': testJson['department'] ?? '',
+        'category': testJson['category'] ?? '',
+        'sampleType': testJson['sampleType'] ?? '',
+        'unit': testJson['unit'] ?? '',
+        'normalRange': testJson['normalRange'] ?? '',
+        'price': testJson['price'] ?? 0.0,
+        'inputType': testJson['inputType'] ?? 'text',
+        'extra': {
+          for (final key in _labTestExtraKeys)
+            if (testJson.containsKey(key)) key: testJson[key],
+        },
+      };
+
+  /// Keys `LabTest.toMap()` keeps as optional, never-queried-individually
+  /// metadata — round-tripped as one opaque `extra` object server-side.
+  static const List<String> _labTestExtraKeys = [
+    'normalRangeMale', 'normalRangeFemale', 'panicLow', 'panicHigh',
+    'reagentType', 'notes', 'formula', 'description', 'options', 'defaultValue', 'abnormalFindings',
+  ];
+
+  Future<Map<String, dynamic>> createLabTest({required String clinicId, required Map<String, dynamic> testJson}) {
+    return _authorized(() async {
+      final body = {..._labTestRequestBody(testJson), 'id': testJson['id']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/lab-tests'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateLabTest({required String clinicId, required String testId, required Map<String, dynamic> testJson}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/lab-tests/$testId'),
+        headers: _authHeaders,
+        body: jsonEncode(_labTestRequestBody(testJson)),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteLabTest({required String clinicId, required String testId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/lab-tests/$testId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  /// Flattens a `LabTestResponse` back into the shape `LabTest.fromMap` expects.
+  static Map<String, dynamic> labTestResponseToJson(Map<String, dynamic> response) {
+    final flat = Map<String, dynamic>.from(response);
+    final extra = flat.remove('extra');
+    if (extra is Map) flat.addAll(Map<String, dynamic>.from(extra));
+    return flat;
+  }
+
+  Future<List<Map<String, dynamic>>> listLabGroups(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/lab-groups'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Map<String, dynamic> _labGroupRequestBody(Map<String, dynamic> groupJson) => {
+        'name': groupJson['name'],
+        'type': groupJson['type'] ?? 'group',
+        'price': groupJson['price'] ?? 0.0,
+        'description': groupJson['description'] ?? '',
+        'testIds': groupJson['testIds'] ?? [],
+      };
+
+  Future<Map<String, dynamic>> createLabGroup({required String clinicId, required Map<String, dynamic> groupJson}) {
+    return _authorized(() async {
+      final body = {..._labGroupRequestBody(groupJson), 'id': groupJson['id']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/lab-groups'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateLabGroup({required String clinicId, required String groupId, required Map<String, dynamic> groupJson}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/lab-groups/$groupId'),
+        headers: _authHeaders,
+        body: jsonEncode(_labGroupRequestBody(groupJson)),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteLabGroup({required String clinicId, required String groupId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/lab-groups/$groupId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  static Map<String, dynamic> labGroupResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  Future<List<Map<String, dynamic>>> listLabRequests(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/lab-requests'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> createLabRequest({required String clinicId, required Map<String, dynamic> requestJson}) {
+    return _authorized(() async {
+      final body = {
+        'id': requestJson['id'],
+        'patientId': requestJson['patientId'],
+        'patientName': requestJson['patientName'],
+        'testIds': requestJson['testIds'] ?? [],
+        'groupId': requestJson['groupId'],
+        'groupName': requestJson['groupName'],
+        'type': requestJson['type'] ?? 'single',
+        'date': requestJson['date'],
+        'requestedByDoctorId': requestJson['requestedByDoctorId'],
+        'requestedByDoctorName': requestJson['requestedByDoctorName'],
+        'basePrice': requestJson['basePrice'] ?? 0.0,
+        'totalPrice': requestJson['totalPrice'] ?? 0.0,
+        'discount': requestJson['discount'] ?? 0.0,
+      };
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/lab-requests'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  /// [requestJson] is a full `LabRequest.toMap()` map — used for every mutation
+  /// after creation (status/results/payment/sent-to-accountant), matching how
+  /// the client's own `LabRequest.copyWith` is used for all of these.
+  Future<Map<String, dynamic>> updateLabRequest({required String clinicId, required String requestId, required Map<String, dynamic> requestJson}) {
+    return _authorized(() async {
+      final body = {
+        'status': requestJson['status'] ?? 'pending',
+        'results': requestJson['results'] ?? {},
+        'technicianNotes': requestJson['technicianNotes'],
+        'sampleType': requestJson['sampleType'],
+        'sentToAccountant': requestJson['sentToAccountant'] ?? false,
+        'paymentStatus': requestJson['paymentStatus'] ?? 'unpaid',
+        'paidAmount': requestJson['paidAmount'] ?? 0.0,
+        'totalPrice': requestJson['totalPrice'],
+      };
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/lab-requests/$requestId'),
+        headers: _authHeaders,
+        body: jsonEncode(body),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteLabRequest({required String clinicId, required String requestId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/lab-requests/$requestId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  static Map<String, dynamic> labRequestResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  // --- X-Ray ---
+
+  Future<List<Map<String, dynamic>>> listXRayTypes(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/xray-types'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Map<String, dynamic> _xrayTypeRequestBody(Map<String, dynamic> typeJson) => {
+        'name': typeJson['name'],
+        'category': typeJson['category'] ?? '',
+        'modality': typeJson['modality'] ?? '',
+        'basePrice': typeJson['basePrice'] ?? 0.0,
+        'reportPrice': typeJson['reportPrice'] ?? 0.0,
+        'extra': {
+          for (final key in _xrayTypeExtraKeys)
+            if (typeJson.containsKey(key)) key: typeJson[key],
+        },
+      };
+
+  /// Keys `XRayType.toMap()` keeps as small config lists/maps, round-tripped
+  /// as one opaque `extra` object server-side.
+  static const List<String> _xrayTypeExtraKeys = ['views', 'tags', 'inputRequired'];
+
+  Future<Map<String, dynamic>> createXRayType({required String clinicId, required Map<String, dynamic> typeJson}) {
+    return _authorized(() async {
+      final body = {..._xrayTypeRequestBody(typeJson), 'id': typeJson['id']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/xray-types'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateXRayType({required String clinicId, required String typeId, required Map<String, dynamic> typeJson}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/xray-types/$typeId'),
+        headers: _authHeaders,
+        body: jsonEncode(_xrayTypeRequestBody(typeJson)),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteXRayType({required String clinicId, required String typeId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/xray-types/$typeId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  static Map<String, dynamic> xrayTypeResponseToJson(Map<String, dynamic> response) {
+    final flat = Map<String, dynamic>.from(response);
+    final extra = flat.remove('extra');
+    if (extra is Map) flat.addAll(Map<String, dynamic>.from(extra));
+    return flat;
+  }
+
+  Future<List<Map<String, dynamic>>> listXRayRequests(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/xray-requests'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> createXRayRequest({required String clinicId, required Map<String, dynamic> requestJson}) {
+    return _authorized(() async {
+      final body = {
+        'id': requestJson['id'],
+        'patientId': requestJson['patientId'],
+        'patientName': requestJson['patientName'],
+        'xrayTypeId': requestJson['xrayTypeId'],
+        'xrayTypeName': requestJson['xrayTypeName'],
+        'category': requestJson['category'] ?? '',
+        'modality': requestJson['modality'] ?? '',
+        'side': requestJson['side'],
+        'teeth': requestJson['teeth'],
+        'arch': requestJson['arch'],
+        'notes': requestJson['notes'] ?? '',
+        'date': requestJson['date'],
+        'withReport': requestJson['withReport'] ?? false,
+        'totalPrice': requestJson['totalPrice'] ?? 0.0,
+        'basePrice': requestJson['basePrice'] ?? 0.0,
+        'discount': requestJson['discount'] ?? 0.0,
+        'requestedByDoctorId': requestJson['requestedByDoctorId'],
+        'requestedByDoctorName': requestJson['requestedByDoctorName'],
+      };
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/xray-requests'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  /// [requestJson] is a full `XRayRequest.toJson()` map — used for every
+  /// mutation after creation, matching how the client's own
+  /// `XRayRequest.copyWith` is used for all of these.
+  Future<Map<String, dynamic>> updateXRayRequest({required String clinicId, required String requestId, required Map<String, dynamic> requestJson}) {
+    return _authorized(() async {
+      final body = {
+        'status': requestJson['status'] ?? 'pending',
+        'resultFilePaths': requestJson['resultFilePaths'],
+        'technicianNotes': requestJson['technicianNotes'],
+        'notes': requestJson['notes'] ?? '',
+        'teeth': requestJson['teeth'],
+        'side': requestJson['side'],
+        'arch': requestJson['arch'],
+        'withReport': requestJson['withReport'] ?? false,
+        'totalPrice': requestJson['totalPrice'],
+        'basePrice': requestJson['basePrice'],
+        'discount': requestJson['discount'] ?? 0.0,
+        'isManualSend': requestJson['isManualSend'] ?? false,
+        'sentToAccountant': requestJson['sentToAccountant'] ?? false,
+        'paymentStatus': requestJson['paymentStatus'] ?? 'unpaid',
+        'paidAmount': requestJson['paidAmount'] ?? 0.0,
+        'manualSendNotes': requestJson['manualSendNotes'],
+      };
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/xray-requests/$requestId'),
+        headers: _authHeaders,
+        body: jsonEncode(body),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteXRayRequest({required String clinicId, required String requestId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/xray-requests/$requestId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  static Map<String, dynamic> xrayRequestResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  // --- Pharmacy ---
+  //
+  // Covers the drug catalog and sale/purchase transactions only — suppliers,
+  // form/drug categories, storage boxes, and the in-memory cart-session state
+  // stay local/Firestore-backed for now (reference data + ephemeral UI state,
+  // not core clinical/financial records). See clinic-system/README.md.
+
+  Future<List<Map<String, dynamic>>> listPharmacyDrugs(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/pharmacy-drugs'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Map<String, dynamic> _pharmacyDrugRequestBody(Map<String, dynamic> drugJson) => {
+        'name': drugJson['name'],
+        'category': drugJson['category'] ?? 'Other',
+        'formCategory': drugJson['formCategory'] ?? 'Other',
+        'batchNumber': drugJson['batchNumber'],
+        'expirationDate': drugJson['expirationDate'],
+        'quantity': drugJson['quantity'] ?? 0,
+        'purchasePrice': drugJson['purchasePrice'] ?? 0.0,
+        'sellingPrice': drugJson['sellingPrice'] ?? 0.0,
+        'barcode': drugJson['barcode'],
+        'manufacturer': drugJson['manufacturer'],
+        'box': drugJson['box'],
+        'boxPosition': drugJson['boxPosition'],
+        'lowStockThreshold': drugJson['lowStockThreshold'] ?? 10,
+        'imagePath': drugJson['imagePath'],
+        'supplierId': drugJson['supplierId'],
+        'code': drugJson['code'],
+        'strength': drugJson['strength'],
+        'usageAr': drugJson['usageAr'],
+      };
+
+  Future<Map<String, dynamic>> createPharmacyDrug({required String clinicId, required Map<String, dynamic> drugJson}) {
+    return _authorized(() async {
+      final body = {..._pharmacyDrugRequestBody(drugJson), 'id': drugJson['id']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/pharmacy-drugs'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updatePharmacyDrug({required String clinicId, required String drugId, required Map<String, dynamic> drugJson}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-drugs/$drugId'),
+        headers: _authHeaders,
+        body: jsonEncode(_pharmacyDrugRequestBody(drugJson)),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deletePharmacyDrug({required String clinicId, required String drugId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/pharmacy-drugs/$drugId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  static Map<String, dynamic> pharmacyDrugResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  Future<List<Map<String, dynamic>>> listPharmacyTransactions(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/pharmacy-transactions'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  /// [transactionJson] is a full `PharmacyTransaction.toMap()` map; `items`
+  /// is sent through as-is (the server stores it as one opaque JSON array,
+  /// exactly as `clinicalData` does for patients).
+  Future<Map<String, dynamic>> createPharmacyTransaction({required String clinicId, required Map<String, dynamic> transactionJson}) {
+    return _authorized(() async {
+      final body = {
+        'id': transactionJson['id'],
+        'type': transactionJson['type'],
+        'items': transactionJson['items'] ?? [],
+        'totalAmount': transactionJson['totalAmount'] ?? 0.0,
+        'date': transactionJson['date'],
+        'customerName': transactionJson['customerName'],
+        'handledBy': transactionJson['handledBy'],
+      };
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/pharmacy-transactions'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  static Map<String, dynamic> pharmacyTransactionResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
 }

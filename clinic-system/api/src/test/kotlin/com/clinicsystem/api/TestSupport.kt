@@ -11,7 +11,10 @@ import com.clinicsystem.identity.clinic.ExposedClinicRepository
 import com.clinicsystem.identity.user.ExposedClinicUserRepository
 import com.clinicsystem.patients.PatientMigrations
 import com.clinicsystem.finance.FinanceMigrations
+import com.clinicsystem.laboratory.LaboratoryMigrations
+import com.clinicsystem.pharmacy.PharmacyMigrations
 import com.clinicsystem.queue.QueueMigrations
+import com.clinicsystem.xray.XRayMigrations
 import com.clinicsystem.prescriptions.PrescriptionMigrations
 import io.ktor.server.testing.ApplicationTestBuilder
 import java.io.File
@@ -39,7 +42,8 @@ object TestSupport {
         val dataSource = DataSourceFactory.create(config)
         MigrationRunner(dataSource).migrate(
             DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all() +
-                PrescriptionMigrations.all() + FinanceMigrations.all() + QueueMigrations.all(),
+                PrescriptionMigrations.all() + FinanceMigrations.all() + QueueMigrations.all() +
+                LaboratoryMigrations.all() + XRayMigrations.all() + PharmacyMigrations.all(),
         )
 
         val database = DatabaseFactory.connect(dataSource)

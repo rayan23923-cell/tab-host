@@ -1,12 +1,22 @@
-# Integration with clinic-system (replaces Firebase for login + patients + prescriptions)
+# Integration with clinic-system (replaces Firebase for most clinical/financial domains)
 
 This copy of the app (originally `mikrotik_manager`, Dart package `azo_clinic`) has been
-wired to the Kotlin/Ktor backend in `../clinic-system/` for **login**, **patient data**, and
-**prescription history**, replacing Firebase Auth + Firestore for those flows specifically.
-Every other domain (pharmacy, lab, x-ray, cosmetic, finance, queue, tickets, Mikrotik/hotspot
-management, ...) still goes through Firestore as before — clinic-system covers
-Auth + Clinics + Users + Patients + Prescriptions so far (see `clinic-system/README.md` and
-the full remaining-domains plan published as an artifact in this session).
+wired to the Kotlin/Ktor backend in `../clinic-system/` for **login**, **patients**,
+**prescriptions**, **costs/expenses**, **queue**, **laboratory**, **x-ray**, and
+**pharmacy (drugs + transactions)** — replacing Firebase Auth + Firestore for those flows.
+
+Still on Firestore, deliberately:
+- **Cosmetic** — not started yet. Its real data model (polymorphic session types,
+  packages with auto-deduction, a settings blob of laser machines/brands/exchange rate)
+  needs its own dedicated design pass rather than being forced into the pattern used for
+  everything else in a rush.
+- **Pharmacy's suppliers, and its form/drug category + storage-box name lists** — simple
+  reference data, not core clinical/financial records; deferred to keep this pass focused.
+- Medical/oral conditions, notes, todos, printing/tickets, Mikrotik/hotspot management —
+  not started.
+
+See `clinic-system/README.md` for the full remaining-domains list and the plan published
+as an artifact earlier in this session.
 
 ## What changed
 
@@ -46,6 +56,21 @@ the full remaining-domains plan published as an artifact in this session).
   Firestore directly. The local `SharedPreferences` cache and the LAN `RemoteSyncService`
   broadcast (used for e.g. pushing a fresh prescription to a printer/receiver device on the
   same network) are unrelated to Firebase and were left untouched.
+- **`lib/providers/cost_provider.dart`** and **`lib/providers/expense_provider.dart`** — same
+  treatment as patients/prescriptions.
+- **`lib/providers/queue_provider.dart`** — only its Firestore CRUD calls were replaced; the LAN
+  audio/TTS broadcast and remote-receiver mode (`RemoteSyncService`) are a separate, unrelated
+  peer-to-peer feature and were left untouched.
+- **`lib/providers/laboratory_provider.dart`** and **`lib/providers/xray_provider.dart`** — both
+  cover a catalog (`lab_tests`/`lab_groups` or `xray_types`) plus a request/order list, now
+  synced through clinic-system the same way.
+- **`lib/providers/pharmacy_provider.dart`** — drugs and sale/purchase transactions now go
+  through clinic-system. Suppliers and the category/box name lists still go through Firestore
+  (see the scope note above). One related fix: this provider's pending-prescriptions queue used
+  to read Firestore's `prescription_history` collection directly — since prescriptions moved to
+  clinic-system, that would have silently gone stale, so it now calls
+  `ClinicSystemApiService.listPrescriptions` instead (one-shot fetch, refreshable via the new
+  `refreshPendingPrescriptions()`).
 
 ## Known limitations of this pass
 

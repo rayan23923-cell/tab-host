@@ -11,6 +11,7 @@ import '../models/pharmacy_cart_item.dart';
 import '../models/prescription.dart';
 import '../models/cart_session.dart';
 import '../services/firebase_sync_service.dart';
+import '../services/clinic_system_api_service.dart';
 import '../data/pharmacy_data.dart';
 import '../services/local_db_service.dart';
 import '../models/clinic_user.dart';
@@ -55,6 +56,7 @@ class PharmacyProvider with ChangeNotifier {
     notifyListeners();
   }
   final FirebaseSyncService _firebaseSync = FirebaseSyncService();
+  final ClinicSystemApiService _api = ClinicSystemApiService();
   final LocalDbService _localDb = LocalDbService();
   StreamSubscription? _cloudSub;
   StreamSubscription? _txSub;
@@ -120,82 +122,42 @@ class PharmacyProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  /// Prescriptions moved to clinic-system (see `PrescriptionHistoryProvider`) — this now
+  /// one-shot fetches the pending queue from there instead of a Firestore stream, since a
+  /// live Firestore listener on `prescription_history` would no longer see real writes.
+  /// Same "no realtime push yet" gap as elsewhere; call `refreshPendingPrescriptions()`
+  /// to pull again on demand (e.g. pull-to-refresh).
   void _initPrescriptionCloudListener() {
     _prescriptionSub?.cancel();
-    final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) {
-      debugPrint('PharmacyProvider: Skipping prescription listener (No Auth/Clinic)');
-      return;
-    }
-    _prescriptionSub = _firebaseSync.getCollectionStream(
-      'prescription_history',
-      clinicId: clinicId
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        _pendingPrescriptions = data
-            .map((item) => Prescription.fromJson(item))
-            .where((p) => p.status == 'pending')
-            .toList();
-        _pendingPrescriptions.sort((a, b) => b.date.compareTo(a.date));
-        notifyListeners();
-      } else {
-        _pendingPrescriptions = [];
-        notifyListeners();
-      }
-    }, onError: (e) => debugPrint('PharmacyProvider: Prescription stream error: $e'));
+    refreshPendingPrescriptions();
   }
 
+  Future<void> refreshPendingPrescriptions() async {
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId == null || !_api.isLoggedIn) return;
+    try {
+      final raw = await _api.listPrescriptions(clinicId);
+      _pendingPrescriptions = raw
+          .map((item) => Prescription.fromJson(ClinicSystemApiService.prescriptionResponseToJson(item)))
+          .where((p) => p.status == 'pending')
+          .toList();
+      _pendingPrescriptions.sort((a, b) => b.date.compareTo(a.date));
+      notifyListeners();
+    } catch (e) {
+      debugPrint('PharmacyProvider: Error refreshing pending prescriptions: $e');
+    }
+  }
+
+  /// clinic-system has no realtime push yet — re-fetching via
+  /// `syncDrugsRemote`/`syncWithCloudBidirectional` is how the drug catalog
+  /// stays current with other devices for now, same documented gap as
+  /// patients/prescriptions/queue/laboratory/x-ray.
   void _initCloudListener() {
     _cloudSub?.cancel();
-    final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) return;
-    _cloudSub = _firebaseSync.getCollectionStream(
-      'pharmacy',
-      clinicId: clinicId
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        final List<PharmacyDrug> cloudDrugs = data.map((item) => PharmacyDrug.fromMap(item)).toList();
-        _drugs = cloudDrugs;
-        
-        // Save to SQLite
-        for (var d in cloudDrugs) {
-          _localDb.saveMasterData('pharmacy_drugs', d.toMap(), isSynced: true);
-        }
-        
-        // Reconciliation
-        _localDb.reconcileMasterData('pharmacy_drugs', clinicId, cloudDrugs.map((e) => e.id).toList());
-        
-        notifyListeners();
-      } else {
-        if (_drugs.isEmpty) {
-          restoreDefaults();
-        }
-      }
-    }, onError: (e) => debugPrint('PharmacyProvider: Drugs stream error: $e'));
   }
 
   void _initTransactionCloudListener() {
     _txSub?.cancel();
-    if (FirebaseAuth.instance.currentUser == null) return;
-    _txSub = _firebaseSync.getCollectionStream(
-      'pharmacy_transactions',
-      clinicId: _currentUser?.clinicId ?? 'main_clinic'
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        final List<PharmacyTransaction> cloudTxs = data.map((item) => PharmacyTransaction.fromMap(item)).toList();
-        for (var tx in cloudTxs) {
-          final index = _transactions.indexWhere((t) => t.id == tx.id);
-          if (index == -1) {
-            _transactions.insert(0, tx);
-          } else {
-            _transactions[index] = tx;
-          }
-        }
-        _transactions.sort((a, b) => b.date.compareTo(a.date));
-        _saveTransactions();
-        notifyListeners();
-      }
-    }, onError: (e) => debugPrint('PharmacyProvider: Transaction stream error: $e'));
   }
 
   void _initFormCategoryCloudListener() {
@@ -255,17 +217,14 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> syncDrugsRemote() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic') return;
-    
+    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+
     _isLoading = true;
     notifyListeners();
     try {
-      final data = await _firebaseSync.fetchCollection(
-        'pharmacy',
-        clinicId: clinicId
-      );
-      if (data != null && data.isNotEmpty) {
-        _drugs = data.map((item) => PharmacyDrug.fromMap(item)).toList();
+      final raw = await _api.listPharmacyDrugs(clinicId);
+      if (raw.isNotEmpty) {
+        _drugs = raw.map((item) => PharmacyDrug.fromMap(ClinicSystemApiService.pharmacyDrugResponseToJson(item))).toList();
         await _saveDrugs();
       }
     } catch (e) {
@@ -278,7 +237,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> syncWithCloudBidirectional() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic') {
+    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) {
       debugPrint('PharmacyProvider: Skipping Bidirectional Sync (Clinic not ready)');
       return;
     }
@@ -287,27 +246,29 @@ class PharmacyProvider with ChangeNotifier {
     notifyListeners();
     try {
       // 1. Pull
-      final cloudData = await _firebaseSync.fetchCollection('pharmacy', clinicId: clinicId);
-      final Set<String> cloudIds = {};
-      if (cloudData != null) {
-        for (var item in cloudData) {
-          final cloudDrug = PharmacyDrug.fromMap(item);
-          cloudIds.add(cloudDrug.id);
-          final index = _drugs.indexWhere((d) => d.id == cloudDrug.id);
-          if (index == -1) {
-            _drugs.add(cloudDrug);
-          } else {
-            _drugs[index] = cloudDrug;
-          }
+      final raw = await _api.listPharmacyDrugs(clinicId);
+      final Set<String> serverIds = {};
+      for (var item in raw) {
+        final serverDrug = PharmacyDrug.fromMap(ClinicSystemApiService.pharmacyDrugResponseToJson(item));
+        serverIds.add(serverDrug.id);
+        final index = _drugs.indexWhere((d) => d.id == serverDrug.id);
+        if (index == -1) {
+          _drugs.add(serverDrug);
+        } else {
+          _drugs[index] = serverDrug;
         }
-        await _saveDrugs();
       }
+      await _saveDrugs();
 
       // 2. Push
       for (var d in _drugs) {
-        if (!cloudIds.contains(d.id)) {
+        if (!serverIds.contains(d.id)) {
           final drugToSync = d.clinicId.isEmpty ? d.copyWith(clinicId: clinicId) : d;
-          await _firebaseSync.syncData('pharmacy', d.id, drugToSync.toMap());
+          try {
+            await _api.createPharmacyDrug(clinicId: clinicId, drugJson: drugToSync.toMap());
+          } catch (e) {
+            debugPrint('PharmacyProvider: push failed for drug ${d.id}: $e');
+          }
         }
       }
     } catch (e) {
@@ -618,10 +579,15 @@ class PharmacyProvider with ChangeNotifier {
       await _firebaseSync.syncData('pharmacy_categories', newName, {'name': newName});
       
       // Update drugs using this category
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
       for (int i = 0; i < _drugs.length; i++) {
         if (_drugs[i].formCategory == oldName) {
           _drugs[i] = _drugs[i].copyWith(formCategory: newName);
-          await _firebaseSync.syncData('pharmacy', _drugs[i].id, _drugs[i].toMap());
+          try {
+            await _api.updatePharmacyDrug(clinicId: clinicId, drugId: _drugs[i].id, drugJson: _drugs[i].toMap());
+          } catch (e) {
+            debugPrint('PharmacyProvider: form category cascade failed for ${_drugs[i].id}: $e');
+          }
         }
       }
       await _saveDrugs();
@@ -638,10 +604,15 @@ class PharmacyProvider with ChangeNotifier {
       await _firebaseSync.syncData('pharmacy_drug_categories', newName, {'name': newName});
       
       // Update drugs using this category
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
       for (int i = 0; i < _drugs.length; i++) {
         if (_drugs[i].category == oldName) {
           _drugs[i] = _drugs[i].copyWith(category: newName);
-          await _firebaseSync.syncData('pharmacy', _drugs[i].id, _drugs[i].toMap());
+          try {
+            await _api.updatePharmacyDrug(clinicId: clinicId, drugId: _drugs[i].id, drugJson: _drugs[i].toMap());
+          } catch (e) {
+            debugPrint('PharmacyProvider: drug category cascade failed for ${_drugs[i].id}: $e');
+          }
         }
       }
       await _saveDrugs();
@@ -658,10 +629,15 @@ class PharmacyProvider with ChangeNotifier {
       await _firebaseSync.syncData('pharmacy_boxes', newName, {'name': newName});
       
       // Update drugs using this box
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
       for (int i = 0; i < _drugs.length; i++) {
         if (_drugs[i].box == oldName) {
           _drugs[i] = _drugs[i].copyWith(box: newName);
-          await _firebaseSync.syncData('pharmacy', _drugs[i].id, _drugs[i].toMap());
+          try {
+            await _api.updatePharmacyDrug(clinicId: clinicId, drugId: _drugs[i].id, drugJson: _drugs[i].toMap());
+          } catch (e) {
+            debugPrint('PharmacyProvider: box cascade failed for ${_drugs[i].id}: $e');
+          }
         }
       }
       await _saveDrugs();
@@ -674,7 +650,11 @@ class PharmacyProvider with ChangeNotifier {
     final drugWithClinic = drug.copyWith(clinicId: clinicId);
     _drugs.add(drugWithClinic);
     await _saveDrugs();
-    await _firebaseSync.syncData('pharmacy', drug.id, drugWithClinic.toMap());
+    try {
+      await _api.createPharmacyDrug(clinicId: clinicId, drugJson: drugWithClinic.toMap());
+    } catch (e) {
+      debugPrint('PharmacyProvider: create drug failed for ${drug.id}: $e');
+    }
     notifyListeners();
   }
 
@@ -683,7 +663,12 @@ class PharmacyProvider with ChangeNotifier {
     if (index != -1) {
       _drugs[index] = updatedDrug;
       await _saveDrugs();
-      await _firebaseSync.syncData('pharmacy', updatedDrug.id, updatedDrug.toMap());
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.updatePharmacyDrug(clinicId: clinicId, drugId: updatedDrug.id, drugJson: updatedDrug.toMap());
+      } catch (e) {
+        debugPrint('PharmacyProvider: update drug failed for ${updatedDrug.id}: $e');
+      }
       notifyListeners();
     }
   }
@@ -691,7 +676,12 @@ class PharmacyProvider with ChangeNotifier {
   Future<void> deleteDrug(String id) async {
     _drugs.removeWhere((d) => d.id == id);
     await _saveDrugs();
-    await _firebaseSync.deleteData('pharmacy', id);
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _api.deletePharmacyDrug(clinicId: clinicId, drugId: id);
+    } catch (e) {
+      debugPrint('PharmacyProvider: delete drug failed for $id: $e');
+    }
     notifyListeners();
   }
 
@@ -747,10 +737,18 @@ class PharmacyProvider with ChangeNotifier {
           await addFormCategory(form);
         }
 
-        // Sync to Firebase
+        // Sync to clinic-system
         final clinicId = _currentUser?.clinicId ?? 'main_clinic';
         final drugWithClinic = drug.copyWith(clinicId: clinicId);
-        await _firebaseSync.syncData('pharmacy', drug.id, drugWithClinic.toMap());
+        try {
+          if (existingIndex != -1) {
+            await _api.updatePharmacyDrug(clinicId: clinicId, drugId: drug.id, drugJson: drugWithClinic.toMap());
+          } else {
+            await _api.createPharmacyDrug(clinicId: clinicId, drugJson: drugWithClinic.toMap());
+          }
+        } catch (e) {
+          debugPrint('PharmacyProvider: import sync failed for ${drug.id}: $e');
+        }
       }
       
       await _saveDrugs();
@@ -767,7 +765,11 @@ class PharmacyProvider with ChangeNotifier {
     final txWithClinic = tx.copyWith(clinicId: clinicId);
     _transactions.insert(0, txWithClinic);
     await _saveTransactions();
-    await _firebaseSync.syncData('pharmacy_transactions', tx.id, txWithClinic.toMap());
+    try {
+      await _api.createPharmacyTransaction(clinicId: clinicId, transactionJson: txWithClinic.toMap());
+    } catch (e) {
+      debugPrint('PharmacyProvider: create transaction failed for ${tx.id}: $e');
+    }
 
     // Update stock levels
     for (var item in tx.items) {
@@ -777,7 +779,11 @@ class PharmacyProvider with ChangeNotifier {
         final newQuantity = drug.quantity - item.quantity;
         final updatedDrug = drug.copyWith(quantity: newQuantity > 0 ? newQuantity : 0);
         _drugs[index] = updatedDrug;
-        await _firebaseSync.syncData('pharmacy', updatedDrug.id, updatedDrug.toMap());
+        try {
+          await _api.updatePharmacyDrug(clinicId: clinicId, drugId: updatedDrug.id, drugJson: updatedDrug.toMap());
+        } catch (e) {
+          debugPrint('PharmacyProvider: stock update failed for ${updatedDrug.id}: $e');
+        }
       }
     }
     await _saveDrugs();
@@ -892,11 +898,15 @@ class PharmacyProvider with ChangeNotifier {
         for (var item in batch) {
           final id = item['code'] ?? item['id'] ?? 'drug_${count++}';
           final drug = PharmacyDrug.fromMap({
-            ...item, 
+            ...item,
             'id': id,
             'clinicId': clinicId,
           });
-          await _firebaseSync.syncData('pharmacy', drug.id, drug.toMap());
+          try {
+            await _api.createPharmacyDrug(clinicId: clinicId, drugJson: drug.toMap());
+          } catch (e) {
+            debugPrint('PharmacyProvider: restore drug failed for ${drug.id}: $e');
+          }
           count++;
         }
       }

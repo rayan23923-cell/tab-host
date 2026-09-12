@@ -1,12 +1,11 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/lab_test.dart';
 import '../models/lab_group.dart';
 import '../models/lab_request.dart';
 import '../data/lab_data.dart';
-import '../services/firebase_sync_service.dart';
+import '../services/clinic_system_api_service.dart';
 import 'dart:async';
 import '../models/clinic_user.dart';
 import '../services/local_db_service.dart';
@@ -129,8 +128,8 @@ class LaboratoryProvider with ChangeNotifier {
     // This method is now integrated into _loadData
     await _loadData();
   }
-  
-  final FirebaseSyncService _firebaseSync = FirebaseSyncService();
+
+  final ClinicSystemApiService _api = ClinicSystemApiService();
   StreamSubscription? _requestsSub;
 
   LaboratoryProvider() {
@@ -139,154 +138,91 @@ class LaboratoryProvider with ChangeNotifier {
     // Cloud listener init moved to updateCurrentUser to ensure filter is applied
   }
 
+  /// clinic-system has no realtime push yet — re-fetching via
+  /// `syncWithCloudBidirectional`/`_loadData` is how this provider stays
+  /// current with other devices for now, same documented gap as
+  /// patients/prescriptions/queue.
   void _initRequestCloudListener() {
     _requestsSub?.cancel();
-    final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) {
-      debugPrint('LaboratoryProvider: Skipping cloud listener (No Auth/Clinic)');
-      return;
-    }
-    _requestsSub = _firebaseSync.getCollectionStream(
-      'lab_requests',
-      clinicId: clinicId
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        _requests = data.map((item) => LabRequest.fromMap(item as Map<String, dynamic>)).toList();
-        _requests.sort((a, b) => b.date.compareTo(a.date));
-        
-        // Save to local cache
-        for (var r in _requests) {
-          _localDb.saveLabRequest(r.toMap(), isSynced: true);
-        }
-        
-        // Deletion Reconciliation
-        final cloudIds = _requests.map((r) => r.id).toList();
-        _localDb.reconcileClinicalData('lab_requests', clinicId, cloudIds);
-        
-        notifyListeners();
-      } else {
-        _requests = [];
-        notifyListeners();
-      }
-    }, onError: (e) => debugPrint('LaboratoryProvider: Request stream error: $e'));
   }
 
   void _initTestsCloudListener() {
     _testsSub?.cancel();
-    final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || FirebaseAuth.instance.currentUser == null) return;
-
-    _testsSub = _firebaseSync.getCollectionStream(
-      'lab_tests',
-      clinicId: clinicId
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        final List<LabTest> cloudTests = data.map((item) => LabTest.fromMap(item as Map<String, dynamic>)).toList();
-        _tests = cloudTests;
-        
-        // Save to SQLite
-        for (var t in cloudTests) {
-          _localDb.saveMasterData('lab_tests', t.toMap(), isSynced: true);
-        }
-        
-        // Reconciliation
-        _localDb.reconcileMasterData('lab_tests', clinicId, cloudTests.map((e) => e.id).toList());
-        
-        notifyListeners();
-      } else {
-        if (_tests.isEmpty) {
-          restoreDefaults();
-        }
-      }
-    });
   }
 
   void _initGroupsCloudListener() {
     _groupsSub?.cancel();
-    final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || FirebaseAuth.instance.currentUser == null) return;
-
-    _groupsSub = _firebaseSync.getCollectionStream(
-      'lab_groups',
-      clinicId: clinicId
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        final List<LabGroup> cloudGroups = data.map((item) => LabGroup.fromMap(item as Map<String, dynamic>)).toList();
-        _groups = cloudGroups;
-        
-        // Save to SQLite
-        for (var g in cloudGroups) {
-          _localDb.saveMasterData('lab_groups', g.toMap(), isSynced: true);
-        }
-        
-        // Reconciliation
-        _localDb.reconcileMasterData('lab_groups', clinicId, cloudGroups.map((e) => e.id).toList());
-        
-        notifyListeners();
-      } else {
-        if (_groups.isEmpty) {
-          restoreDefaults();
-        }
-      }
-    });
   }
 
   Future<void> syncWithCloudBidirectional() async {
     final clinicId = _currentUser?.clinicId;
     if (clinicId == null || clinicId == 'main_clinic') return;
+    if (!_api.isLoggedIn) return;
 
     _isLoading = true;
     notifyListeners();
     try {
-      final cloudData = await _firebaseSync.fetchCollection('lab_requests', clinicId: clinicId);
-      final Set<String> cloudIds = {};
-      if (cloudData != null) {
-        final all = cloudData.map((item) => LabRequest.fromMap(item)).toList();
-        for (var r in all) {
-          cloudIds.add(r.id);
-          final idx = _requests.indexWhere((pr) => pr.id == r.id);
-          if (idx == -1) _requests.add(r); else _requests[idx] = r;
-        }
-        _requests.sort((a, b) => b.date.compareTo(a.date));
-        notifyListeners();
+      // Requests
+      final rawRequests = await _api.listLabRequests(clinicId);
+      final Set<String> serverRequestIds = {};
+      for (var raw in rawRequests) {
+        final serverRequest = LabRequest.fromMap(ClinicSystemApiService.labRequestResponseToJson(raw));
+        serverRequestIds.add(serverRequest.id);
+        final idx = _requests.indexWhere((pr) => pr.id == serverRequest.id);
+        if (idx == -1) _requests.add(serverRequest); else _requests[idx] = serverRequest;
       }
+      _requests.sort((a, b) => b.date.compareTo(a.date));
+      notifyListeners();
 
-      // Reconciliation for requests
-      _localDb.reconcileClinicalData('lab_requests', clinicId, cloudIds.toList());
-
-      // Push local requests
       for (var r in _requests) {
-        if (!cloudIds.contains(r.id)) {
+        if (!serverRequestIds.contains(r.id)) {
           final reqToSync = r.clinicId.isEmpty ? r.copyWith(clinicId: clinicId) : r;
-          await _firebaseSync.syncData('lab_requests', r.id, reqToSync.toMap());
+          try {
+            await _api.createLabRequest(clinicId: clinicId, requestJson: reqToSync.toMap());
+          } catch (e) {
+            debugPrint('LaboratoryProvider: push failed for request ${r.id}: $e');
+          }
         }
       }
-      
-      // Also Sync Tests and Groups Bidirectionally (simplified: Cloud wins on pull, Local pushes if missing)
-      final cloudTests = await _firebaseSync.fetchCollection('lab_tests', clinicId: clinicId);
-      if (cloudTests != null) {
-        final items = cloudTests.map((e) => LabTest.fromMap(e)).toList();
-        for (var item in items) {
-           final idx = _tests.indexWhere((t) => t.id == item.id);
-           if (idx == -1) _tests.add(item); else _tests[idx] = item;
-        }
+
+      // Tests (simplified: server wins on pull, local pushes if missing)
+      final rawTests = await _api.listLabTests(clinicId);
+      final Set<String> serverTestIds = {};
+      for (var raw in rawTests) {
+        final item = LabTest.fromMap(ClinicSystemApiService.labTestResponseToJson(raw));
+        serverTestIds.add(item.id);
+        final idx = _tests.indexWhere((t) => t.id == item.id);
+        if (idx == -1) _tests.add(item); else _tests[idx] = item;
       }
       for (var t in _tests) {
-         final tWithClinic = t.clinicId.isEmpty ? t.copyWith(clinicId: clinicId) : t;
-         await _firebaseSync.syncData('lab_tests', t.id, tWithClinic.toMap());
-      }
-
-      final cloudGroups = await _firebaseSync.fetchCollection('lab_groups', clinicId: clinicId);
-      if (cloudGroups != null) {
-        final items = cloudGroups.map((e) => LabGroup.fromMap(e)).toList();
-        for (var item in items) {
-           final idx = _groups.indexWhere((g) => g.id == item.id);
-           if (idx == -1) _groups.add(item); else _groups[idx] = item;
+        if (!serverTestIds.contains(t.id)) {
+          final tWithClinic = t.clinicId.isEmpty ? t.copyWith(clinicId: clinicId) : t;
+          try {
+            await _api.createLabTest(clinicId: clinicId, testJson: tWithClinic.toMap());
+          } catch (e) {
+            debugPrint('LaboratoryProvider: push failed for test ${t.id}: $e');
+          }
         }
       }
+
+      // Groups (same simplified strategy)
+      final rawGroups = await _api.listLabGroups(clinicId);
+      final Set<String> serverGroupIds = {};
+      for (var raw in rawGroups) {
+        final item = LabGroup.fromMap(ClinicSystemApiService.labGroupResponseToJson(raw));
+        serverGroupIds.add(item.id);
+        final idx = _groups.indexWhere((g) => g.id == item.id);
+        if (idx == -1) _groups.add(item); else _groups[idx] = item;
+      }
       for (var g in _groups) {
-         final gWithClinic = g.clinicId.isEmpty ? g.copyWith(clinicId: clinicId) : g;
-         await _firebaseSync.syncData('lab_groups', g.id, gWithClinic.toMap());
+        if (!serverGroupIds.contains(g.id)) {
+          final gWithClinic = g.clinicId.isEmpty ? g.copyWith(clinicId: clinicId) : g;
+          try {
+            await _api.createLabGroup(clinicId: clinicId, groupJson: gWithClinic.toMap());
+          } catch (e) {
+            debugPrint('LaboratoryProvider: push failed for group ${g.id}: $e');
+          }
+        }
       }
 
     } catch (e) {
@@ -371,14 +307,15 @@ class LaboratoryProvider with ChangeNotifier {
   // --- CRUD Operations ---
 
   Future<void> addTest(LabTest test) async {
-    // Laboratory tests/groups are shared/global for now, 
-    // but we might want to isolate them if we allow clinics to add custom ones.
-    // For now, we keep them in local storage and sync to cloud.
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     final testWithClinic = test.copyWith(clinicId: clinicId);
     _tests.add(testWithClinic);
     await _localDb.saveMasterData('lab_tests', testWithClinic.toMap(), isSynced: false);
-    await _firebaseSync.syncData('lab_tests', test.id, testWithClinic.toMap());
+    try {
+      await _api.createLabTest(clinicId: clinicId, testJson: testWithClinic.toMap());
+    } catch (e) {
+      debugPrint('LaboratoryProvider: create test failed for ${test.id}: $e');
+    }
     notifyListeners();
   }
 
@@ -387,7 +324,12 @@ class LaboratoryProvider with ChangeNotifier {
     if (index != -1) {
       _tests[index] = test;
       await _localDb.saveMasterData('lab_tests', test.toMap(), isSynced: false);
-      await _firebaseSync.syncData('lab_tests', test.id, test.toMap());
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.updateLabTest(clinicId: clinicId, testId: test.id, testJson: test.toMap());
+      } catch (e) {
+        debugPrint('LaboratoryProvider: update test failed for ${test.id}: $e');
+      }
       notifyListeners();
     }
   }
@@ -395,7 +337,12 @@ class LaboratoryProvider with ChangeNotifier {
   Future<void> deleteTest(String id) async {
     _tests.removeWhere((t) => t.id == id);
     await _localDb.deleteMasterData('lab_tests', id);
-    await _firebaseSync.deleteData('lab_tests', id);
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _api.deleteLabTest(clinicId: clinicId, testId: id);
+    } catch (e) {
+      debugPrint('LaboratoryProvider: delete test failed for $id: $e');
+    }
     notifyListeners();
   }
 
@@ -560,7 +507,11 @@ class LaboratoryProvider with ChangeNotifier {
     final groupWithClinic = group.copyWith(clinicId: clinicId);
     _groups.add(groupWithClinic);
     await _localDb.saveMasterData('lab_groups', groupWithClinic.toMap(), isSynced: false);
-    await _firebaseSync.syncData('lab_groups', group.id, groupWithClinic.toMap());
+    try {
+      await _api.createLabGroup(clinicId: clinicId, groupJson: groupWithClinic.toMap());
+    } catch (e) {
+      debugPrint('LaboratoryProvider: create group failed for ${group.id}: $e');
+    }
     notifyListeners();
   }
 
@@ -569,7 +520,12 @@ class LaboratoryProvider with ChangeNotifier {
     if (index != -1) {
       _groups[index] = group;
       await _localDb.saveMasterData('lab_groups', group.toMap(), isSynced: false);
-      await _firebaseSync.syncData('lab_groups', group.id, group.toMap());
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.updateLabGroup(clinicId: clinicId, groupId: group.id, groupJson: group.toMap());
+      } catch (e) {
+        debugPrint('LaboratoryProvider: update group failed for ${group.id}: $e');
+      }
       notifyListeners();
     }
   }
@@ -577,7 +533,12 @@ class LaboratoryProvider with ChangeNotifier {
   Future<void> deleteGroup(String id) async {
     _groups.removeWhere((g) => g.id == id);
     await _localDb.deleteMasterData('lab_groups', id);
-    await _firebaseSync.deleteData('lab_groups', id);
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _api.deleteLabGroup(clinicId: clinicId, groupId: id);
+    } catch (e) {
+      debugPrint('LaboratoryProvider: delete group failed for $id: $e');
+    }
     notifyListeners();
   }
 
@@ -611,11 +572,10 @@ class LaboratoryProvider with ChangeNotifier {
       _requests[index] = requestWithClinic;
     }
     notifyListeners();
-    
-    // Cloud Sync
+
     try {
       await _localDb.saveLabRequest(requestWithClinic.toMap(), isSynced: false);
-      await _firebaseSync.syncData('lab_requests', request.id, requestWithClinic.toMap());
+      await _api.createLabRequest(clinicId: clinicId, requestJson: requestWithClinic.toMap());
     } catch (e) {
       debugPrint('Error syncing lab request: $e');
     }
@@ -632,7 +592,8 @@ class LaboratoryProvider with ChangeNotifier {
 
     try {
       await _localDb.saveLabRequest(request.toMap(), isSynced: false);
-      await _firebaseSync.syncData('lab_requests', request.id, request.toMap());
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      await _api.updateLabRequest(clinicId: clinicId, requestId: request.id, requestJson: request.toMap());
     } catch (e) {
       debugPrint('Error updating lab request: $e');
     }
@@ -641,7 +602,8 @@ class LaboratoryProvider with ChangeNotifier {
   Future<void> deleteRequest(String id) async {
     try {
       await _localDb.deleteLabRequest(id);
-      await _firebaseSync.deleteData('lab_requests', id);
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      await _api.deleteLabRequest(clinicId: clinicId, requestId: id);
       notifyListeners();
     } catch (e) {
       debugPrint('Error deleting lab request: $e');
@@ -682,12 +644,20 @@ class LaboratoryProvider with ChangeNotifier {
       // Restore Tests
       for (var test in LabData.allTests) {
         final testToSync = test.copyWith(clinicId: clinicId);
-        await _firebaseSync.syncData('lab_tests', testToSync.id, testToSync.toMap());
+        try {
+          await _api.createLabTest(clinicId: clinicId, testJson: testToSync.toMap());
+        } catch (e) {
+          debugPrint('LaboratoryProvider: restore test failed for ${test.id}: $e');
+        }
       }
       // Restore Groups
       for (var group in LabData.initialGroups) {
         final groupToSync = group.copyWith(clinicId: clinicId);
-        await _firebaseSync.syncData('lab_groups', groupToSync.id, groupToSync.toMap());
+        try {
+          await _api.createLabGroup(clinicId: clinicId, groupJson: groupToSync.toMap());
+        } catch (e) {
+          debugPrint('LaboratoryProvider: restore group failed for ${group.id}: $e');
+        }
       }
       debugPrint('LaboratoryProvider: Default Lab data restored.');
     } catch (e) {
