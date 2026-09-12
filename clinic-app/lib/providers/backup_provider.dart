@@ -6,7 +6,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as path;
 import '../services/google_drive_service.dart';
 import '../services/firebase_sync_service.dart';
-import 'router_provider.dart';
 
 class BackupProvider with ChangeNotifier {
   bool _isLoading = false;
@@ -35,7 +34,7 @@ class BackupProvider with ChangeNotifier {
     return success;
   }
 
-  Future<bool> createBackup(RouterProvider routerProvider) async {
+  Future<bool> createBackup() async {
     _isLoading = true;
     notifyListeners();
 
@@ -43,13 +42,13 @@ class BackupProvider with ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       final keys = prefs.getKeys();
       final Map<String, dynamic> backupData = {};
-      
+
       for (var key in keys) {
         backupData[key] = prefs.get(key);
       }
 
       final String jsonString = jsonEncode(backupData);
-      
+
       // Local Save
       final appDir = await getApplicationDocumentsDirectory();
       final String fileName = 'clinic_backup_${DateTime.now().millisecondsSinceEpoch}.json';
@@ -59,10 +58,6 @@ class BackupProvider with ChangeNotifier {
 
       _lastBackupPath = localPath;
       _lastBackupTime = DateTime.now();
-      // MikroTik Save
-      if (routerProvider.isConnected) {
-        await routerProvider.uploadFile(localFile);
-      }
 
       // Google Drive Save
       final String? driveFileId = await _googleDrive.uploadFile(localFile);
@@ -92,12 +87,12 @@ class BackupProvider with ChangeNotifier {
     }
   }
 
-  Future<void> fetchBackups(RouterProvider routerProvider) async {
+  Future<void> fetchBackups() async {
     _isLoading = true;
     notifyListeners();
-    
+
     _availableBackups = [];
-    
+
     // 1. Local Backups
     try {
       final appDir = await getApplicationDocumentsDirectory();
@@ -116,31 +111,7 @@ class BackupProvider with ChangeNotifier {
       debugPrint('Error fetching local backups: $e');
     }
 
-    // 2. MikroTik Backups
-    if (routerProvider.isConnected) {
-      try {
-        final matches = routerProvider.files.where((f) => f.name.startsWith('clinic_backup_'));
-        for (var file in matches) {
-          DateTime date = DateTime.now(); 
-          try {
-             final timestamp = int.parse(file.name.split('_')[2].split('.')[0]);
-             date = DateTime.fromMillisecondsSinceEpoch(timestamp);
-          } catch (_) {}
-          
-          _availableBackups.add(BackupItem(
-            name: file.name,
-            path: file.name,
-            isLocal: false,
-            date: date,
-            size: file.size,
-          ));
-        }
-      } catch (e) {
-        debugPrint('Error fetching remote backups: $e');
-      }
-    }
-
-    // 3. Google Drive Backups
+    // 2. Google Drive Backups
     try {
       final googleFiles = await _googleDrive.listBackups();
       for (var file in googleFiles) {
@@ -163,13 +134,13 @@ class BackupProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> restoreBackup(BackupItem item, RouterProvider routerProvider) async {
+  Future<bool> restoreBackup(BackupItem item) async {
     _isLoading = true;
     notifyListeners();
-    
+
     try {
       String jsonString;
-      
+
       if (item.isLocal) {
         final file = File(item.path);
         jsonString = await file.readAsString();
@@ -178,10 +149,7 @@ class BackupProvider with ChangeNotifier {
          if (file == null) throw Exception('Google Drive download failed');
          jsonString = await file.readAsString();
       } else {
-        if (!routerProvider.isConnected) throw Exception('Router not connected');
-        final file = await routerProvider.downloadFile(item.name, item.name);
-        if (file == null) throw Exception('Download failed');
-        jsonString = await file.readAsString();
+        throw Exception('Unknown backup source');
       }
       
       final Map<String, dynamic> data = jsonDecode(jsonString);

@@ -7,7 +7,6 @@ import 'package:flutter_thermal_printer/flutter_thermal_printer.dart' hide Print
 import 'package:flutter_thermal_printer/utils/printer.dart' show Printer;
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart' as esc_pos;
 import '../providers/printer_provider.dart';
-import '../providers/router_provider.dart';
 import '../services/printer_service.dart';
 import '../providers/l10n_provider.dart';
 
@@ -44,11 +43,6 @@ class _PrinterScreenState extends State<PrinterScreen> {
       final bytes = byteData!.buffer.asUint8List();
 
       await provider.printReceiptImage(bytes);
-      
-      // Beep successful
-      if (mounted) {
-        context.read<RouterProvider>().beep();
-      }
     } catch (e) {
       debugPrint('Error capturing image: $e');
       ScaffoldMessenger.of(context).showSnackBar(

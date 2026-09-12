@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'permission_provider.dart';
-import 'router_provider.dart';
 import '../services/clinic_system_api_service.dart';
 import '../models/patient.dart';
 import '../models/treatment_plan.dart';
@@ -718,11 +716,11 @@ class PatientProvider with ChangeNotifier {
     }
   }
 
-  Future<void> addRadiograph(String patientId, String sourcePath, {List<String>? tags, RouterProvider? router}) async {
-    await addRadiographs(patientId, [sourcePath], tags: tags, router: router);
+  Future<void> addRadiograph(String patientId, String sourcePath, {List<String>? tags}) async {
+    await addRadiographs(patientId, [sourcePath], tags: tags);
   }
 
-  Future<void> addRadiographs(String patientId, List<String> sourcePaths, {List<String>? tags, RouterProvider? router}) async {
+  Future<void> addRadiographs(String patientId, List<String> sourcePaths, {List<String>? tags}) async {
     final index = _patients.indexWhere((p) => p.id == patientId);
     if (index != -1) {
       final patient = _patients[index];
@@ -735,13 +733,6 @@ class PatientProvider with ChangeNotifier {
         updatedPaths.add(newLocalPath);
         if (tags != null && tags.isNotEmpty) {
           updatedTags[newLocalPath] = tags;
-        }
-
-        // Upload to MikroTik for cross-device visibility
-        if (router != null && router.isConnected) {
-          final fileName = p.basename(newLocalPath);
-          final remotePath = 'xrays/$patientId/$fileName';
-          await router.uploadFileToPath(File(newLocalPath), remotePath);
         }
       }
 
@@ -780,35 +771,6 @@ class PatientProvider with ChangeNotifier {
       if (remoteUrl != null) {
         await _promoteToRemoteFile(patientId, isRadiograph: true, localPath: newPath, remoteUrl: remoteUrl);
       }
-    }
-  }
-
-  Future<bool> syncPatientToMikrotik(String patientId, RouterProvider router, String userId) async {
-    final patient = _patients.firstWhere((p) => p.id == patientId, orElse: () => Patient(
-      id: 'null', 
-      name: 'null', 
-      age: '0', 
-      sex: 'male', 
-      phone: '', 
-      address: '', 
-      chiefComplaint: '', 
-      medicalHistory: '',
-      createdAt: DateTime.now()
-    ));
-    if (patient.id == 'null') return false;
-
-    try {
-      final jsonStr = jsonEncode(patient.toJson());
-      final tempDir = await getTemporaryDirectory();
-      final file = File('${tempDir.path}/patient_${patient.id}.json');
-      await file.writeAsString(jsonStr);
-      
-      // Upload to router
-      return await router.uploadFileToPath(file, 'clinic_data/patients/${patient.id}.json');
-    } catch (e) {
-      _error = e.toString();
-      notifyListeners();
-      return false;
     }
   }
 
@@ -873,12 +835,6 @@ class PatientProvider with ChangeNotifier {
     super.dispose();
   }
 
-  Future<void> syncAllData(RouterProvider router, String userId) async {
-    for (var p in _patients) {
-      await syncPatientToMikrotik(p.id, router, userId);
-    }
-  }
-
   Future<void> reloadData() async {
     await fetchInitialPatients();
   }
@@ -899,38 +855,6 @@ class PatientProvider with ChangeNotifier {
     return true;
   }
   
-  Future<bool> fetchPatientsFromMikrotik(RouterProvider router, String userId) async {
-     try {
-       // This is a simplified fetch. Ideally traverse directory. 
-       // For now, assuming a single consolidated file or failing gracefully.
-       // We'll try to download 'all_patients.json' if it exists, otherwise just return true (dummy).
-       // Actually, Dashboard expects a list replacement? 
-       // "This will replace your local patient list".
-       
-       final tempDir = await getTemporaryDirectory();
-       final file = await router.downloadFile('clinic_data/all_patients.json', '${tempDir.path}/all_patients.json');
-       if (file != null && await file.exists()) {
-         final jsonStr = await file.readAsString();
-         final List<dynamic> jsonList = jsonDecode(jsonStr);
-         final newPatients = jsonList.map((e) => Patient.fromJson(e)).toList();
-         
-         _patients = newPatients;
-
-         for (var p in newPatients) {
-            await _syncPatientToApi(p, isCreate: true);
-         }
-         notifyListeners();
-         return true;
-       }
-       _error = 'Remote patient database not found';
-       return false;
-     } catch (e) {
-       _error = e.toString();
-       return false;
-     }
-  }
-
-
   Future<void> updateRadiographTags(String patientId, String radiographPath, List<String> tags) async {
     final index = _patients.indexWhere((p) => p.id == patientId);
     if (index != -1) {

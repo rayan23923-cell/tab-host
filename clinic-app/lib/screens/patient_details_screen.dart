@@ -16,7 +16,6 @@ import 'package:azo_clinic/providers/patient_provider.dart';
 import 'package:azo_clinic/providers/laboratory_provider.dart';
 import 'package:azo_clinic/providers/l10n_provider.dart';
 import 'package:azo_clinic/providers/cost_provider.dart';
-import 'package:azo_clinic/providers/router_provider.dart';
 import 'package:azo_clinic/providers/permission_provider.dart';
 import '../models/cost.dart';
 import 'package:intl/intl.dart';
@@ -108,7 +107,6 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
   late TabController _innerPatientTabController;
   final _picker = ImagePicker();
   final MessagingService _messagingService = MessagingService();
-  bool _isSyncing = false;
   final GlobalKey _printKey = GlobalKey();
   Map<String, String>? _currentPrintData;
   
@@ -244,16 +242,6 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                   },
                   tooltip: isGridMode ? 'Switch to Tabs' : 'Switch to Grid View',
                 ),
-                _isSyncing 
-                  ? const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 16.0),
-                      child: Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.blue))),
-                    )
-                    : IconButton(
-                        icon: const Icon(Icons.sync, color: Colors.black87),
-                        onPressed: () => _syncPatient(context, widget.patientId),
-                        tooltip: 'Sync to MikroTik',
-                      ),
                 PopupMenuButton<String>(
                   icon: const Icon(Icons.more_vert, color: Colors.black87),
                   onSelected: (value) {
@@ -565,28 +553,6 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     } else {
       _speech.stop();
       setState(() => _isListening = false);
-    }
-  }
-
-  void _syncPatient(BuildContext context, String patientId) async {
-    setState(() => _isSyncing = true);
-    try {
-      final provider = context.read<PatientProvider>();
-      final router = context.read<RouterProvider>();
-      final userId = context.read<PermissionProvider>().currentUser?.id ?? 'default';
-      
-      final success = await provider.syncPatientToMikrotik(
-        patientId, 
-        router,
-        userId,
-      );
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(success ? context.read<L10nProvider>().translate('sync_success') : context.read<L10nProvider>().translate('sync_failed'))),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSyncing = false);
     }
   }
 
@@ -2283,10 +2249,20 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
   }
 
   Widget _buildRadiographThumbnail(String path) {
-    final fileName = p.basename(path);
     final ext = p.extension(path).toLowerCase();
-    final file = File(path);
 
+    if (ClinicSystemApiService.isRemoteFileRef(path)) {
+      return _patientFileImage(
+        path,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => Container(
+          color: Colors.red.shade50,
+          child: const Center(child: Icon(Icons.cloud_off, color: Colors.red, size: 24)),
+        ),
+      );
+    }
+
+    final file = File(path);
     return FutureBuilder<bool>(
       future: file.exists(),
       builder: (context, snapshot) {
@@ -2297,35 +2273,15 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         final exists = snapshot.data ?? false;
 
         if (!exists) {
-          // File missing locally, attempt to download from MikroTik
-          return FutureBuilder<File?>(
-            future: _downloadFileFromRouter(widget.patientId, fileName),
-            builder: (context, downloadSnapshot) {
-              if (downloadSnapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-              }
-              if (downloadSnapshot.hasData && downloadSnapshot.data != null) {
-                return _buildValidThumbnail(downloadSnapshot.data!.path, ext);
-              }
-              return Container(
-                color: Colors.red.shade50,
-                child: const Center(child: Icon(Icons.cloud_off, color: Colors.red, size: 24)),
-              );
-            },
+          return Container(
+            color: Colors.red.shade50,
+            child: const Center(child: Icon(Icons.cloud_off, color: Colors.red, size: 24)),
           );
         }
 
         return _buildValidThumbnail(path, ext);
       },
     );
-  }
-
-  Future<File?> _downloadFileFromRouter(String patientId, String fileName) async {
-    final router = context.read<RouterProvider>();
-    if (!router.isConnected) return null;
-    
-    final remotePath = 'xrays/$patientId/$fileName';
-    return await router.downloadFile(remotePath, fileName);
   }
 
   Widget _buildValidThumbnail(String path, String ext) {

@@ -6,7 +6,6 @@ import '../providers/queue_provider.dart';
 import '../screens/login_screen.dart';
 import '../screens/dashboard_screen.dart';
 import '../services/auth_service.dart';
-import '../providers/router_provider.dart';
 import '../screens/main_shell.dart';
 import '../screens/super_admin_dashboard.dart';
 import 'health_beauty_loading.dart';
@@ -76,7 +75,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
   }
   
   void _backgroundSync(PermissionProvider permissions) async {
-     // Trigger global sync if possible (e.g. check router connection)
+     // Trigger global sync if possible.
      // This is "fire and forget" logic to update data while user uses the app
      final auth = AuthService();
      if (await auth.isConnected()) {

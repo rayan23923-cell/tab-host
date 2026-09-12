@@ -4,7 +4,6 @@ import '../providers/permission_provider.dart';
 import '../providers/l10n_provider.dart';
 import '../providers/clinic_provider.dart';
 import '../providers/theme_provider.dart';
-import '../providers/router_provider.dart';
 import '../providers/backup_provider.dart';
 import '../providers/patient_provider.dart';
 import '../providers/queue_provider.dart';
@@ -25,7 +24,6 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
     final userProvider = context.watch<PermissionProvider>();
-    final routerProvider = context.watch<RouterProvider>();
     final user = userProvider.currentUser;
 
     if (user == null) {
@@ -92,14 +90,6 @@ class SettingsScreen extends StatelessWidget {
           ]),
 
           _buildSettingsGroup(context, l10n.translate('connectivity'), [
-            if (routerProvider.isConnected && userProvider.canAccess('hotspot'))
-              _buildSettingItem(
-                context,
-                l10n.translate('hotspot'),
-                Icons.wifi_tethering_outlined,
-                '/hotspot_users',
-                color: Colors.red,
-              ),
             _buildSettingItem(
               context,
               l10n.translate('keyboard'),
@@ -431,7 +421,7 @@ class SettingsScreen extends StatelessWidget {
   }
 
   void _showBackupDialog(BuildContext context, L10nProvider l10n) {
-    context.read<BackupProvider>().fetchBackups(context.read<RouterProvider>());
+    context.read<BackupProvider>().fetchBackups();
 
     showDialog(
       context: context,
@@ -505,12 +495,8 @@ class SettingsScreen extends StatelessWidget {
                         final item = backup.availableBackups[index];
                         return ListTile(
                           leading: Icon(
-                            item.isLocal 
-                              ? Icons.smartphone 
-                              : (item.isGoogle ? Icons.cloud_done : Icons.dns),
-                            color: item.isLocal 
-                              ? Colors.green 
-                              : (item.isGoogle ? Colors.orange : Colors.blue),
+                            item.isLocal ? Icons.smartphone : Icons.cloud_done,
+                            color: item.isLocal ? Colors.green : Colors.orange,
                           ),
                           title: Text(
                             item.date.toString().split('.')[0],
@@ -540,12 +526,11 @@ class SettingsScreen extends StatelessWidget {
             builder: (context, backup, child) {
               return ElevatedButton.icon(
                 onPressed: backup.isLoading || !context.read<PermissionProvider>().canModifyData
-                  ? null 
+                  ? null
                   : () async {
-                      final router = context.read<RouterProvider>();
-                      final success = await backup.createBackup(router);
+                      final success = await backup.createBackup();
                       if (ctx.mounted) {
-                        backup.fetchBackups(router);
+                        backup.fetchBackups();
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(success 
@@ -579,12 +564,9 @@ class SettingsScreen extends StatelessWidget {
           ),
           TextButton(
             onPressed: () async {
-              Navigator.pop(ctx); 
-              final success = await context.read<BackupProvider>().restoreBackup(
-                item, 
-                context.read<RouterProvider>()
-              );
-              
+              Navigator.pop(ctx);
+              final success = await context.read<BackupProvider>().restoreBackup(item);
+
               if (context.mounted) {
                  ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(

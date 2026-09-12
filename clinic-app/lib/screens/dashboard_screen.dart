@@ -1,15 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../providers/router_provider.dart';
 import '../theme/app_theme.dart';
-import 'interface_list_screen.dart';
-import 'file_manager_screen.dart';
-import 'printer_screen.dart';
-import 'hotspot_users_screen.dart';
 import 'settings_dialog.dart';
 import '../widgets/clinic_sidebar.dart';
 import '../providers/l10n_provider.dart';
-import '../providers/backup_provider.dart';
 import '../providers/patient_provider.dart';
 import '../providers/service_provider.dart';
 import '../providers/stock_provider.dart';
@@ -107,51 +101,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final l10n = context.watch<L10nProvider>();
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      body: Consumer<RouterProvider>(
-        builder: (context, provider, child) {
-          if (provider.isLoading && provider.resources == null && !provider.isOfflineMode) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          final res = provider.resources;
-          final isOffline = provider.isOfflineMode;
-
-          return RefreshIndicator(
-            onRefresh: provider.refreshData,
-            child: CustomScrollView(
-              slivers: [
-                _buildSliverHeader(context, provider, res, isOffline),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(height: 24),
-                        _buildSearchBar(context),
-                        const SizedBox(height: 12),
-                        _buildCategorizedActions(context),
-                        if (res != null && provider.isConnected) ...[
-                          const SizedBox(height: 24),
-                          _buildSystemInfo(context, res),
-                          const SizedBox(height: 40),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+      body: CustomScrollView(
+        slivers: [
+          _buildSliverHeader(context),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 24),
+                  _buildSearchBar(context),
+                  const SizedBox(height: 12),
+                  _buildCategorizedActions(context),
+                  const SizedBox(height: 40),
+                ],
+              ),
             ),
-          );
-        },
+          ),
+        ],
       ),
-      endDrawer: context.watch<PermissionProvider>().canAccess('clinic_info') 
-          ? const ClinicSidebar() 
+      endDrawer: context.watch<PermissionProvider>().canAccess('clinic_info')
+          ? const ClinicSidebar()
           : null,
     );
   }
 
-  Widget _buildSliverHeader(BuildContext context, RouterProvider provider, dynamic res, bool isOffline) {
+  Widget _buildSliverHeader(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
     final user = context.watch<PermissionProvider>().currentUser;
     final patientProvider = context.watch<PatientProvider>();
@@ -242,29 +218,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                           Row(
                             children: [
-                              if (provider.isConnected) ...[ 
-                                IconButton(
-                                  icon: const Icon(Icons.sync, color: Colors.white, size: 18),
-                                  tooltip: l10n.translate('sync_to_router'),
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(),
-                                  onPressed: context.read<PermissionProvider>().canModifyData ? () => _handleSyncAll(context) : null,
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.download, color: Colors.white, size: 18),
-                                  tooltip: l10n.translate('fetch'),
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(),
-                                  onPressed: context.read<PermissionProvider>().canModifyData ? () => _handleFetchAll(context) : null,
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.refresh, color: Colors.white, size: 18),
-                                  tooltip: l10n.translate('refresh'),
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(),
-                                  onPressed: () => context.read<RouterProvider>().refreshData(),
-                                ),
-                              ],
                               Consumer<UpdateProvider>(
                                 builder: (context, updateProvider, child) {
                                   if (!updateProvider.hasUpdate) return const SizedBox.shrink();
@@ -329,40 +282,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ],
                       ),
                       const SizedBox(height: 20),
-                      if (isOffline)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Colors.orange.withOpacity(0.2),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: Colors.orange.withOpacity(0.5)),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.cloud_off, color: Colors.orange, size: 16),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  l10n.translate('offline_mode'),
-                                  style: const TextStyle(color: Colors.orange, fontWeight: FontWeight.bold, fontSize: 12),
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: () => context.read<RouterProvider>().refreshData(),
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                child: Text(
-                                  l10n.translate('retry'),
-                                  style: const TextStyle(color: Colors.white, fontSize: 12),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
                       const Spacer(),
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -694,323 +613,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return {'title': title, 'icon': icon, 'color': color, 'onTap': onTap};
   }
 
-  Future<void> _handleSyncAll(BuildContext context) async {
-    final router = context.read<RouterProvider>();
-    if (!router.isConnected) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Not connected to MikroTik')),
-      );
-      return;
-    }
-
-    final permissions = context.read<PermissionProvider>();
-    final patients = context.read<PatientProvider>();
-    final l10n = context.read<L10nProvider>();
-    
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.translate('starting_sync'))),
-    );
-
-    // 1. Sync Staff/Users
-    await permissions.syncWithRemote(router);
-
-    // 2. Sync Patients to the User-Specific folder
-    if (permissions.currentUser != null) {
-      final userId = permissions.currentUser!.id;
-      await patients.syncAllData(router, userId);
-      
-      // 3. Sync Costs
-      if (mounted) {
-        await context.read<CostProvider>().syncToRouter(router, userId);
-      }
-      
-      // 4. Sync Drug Catalog
-      if (mounted) {
-        await context.read<DrugCatalogProvider>().syncToRouter(router, userId);
-      }
-    }
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.translate('backup_success')),
-          backgroundColor: Colors.green,
-        ),
-      );
-      // Trigger cloud sync as well
-      _initFirebaseSync();
-    }
-  }
-
-  Future<void> _handleFetchAll(BuildContext context) async {
-    final router = context.read<RouterProvider>();
-    final l10n = context.read<L10nProvider>();
-    
-    if (!router.isConnected) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.translate('not_connected_mikrotik'))),
-      );
-      return;
-    }
-
-    final permissions = context.read<PermissionProvider>();
-    final patients = context.read<PatientProvider>();
-    
-    if (permissions.currentUser == null) return;
-
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.translate('fetch_dialog_title')),
-        content: Text(l10n.translate('fetch_dialog_msg')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.translate('cancel'))),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.translate('fetch'))),
-        ],
-      ),
-    );
-
-    if (confirm != true) return;
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.translate('fetching_patients'))),
-    );
-
-    final success = await patients.fetchPatientsFromMikrotik(router, permissions.currentUser!.id);
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(success ? 'Patients fetched successfully' : (patients.lastError ?? 'Failed to fetch patients')),
-          backgroundColor: success ? Colors.green : Colors.red,
-        ),
-      );
-    }
-  }
-
   void _showSettings(BuildContext context) {
     showDialog(
       context: context,
       builder: (context) => const LanguageSettingsDialog(),
-    );
-  }
-
-  void _showBackupDialog(BuildContext context) {
-    final l10n = context.read<L10nProvider>();
-    context.read<BackupProvider>().fetchBackups(context.read<RouterProvider>());
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${l10n.translate('backup')} / ${l10n.translate('restore')}'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(l10n.translate('backup_desc')),
-              const SizedBox(height: 16),
-              Consumer<BackupProvider>(
-                builder: (context, backup, child) {
-                  if (backup.isLoading) {
-                    return const Padding(
-                      padding: EdgeInsets.all(16.0),
-                      child: CircularProgressIndicator(),
-                    );
-                  }
-                  
-                  return Flexible(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: ListView.separated(
-                            shrinkWrap: true,
-                            itemCount: backup.availableBackups.length,
-                            separatorBuilder: (_, __) => const Divider(),
-                            itemBuilder: (context, index) {
-                              final item = backup.availableBackups[index];
-                              return ListTile(
-                                leading: Icon(
-                                  item.isLocal 
-                                    ? Icons.smartphone 
-                                    : (item.isGoogle ? Icons.cloud_done : Icons.dns),
-                                  color: item.isLocal 
-                                    ? Colors.green 
-                                    : (item.isGoogle ? Colors.orange : Colors.blue),
-                                ),
-                                title: Text(
-                                  item.date.toString().split('.')[0],
-                                  style: const TextStyle(fontWeight: FontWeight.bold),
-                                ),
-                                subtitle: Text(item.isLocal ? l10n.translate('local') : l10n.translate('remote')),
-                                trailing: IconButton(
-                                  icon: const Icon(Icons.restore),
-                                  tooltip: l10n.translate('restore'),
-                                  onPressed: context.read<PermissionProvider>().canModifyData ? () => _confirmRestore(context, item) : null,
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                        const Divider(),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8.0),
-                          child: Row(
-                            children: [
-                              Icon(
-                                backup.googleAccount != null ? Icons.check_circle : Icons.cloud_off,
-                                color: backup.googleAccount != null ? Colors.green : Colors.grey,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  backup.googleAccount != null 
-                                    ? 'Google Drive: ${backup.googleAccount}'
-                                    : 'Google Drive: Disconnected',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: backup.googleAccount != null ? Colors.black87 : Colors.grey,
-                                  ),
-                                ),
-                              ),
-                              if (backup.googleAccount == null)
-                                TextButton(
-                                  onPressed: () => backup.signInGoogle(),
-                                  child: const Text('Connect'),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(l10n.translate('cancel')),
-          ),
-          Consumer<BackupProvider>(
-            builder: (context, backup, child) {
-              return ElevatedButton.icon(
-                onPressed: (backup.isLoading || !context.read<PermissionProvider>().canModifyData) 
-                  ? null 
-                  : () async {
-                      final router = context.read<RouterProvider>();
-                      final success = await backup.createBackup(router);
-                      if (ctx.mounted) {
-                        backup.fetchBackups(router);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(success 
-                              ? l10n.translate('backup_success')
-                              : l10n.translate('backup_failed')),
-                            backgroundColor: success ? Colors.green : Colors.red,
-                          ),
-                        );
-                      }
-                    },
-                icon: const Icon(Icons.save),
-                label: Text(l10n.translate('save')),
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _confirmRestore(BuildContext context, dynamic item) {
-    final l10n = context.read<L10nProvider>();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.translate('restore')),
-        content: Text(l10n.translate('restore_confirm')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(l10n.translate('cancel')),
-          ),
-          TextButton(
-            onPressed: () async {
-              Navigator.pop(ctx); 
-              final success = await context.read<BackupProvider>().restoreBackup(
-                item, 
-                context.read<RouterProvider>()
-              );
-              
-              if (context.mounted) {
-                 Navigator.pop(context); 
-                 
-                 ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(success ? 'Restore successful. efficient restart recommended.' : 'Restore failed'),
-                      backgroundColor: success ? Colors.green : Colors.red,
-                    ),
-                 );
-                 if (success) {
-                   await Future.wait([
-                     context.read<RouterProvider>().refreshData(),
-                     context.read<PatientProvider>().reloadData(),
-                     context.read<QueueProvider>().reloadData(),
-                     context.read<DrugCatalogProvider>().reloadData(),
-                     context.read<PrescriptionHistoryProvider>().reloadData(),
-                     context.read<TicketProvider>().reloadData(),
-                     context.read<CostProvider>().reloadData(),
-                   ]);
-                 }
-              }
-            },
-            child: Text(l10n.translate('restore'), style: const TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
-  }
-
-
-
-  Widget _buildSystemInfo(BuildContext context, dynamic res) {
-    final l10n = context.read<L10nProvider>();
-    
-    String formatBytes(int bytes) {
-      if (bytes >= 1024 * 1024 * 1024) {
-        return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-      }
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
-    }
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.verified_user),
-              title: Text('Role: ${context.watch<PermissionProvider>().getRoleName()}'),
-              subtitle: Text(res.boardName),
-            ),
-             const Divider(),
-             ListTile(
-              leading: const Icon(Icons.memory),
-              title: const Text('System Resources'),
-              subtitle: Text('CPU: ${res.cpuLoad}% | Memory: ${formatBytes(res.freeMemory)} / ${formatBytes(res.totalMemory)}'),
-            ),
-             const Divider(),
-             ListTile(
-              leading: const Icon(Icons.storage),
-              title: const Text('Disk Usage'),
-              subtitle: Text('Free: ${formatBytes(res.freeHddSpace)} / ${formatBytes(res.totalHddSpace)}'),
-            ),
-          ],
-        ),
-      ),
     );
   }
 

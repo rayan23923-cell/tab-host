@@ -6,8 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Defaults to `localhost` for development. On a real deployment this must
 /// point at the LAN address of the machine running `clinic-system`'s `:api`
 /// module (e.g. `http://192.168.1.50:8080`) — there is no discovery for it
-/// yet, unlike the Mikrotik router's `DiscoveryService`, so set it once via
-/// [setBaseUrl] (wire this to a settings field when one exists).
+/// yet, so set it once via [setBaseUrl] (wire this to a settings field when
+/// one exists).
 class ApiConfig {
   static const String _prefsKey = 'clinic_system_api_base_url';
   static const String defaultBaseUrl = 'http://localhost:8080';

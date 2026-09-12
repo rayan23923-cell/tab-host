@@ -8,11 +8,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'firebase_options.dart';
 import 'config/api_config.dart';
 import 'package:provider/provider.dart';
-import 'providers/router_provider.dart';
 import 'screens/login_screen.dart';
 import 'screens/dashboard_screen.dart';
-import 'screens/interface_list_screen.dart';
-import 'screens/file_manager_screen.dart';
 import 'theme/app_theme.dart';
 import 'providers/printer_provider.dart';
 import 'providers/ticket_provider.dart';
@@ -20,7 +17,6 @@ import 'screens/printer_screen.dart';
 import 'screens/ticket_designer_screen.dart';
 import 'widgets/auth_wrapper.dart';
 import 'screens/template_list_screen.dart';
-import 'screens/hotspot_users_screen.dart';
 import 'screens/drug_catalog_screen.dart';
 import 'screens/prescription_screen.dart';
 import 'screens/prescription_history_screen.dart';
@@ -187,7 +183,6 @@ void main() {
             update: (_, permissionProvider, l10nProvider) => l10nProvider!..updateCurrentUser(permissionProvider.currentUser),
           ),
           ChangeNotifierProvider(create: (_) => ThemeProvider()),
-          ChangeNotifierProvider(create: (_) => RouterProvider()),
           ChangeNotifierProvider(create: (_) => PrinterProvider()),
           ChangeNotifierProxyProvider<PermissionProvider, TicketProvider>(
             create: (_) => TicketProvider(),
@@ -472,12 +467,9 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
         '/login': (context) => const LoginScreen(),
         '/dashboard': (context) => const MainShell(),
         '/main': (context) => const MainShell(),
-        '/interfaces': (context) => const InterfaceListScreen(),
-        '/files': (context) => const FileManagerScreen(),
         '/printer': (context) => const PrinterScreen(),
         '/ticket_designer': (context) => const TicketDesignerScreen(),
         '/templates': (context) => const TemplateListScreen(),
-        '/hotspot_users': (context) => const HotspotUsersScreen(),
         '/catalog': (context) => const DrugCatalogScreen(),
         '/prescription': (context) => const PrescriptionScreen(),
         '/history': (context) => const PrescriptionHistoryScreen(),

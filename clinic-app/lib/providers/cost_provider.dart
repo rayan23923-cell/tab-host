@@ -1,8 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:path_provider/path_provider.dart';
 import '../models/cost.dart';
 import '../models/remote_command.dart';
 import '../services/remote_sync_service.dart';
@@ -383,21 +381,6 @@ class CostProvider with ChangeNotifier {
       debugPrint('CostProvider: Error saving currency: $e');
     }
     notifyListeners();
-  }
-
-  Future<void> syncToRouter(dynamic routerProvider, String userId) async {
-    if (routerProvider == null || !routerProvider.isConnected) return;
-
-    try {
-      final router = routerProvider;
-      final tempDir = await getTemporaryDirectory();
-      final jsonFile = File('${tempDir.path}/costs_$userId.json');
-      await jsonFile.writeAsString(jsonEncode(_costs.map((item) => item.toJson()).toList()));
-
-      await router.uploadFileToPath(jsonFile, 'clinic/data/$userId/costs.json');
-    } catch (e) {
-      debugPrint('Sync Costs Error: $e');
-    }
   }
 
   @override

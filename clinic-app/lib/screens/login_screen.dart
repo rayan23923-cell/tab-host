@@ -1,14 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
-import '../providers/router_provider.dart';
 import '../theme/app_theme.dart';
 import '../providers/l10n_provider.dart';
 import '../providers/clinic_provider.dart';
 import 'package:azo_clinic/providers/permission_provider.dart';
 import 'package:azo_clinic/widgets/themed_loading_indicator.dart';
 import '../models/clinic_user.dart';
-import '../services/discovery_service.dart';
 import '../services/auth_service.dart';
 import '../services/clinic_system_api_service.dart';
 import '../services/google_drive_service.dart';
@@ -499,12 +497,12 @@ class _LoginScreenState extends State<LoginScreen> {
                           textAlign: TextAlign.center,
                         ),
                       ),
-                    Consumer<RouterProvider>(
-                      builder: (context, provider, child) {
+                    Builder(
+                      builder: (context) {
                         return SizedBox(
                           width: double.infinity,
                           child: ElevatedButton(
-                            onPressed: (provider.isLoading || _isLoggingIn || kIsWeb)
+                            onPressed: (_isLoggingIn || kIsWeb)
                                 ? null
                                 : () async {
                                     setState(() => _isLoggingIn = true);
@@ -579,10 +577,10 @@ class _LoginScreenState extends State<LoginScreen> {
                               alignment: Alignment.center,
                               children: [
                                 Opacity(
-                                  opacity: (provider.isLoading || _isLoggingIn) ? 0 : 1,
+                                  opacity: _isLoggingIn ? 0 : 1,
                                   child: Text(l10n.translate('connect')),
                                 ),
-                                if (provider.isLoading || _isLoggingIn)
+                                if (_isLoggingIn)
                                   const SizedBox(
                                     height: 20,
                                     width: 20,

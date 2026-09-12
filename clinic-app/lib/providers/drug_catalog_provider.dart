@@ -1,11 +1,9 @@
 import 'dart:convert';
 import '../data/pharmacy_data.dart';
-import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:path_provider/path_provider.dart';
 import '../models/drug.dart';
 import '../models/remote_command.dart';
 import '../services/remote_sync_service.dart';
@@ -360,21 +358,6 @@ class DrugCatalogProvider with ChangeNotifier {
       );
       
       notifyListeners();
-    }
-  }
-
-  Future<void> syncToRouter(dynamic routerProvider, String userId) async {
-    if (routerProvider == null || !routerProvider.isConnected) return;
-    
-    try {
-      final router = routerProvider;
-      final tempDir = await getTemporaryDirectory();
-      final jsonFile = File('${tempDir.path}/drugs_$userId.json');
-      await jsonFile.writeAsString(jsonEncode(_drugs.map((d) => d.toJson()).toList()));
-      
-      await router.uploadFileToPath(jsonFile, 'clinic/data/$userId/drugs.json');
-    } catch (e) {
-      debugPrint('Sync Drugs Error: $e');
     }
   }
 

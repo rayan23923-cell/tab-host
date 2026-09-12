@@ -413,10 +413,9 @@ class PermissionProvider with ChangeNotifier {
     return 'Users Synced: pulled $pulled, pushed $pushed';
   }
 
-  Future<void> syncUserGlobally(ClinicUser user, [dynamic router]) async {
+  Future<void> syncUserGlobally(ClinicUser user) async {
     try { if (await AuthService().isConnected()) await FirestoreService().saveUserProfile(user); } catch (_) {}
-    if (router?.isConnected == true) try { await syncWithRemote(router); } catch (_) {}
-    else _hasLocalChanges = true;
+    _hasLocalChanges = true;
   }
 
   /// Creates the staff account through clinic-system. The server always mints its own id
@@ -561,38 +560,6 @@ class PermissionProvider with ChangeNotifier {
     if (_currentUser == null) return false;
     if (_currentUser!.defaultRole == UserRole.admin || _currentUser!.permissions.contains('admin')) return true;
     return _currentUser!.permissions.contains(feature);
-  }
-
-  Future<void> syncWithRemote(dynamic router) async {
-    if (router?.isConnected != true) return;
-    _isSyncing = true; notifyListeners();
-    try {
-      if (_hasLocalChanges) {
-        final f = File('${(await getTemporaryDirectory()).path}/local_users.json');
-        await f.writeAsString(jsonEncode(_users.map((u) => u.toMap()).toList()));
-        if (await router.uploadFileToPath(f, 'clinic/users.json')) _hasLocalChanges = false;
-      } else {
-        final rf = await router.downloadFile('clinic/users.json', 'remote_users.json');
-        if (rf != null && await rf.exists()) {
-          final List remotes = (jsonDecode(await rf.readAsString()) as List).map((u) => ClinicUser.fromMap(u)).toList();
-          _mergeUsers(remotes.cast<ClinicUser>());
-          await _saveUsers();
-        }
-      }
-    } catch (_) {} finally { _isSyncing = false; notifyListeners(); }
-  }
-
-  void _mergeUsers(List<ClinicUser> remoteUsers) {
-    for (var remote in remoteUsers) {
-      final index = _users.indexWhere((u) => u.id == remote.id);
-      if (index == -1) { _users.add(remote); } 
-      else { _users[index] = _users[index].copyWith(username: remote.username, password: remote.password, defaultRole: remote.defaultRole, permissions: remote.permissions, settings: remote.settings, language: remote.language, profileImage: remote.profileImage, preferences: remote.preferences); }
-    }
-    if (_currentUser != null) {
-      final stillExists = _users.any((u) => u.id == _currentUser!.id);
-      if (!stillExists && _users.isNotEmpty) { _currentUser = _users.first; } 
-      else if (stillExists) { _currentUser = _users.firstWhere((u) => u.id == _currentUser!.id); }
-    }
   }
 
   Future<void> _loadRoleTemplates() async {

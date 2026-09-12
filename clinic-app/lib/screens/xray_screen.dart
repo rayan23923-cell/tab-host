@@ -17,7 +17,7 @@ import 'dart:io';
 import 'package:image_picker/image_picker.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image/image.dart' as img;
-import '../providers/router_provider.dart';
+import '../services/clinic_system_api_service.dart';
 import '../widgets/dicom_viewer_widget.dart';
 import '../widgets/pdf_zoom_viewer_widget.dart';
 import '../widgets/health_beauty_loading.dart';
@@ -911,14 +911,12 @@ class _XRayScreenState extends State<XRayScreen> {
 
     if (result == true) {
       final patientProvider = context.read<PatientProvider>();
-      final router = context.read<RouterProvider>();
-      
+
       // Save to patient radiographs
       await patientProvider.addRadiographs(
-        request.patientId, 
-        selectedFiles.map((f) => f.path).toList(), 
+        request.patientId,
+        selectedFiles.map((f) => f.path).toList(),
         tags: request.teeth?.map((t) => t.toString()).toList(),
-        router: router
       );
       
       // Mark request as completed in XRayProvider
@@ -992,8 +990,24 @@ class _XRayScreenState extends State<XRayScreen> {
   }
 
   Widget _buildFilePreview(File file, {required String patientId, bool small = false}) {
-    final fileName = p.basename(file.path);
     final ext = p.extension(file.path).toLowerCase();
+
+    if (ClinicSystemApiService.isRemoteFileRef(file.path)) {
+      final api = ClinicSystemApiService();
+      return Image.network(
+        api.absoluteFileUrl(file.path),
+        width: small ? 60 : 100,
+        height: small ? 60 : 100,
+        fit: BoxFit.cover,
+        headers: api.fileAuthHeaders,
+        errorBuilder: (_, __, ___) => Container(
+          width: small ? 60 : 100,
+          height: small ? 60 : 100,
+          color: Colors.red.shade50,
+          child: const Icon(Icons.cloud_off, color: Colors.red, size: 20),
+        ),
+      );
+    }
 
     return FutureBuilder<bool>(
       future: file.exists(),
@@ -1005,41 +1019,17 @@ class _XRayScreenState extends State<XRayScreen> {
         final exists = snapshot.data ?? false;
 
         if (!exists) {
-          // File missing locally, attempt to download from MikroTik
-          return FutureBuilder<File?>(
-            future: _downloadFromRouter(context, patientId, fileName),
-            builder: (context, downloadSnapshot) {
-              if (downloadSnapshot.connectionState == ConnectionState.waiting) {
-                return SizedBox(
-                  width: small ? 60 : 100,
-                  height: small ? 60 : 100,
-                  child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-                );
-              }
-              if (downloadSnapshot.hasData && downloadSnapshot.data != null) {
-                return _buildValidPreview(downloadSnapshot.data!, ext, small);
-              }
-              return Container(
-                width: small ? 60 : 100,
-                height: small ? 60 : 100,
-                color: Colors.red.shade50,
-                child: const Icon(Icons.cloud_off, color: Colors.red, size: 20),
-              );
-            },
+          return Container(
+            width: small ? 60 : 100,
+            height: small ? 60 : 100,
+            color: Colors.red.shade50,
+            child: const Icon(Icons.cloud_off, color: Colors.red, size: 20),
           );
         }
 
         return _buildValidPreview(file, ext, small);
       },
     );
-  }
-
-  Future<File?> _downloadFromRouter(BuildContext context, String patientId, String fileName) async {
-    final router = context.read<RouterProvider>();
-    if (!router.isConnected) return null;
-    
-    final remotePath = 'xrays/$patientId/$fileName';
-    return await router.downloadFile(remotePath, fileName);
   }
 
   Widget _buildValidPreview(File file, String ext, bool small) {

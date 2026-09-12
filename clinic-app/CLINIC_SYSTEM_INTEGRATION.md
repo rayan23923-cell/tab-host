@@ -10,7 +10,20 @@ wired to the Kotlin/Ktor backend in `../clinic-system/` for **login**, **patient
 Firebase Auth + Firestore for those flows. `pharmacy_provider.dart` no longer makes any
 Firebase/Firestore call at all.
 
-Still on Firestore, deliberately: printing/tickets, Mikrotik/hotspot management — not started.
+Still on Firestore, deliberately: printing/tickets — not started.
+
+**Mikrotik/router integration removed entirely** — the router connection (`RouterProvider`,
+`MikrotikService`, `router_os_client`/`ftpconnect`/`udp` packages), hotspot user management
+(`HotspotUsersScreen`), the router's own file manager and interface list screens, LAN device
+discovery (`MikrotikDiscoveryService`), router-based backup/sync (`BackupProvider`'s router
+branch, `PatientProvider.syncPatientToMikrotik`/`syncAllData`/`fetchPatientsFromMikrotik`,
+`PermissionProvider.syncWithRemote`, `CostProvider`/`DrugCatalogProvider.syncToRouter`), and the
+printer's router-triggered beep were all deleted — this was leftover infrastructure from the
+`mikrotik_manager` prototype, fully superseded by `clinic-system` for staff/patient data and by
+Google Drive/local storage for backups. Non-functional leftover naming (the Firebase project id
+`mikrotik-manager-sync`, native `MethodChannel` names, the `admin@mikrotik.clinic` default email)
+was deliberately left alone since changing it risks breaking the real Firebase project or the
+Dart↔native Android bridge.
 
 **Not a Firebase migration**: patient photos/radiographs never went through Firebase Storage —
 that dependency was already absent from this app (confirmed by grep before building anything).
@@ -26,9 +39,8 @@ as an artifact earlier in this session.
 - **`lib/config/api_config.dart`** (new) — the clinic-system server's base URL, persisted via
   `shared_preferences`. Defaults to `http://localhost:8080`. **Set this to the LAN address of
   the machine running `clinic-system`'s `:api` module** before this app is used for real
-  (`ApiConfig.setBaseUrl('http://192.168.x.x:8080')`) — there's no discovery for it yet, unlike
-  the Mikrotik router's own `DiscoveryService`. Wire a settings-screen field to it when one is
-  wanted; none exists yet.
+  (`ApiConfig.setBaseUrl('http://192.168.x.x:8080')`) — there's no discovery for it yet. Wire a
+  settings-screen field to it when one is wanted; none exists yet.
 - **`lib/services/clinic_system_api_service.dart`** (new) — the HTTP client for clinic-system:
   login/refresh/logout, and patient CRUD. Splits a full `Patient.toJson()` map into the
   server's typed fields plus one opaque `clinicalData` JSON object (dental chart, tooth
