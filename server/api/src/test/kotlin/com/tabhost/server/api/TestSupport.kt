@@ -1,0 +1,42 @@
+package com.tabhost.server.api
+
+import com.tabhost.server.core.config.AppConfig
+import com.tabhost.server.database.DataSourceFactory
+import com.tabhost.server.database.DatabaseFactory
+import com.tabhost.server.database.migration.DatabaseMigrations
+import com.tabhost.server.database.migration.MigrationRunner
+import com.tabhost.server.identity.IdentityMigrations
+import com.tabhost.server.identity.auth.AdminBootstrap
+import com.tabhost.server.identity.rbac.ExposedRbacRepository
+import com.tabhost.server.identity.user.ExposedUserRepository
+import io.ktor.server.testing.ApplicationTestBuilder
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+
+/** Shared plumbing for API integration tests: a fresh SQLite file DB, every migration
+ * applied, the default admin bootstrapped, and the real [module] wired into the test engine. */
+object TestSupport {
+    const val ADMIN_PASSWORD = AppConfig.DEFAULT_DEV_ADMIN_PASSWORD
+
+    fun newTempDbFile(): File {
+        val file = Files.createTempFile("tabhost-api-test", ".db").toFile()
+        file.delete()
+        file.deleteOnExit()
+        return file
+    }
+
+    fun ApplicationTestBuilder.installTestApp(dbFile: File): AppConfig {
+        val config = AppConfig.load(env = { key -> if (key == "DATABASE_PATH") dbFile.absolutePath else null })
+        val dataSource = DataSourceFactory.create(config)
+        MigrationRunner(dataSource).migrate(DatabaseMigrations.all() + IdentityMigrations.all())
+
+        val database = DatabaseFactory.connect(dataSource)
+        val users = ExposedUserRepository(database)
+        val rbac = ExposedRbacRepository(database)
+        runBlocking { AdminBootstrap.ensureAdminExists(users, rbac, config.adminBootstrapPassword) }
+
+        application { module(dataSource, database, config, users, rbac) }
+        return config
+    }
+}

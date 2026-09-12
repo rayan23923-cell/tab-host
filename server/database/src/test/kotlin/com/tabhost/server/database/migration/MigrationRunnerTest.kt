@@ -31,7 +31,7 @@ class MigrationRunnerTest {
 
     @Test
     fun `applies pending migrations and records them`() {
-        MigrationRunner(dataSource).migrate(Migrations.all())
+        MigrationRunner(dataSource).migrate(DatabaseMigrations.all())
 
         dataSource.connection.use { connection ->
             connection.createStatement().use { statement ->
@@ -50,8 +50,8 @@ class MigrationRunnerTest {
     @Test
     fun `running twice does not reapply already-applied migrations`() {
         val runner = MigrationRunner(dataSource)
-        runner.migrate(Migrations.all())
-        runner.migrate(Migrations.all())
+        runner.migrate(DatabaseMigrations.all())
+        runner.migrate(DatabaseMigrations.all())
 
         dataSource.connection.use { connection ->
             connection.createStatement().use { statement ->

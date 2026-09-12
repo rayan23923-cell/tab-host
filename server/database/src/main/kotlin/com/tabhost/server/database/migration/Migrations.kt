@@ -1,11 +1,13 @@
 package com.tabhost.server.database.migration
 
 /**
- * The full, ordered set of migrations known to this build. Each phase that adds tables
- * appends its own entries here (and its own `Vn__description.sql` resource file) — never
- * edits an already-applied entry.
+ * Migrations owned by the `:database` module itself (the baseline schema bookkeeping table).
+ * Every other feature module (`:identity`, and later `:patients`, `:appointments`, ...) exposes
+ * its own `object <Feature>Migrations { fun all(): List<Migration> }` next to its tables —
+ * `:api` is the only place that concatenates them all, in dependency order, before running
+ * [MigrationRunner]. `:database` never needs to know those modules exist.
  */
-object Migrations {
+object DatabaseMigrations {
     private val entries = listOf(
         MigrationEntry(version = 1, name = "init_schema_info", fileName = "V1__init_schema_info.sql"),
     )

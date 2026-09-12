@@ -1,14 +1,11 @@
 package com.tabhost.server.api
 
-import com.tabhost.server.core.config.AppConfig
-import com.tabhost.server.database.DataSourceFactory
-import com.tabhost.server.database.migration.MigrationRunner
-import com.tabhost.server.database.migration.Migrations
+import com.tabhost.server.api.TestSupport.installTestApp
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
-import java.nio.file.Files
+import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -17,12 +14,11 @@ import kotlin.test.assertTrue
 
 class HealthRouteTest {
 
-    private lateinit var dbFile: java.io.File
+    private lateinit var dbFile: File
 
     @BeforeTest
     fun setUp() {
-        dbFile = Files.createTempFile("tabhost-api-test", ".db").toFile()
-        dbFile.delete()
+        dbFile = TestSupport.newTempDbFile()
     }
 
     @AfterTest
@@ -32,11 +28,7 @@ class HealthRouteTest {
 
     @Test
     fun `health endpoint reports server and database up after migrations run`() = testApplication {
-        val config = AppConfig.load(env = { key -> if (key == "DATABASE_PATH") dbFile.absolutePath else null })
-        val dataSource = DataSourceFactory.create(config)
-        MigrationRunner(dataSource).migrate(Migrations.all())
-
-        application { module(dataSource) }
+        installTestApp(dbFile)
 
         val response = client.get("/health")
 
@@ -48,11 +40,7 @@ class HealthRouteTest {
 
     @Test
     fun `versioned ping endpoint responds`() = testApplication {
-        val config = AppConfig.load(env = { key -> if (key == "DATABASE_PATH") dbFile.absolutePath else null })
-        val dataSource = DataSourceFactory.create(config)
-        MigrationRunner(dataSource).migrate(Migrations.all())
-
-        application { module(dataSource) }
+        installTestApp(dbFile)
 
         val response = client.get("/api/v1/ping")
 
