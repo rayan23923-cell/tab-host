@@ -39,3 +39,36 @@ data class PharmacyTransaction(
     val handledBy: String?,
     val createdAt: String,
 )
+
+/** Matches the Flutter client's `PharmacySupplier` model. */
+data class PharmacySupplier(
+    val id: String,
+    val clinicId: String,
+    val name: String,
+    val contactNumber: String?,
+    val email: String?,
+    val address: String?,
+    val notes: String?,
+)
+
+/**
+ * A named reference-list entry. The client keeps two separate plain string lists
+ * (`PharmacyProvider._formCategories` and `_drugCategories`), but its own local SQLite cache
+ * already unifies both into one `pharmacy_categories` table distinguished by a `type` column
+ * ('form' or 'drug') — this mirrors that shape exactly rather than inventing a new one.
+ * [name] is the natural key (a `PharmacyDrug.category`/`formCategory` field references it by
+ * name, never by id), scoped per clinic + type since two clinics' category lists must stay
+ * independent even though the client's old Firestore collections were global.
+ */
+data class PharmacyCategory(
+    val clinicId: String,
+    val type: String,
+    val name: String,
+)
+
+/** A named storage location (`PharmacyProvider._boxes`, referenced by `PharmacyDrug.box`).
+ * [name] is the natural key, scoped per clinic — same reasoning as [PharmacyCategory]. */
+data class PharmacyBox(
+    val clinicId: String,
+    val name: String,
+)

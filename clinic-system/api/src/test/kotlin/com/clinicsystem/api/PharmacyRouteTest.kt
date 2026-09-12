@@ -2,12 +2,21 @@ package com.clinicsystem.api
 
 import com.clinicsystem.api.TestSupport.installTestApp
 import com.clinicsystem.api.dto.LoginRequest
+import com.clinicsystem.api.dto.PharmacyBoxRequest
+import com.clinicsystem.api.dto.PharmacyBoxResponse
+import com.clinicsystem.api.dto.PharmacyCategoryRequest
+import com.clinicsystem.api.dto.PharmacyCategoryResponse
 import com.clinicsystem.api.dto.PharmacyDrugRequest
 import com.clinicsystem.api.dto.PharmacyDrugResponse
+import com.clinicsystem.api.dto.PharmacySupplierRequest
+import com.clinicsystem.api.dto.PharmacySupplierResponse
 import com.clinicsystem.api.dto.PharmacyTransactionRequest
 import com.clinicsystem.api.dto.PharmacyTransactionResponse
+import com.clinicsystem.api.dto.RenamePharmacyBoxRequest
+import com.clinicsystem.api.dto.RenamePharmacyCategoryRequest
 import com.clinicsystem.api.dto.TokenResponse
 import io.ktor.client.HttpClient
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -112,6 +121,104 @@ class PharmacyRouteTest {
 
         val listResponse = client.get("/api/v1/clinics/$clinicId/pharmacy-transactions") { header(HttpHeaders.Authorization, auth) }
         listResponse.assertOk()
+    }
+
+    @Test
+    fun `admin has full CRUD over pharmacy suppliers`() = testApplication {
+        installTestApp(dbFile)
+        val token = client.loginAsAdmin()
+        val auth = "Bearer ${token.accessToken}"
+        val clinicId = token.user.clinicId
+
+        val createResponse = client.post("/api/v1/clinics/$clinicId/pharmacy-suppliers") {
+            header(HttpHeaders.Authorization, auth)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(PharmacySupplierRequest.serializer(), PharmacySupplierRequest(name = "Acme Pharma", contactNumber = "0770 000 0000")))
+        }
+        assertEquals(HttpStatusCode.Created, createResponse.status)
+        val created = json.decodeFromString(PharmacySupplierResponse.serializer(), createResponse.bodyAsText())
+
+        val updateResponse = client.put("/api/v1/clinics/$clinicId/pharmacy-suppliers/${created.id}") {
+            header(HttpHeaders.Authorization, auth)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(PharmacySupplierRequest.serializer(), PharmacySupplierRequest(name = "Acme Pharma", contactNumber = "0790 111 1111")))
+        }
+        updateResponse.assertOk()
+        val updated = json.decodeFromString(PharmacySupplierResponse.serializer(), updateResponse.bodyAsText())
+        assertEquals("0790 111 1111", updated.contactNumber)
+
+        client.get("/api/v1/clinics/$clinicId/pharmacy-suppliers") { header(HttpHeaders.Authorization, auth) }.assertOk()
+
+        val deleteResponse = client.delete("/api/v1/clinics/$clinicId/pharmacy-suppliers/${created.id}") { header(HttpHeaders.Authorization, auth) }
+        assertEquals(HttpStatusCode.NoContent, deleteResponse.status)
+    }
+
+    @Test
+    fun `admin can manage form and drug categories independently by type`() = testApplication {
+        installTestApp(dbFile)
+        val token = client.loginAsAdmin()
+        val auth = "Bearer ${token.accessToken}"
+        val clinicId = token.user.clinicId
+
+        client.post("/api/v1/clinics/$clinicId/pharmacy-categories") {
+            header(HttpHeaders.Authorization, auth)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(PharmacyCategoryRequest.serializer(), PharmacyCategoryRequest(type = "form", name = "Tablet")))
+        }.let { assertEquals(HttpStatusCode.Created, it.status) }
+
+        client.post("/api/v1/clinics/$clinicId/pharmacy-categories") {
+            header(HttpHeaders.Authorization, auth)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(PharmacyCategoryRequest.serializer(), PharmacyCategoryRequest(type = "drug", name = "Analgesic")))
+        }.let { assertEquals(HttpStatusCode.Created, it.status) }
+
+        val formList = client.get("/api/v1/clinics/$clinicId/pharmacy-categories?type=form") { header(HttpHeaders.Authorization, auth) }
+        formList.assertOk()
+        val formCategories = json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(PharmacyCategoryResponse.serializer()), formList.bodyAsText())
+        assertEquals(listOf("Tablet"), formCategories.map { it.name })
+
+        val renameResponse = client.put("/api/v1/clinics/$clinicId/pharmacy-categories/Tablet?type=form") {
+            header(HttpHeaders.Authorization, auth)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(RenamePharmacyCategoryRequest.serializer(), RenamePharmacyCategoryRequest(name = "Capsule")))
+        }
+        renameResponse.assertOk()
+        val renamed = json.decodeFromString(PharmacyCategoryResponse.serializer(), renameResponse.bodyAsText())
+        assertEquals("Capsule", renamed.name)
+
+        val deleteResponse = client.delete("/api/v1/clinics/$clinicId/pharmacy-categories/Analgesic?type=drug") {
+            header(HttpHeaders.Authorization, auth)
+        }
+        assertEquals(HttpStatusCode.NoContent, deleteResponse.status)
+    }
+
+    @Test
+    fun `admin can manage storage boxes`() = testApplication {
+        installTestApp(dbFile)
+        val token = client.loginAsAdmin()
+        val auth = "Bearer ${token.accessToken}"
+        val clinicId = token.user.clinicId
+
+        val createResponse = client.post("/api/v1/clinics/$clinicId/pharmacy-boxes") {
+            header(HttpHeaders.Authorization, auth)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(PharmacyBoxRequest.serializer(), PharmacyBoxRequest(name = "Box A")))
+        }
+        assertEquals(HttpStatusCode.Created, createResponse.status)
+
+        val renameResponse = client.put("/api/v1/clinics/$clinicId/pharmacy-boxes/Box%20A") {
+            header(HttpHeaders.Authorization, auth)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(RenamePharmacyBoxRequest.serializer(), RenamePharmacyBoxRequest(name = "Shelf 1")))
+        }
+        renameResponse.assertOk()
+        val renamed = json.decodeFromString(PharmacyBoxResponse.serializer(), renameResponse.bodyAsText())
+        assertEquals("Shelf 1", renamed.name)
+
+        client.get("/api/v1/clinics/$clinicId/pharmacy-boxes") { header(HttpHeaders.Authorization, auth) }.assertOk()
+
+        val deleteResponse = client.delete("/api/v1/clinics/$clinicId/pharmacy-boxes/Shelf%201") { header(HttpHeaders.Authorization, auth) }
+        assertEquals(HttpStatusCode.NoContent, deleteResponse.status)
     }
 
     @Test

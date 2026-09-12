@@ -76,3 +76,58 @@ data class PharmacyTransactionResponse(
     val handledBy: String?,
     val createdAt: String,
 )
+
+@Serializable
+data class PharmacySupplierRequest(
+    val name: String,
+    val contactNumber: String? = null,
+    val email: String? = null,
+    val address: String? = null,
+    val notes: String? = null,
+    val id: String? = null,
+)
+
+@Serializable
+data class PharmacySupplierResponse(
+    val id: String,
+    val clinicId: String,
+    val name: String,
+    val contactNumber: String?,
+    val email: String?,
+    val address: String?,
+    val notes: String?,
+)
+
+@Serializable
+data class PharmacyCategoryRequest(
+    val type: String,
+    val name: String,
+)
+
+@Serializable
+data class RenamePharmacyCategoryRequest(
+    val name: String,
+)
+
+@Serializable
+data class PharmacyCategoryResponse(
+    val clinicId: String,
+    val type: String,
+    val name: String,
+)
+
+@Serializable
+data class PharmacyBoxRequest(
+    val name: String,
+)
+
+@Serializable
+data class RenamePharmacyBoxRequest(
+    val name: String,
+)
+
+@Serializable
+data class PharmacyBoxResponse(
+    val clinicId: String,
+    val name: String,
+)

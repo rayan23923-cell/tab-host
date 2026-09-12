@@ -925,6 +925,139 @@ class ClinicSystemApiService {
 
   static Map<String, dynamic> pharmacyTransactionResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
 
+  // --- Pharmacy suppliers ---
+
+  Future<List<Map<String, dynamic>>> listPharmacySuppliers(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/pharmacy-suppliers'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Map<String, dynamic> _pharmacySupplierRequestBody(Map<String, dynamic> supplierJson) => {
+        'name': supplierJson['name'],
+        'contactNumber': supplierJson['contactNumber'],
+        'email': supplierJson['email'],
+        'address': supplierJson['address'],
+        'notes': supplierJson['notes'],
+      };
+
+  Future<Map<String, dynamic>> createPharmacySupplier({required String clinicId, required Map<String, dynamic> supplierJson}) {
+    return _authorized(() async {
+      final body = {..._pharmacySupplierRequestBody(supplierJson), 'id': supplierJson['id']};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/pharmacy-suppliers'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updatePharmacySupplier({required String clinicId, required String supplierId, required Map<String, dynamic> supplierJson}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-suppliers/$supplierId'),
+        headers: _authHeaders,
+        body: jsonEncode(_pharmacySupplierRequestBody(supplierJson)),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deletePharmacySupplier({required String clinicId, required String supplierId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/pharmacy-suppliers/$supplierId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  static Map<String, dynamic> pharmacySupplierResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  // --- Pharmacy form/drug categories ---
+  //
+  // The server unifies both of the client's local string lists (`formCategories` and
+  // `drugCategories`) into one `pharmacy-categories` resource distinguished by `type`
+  // ('form'|'drug') — the same shape the client's own local SQLite cache already uses.
+  // `name` is the natural key (a drug references its category by name, not id), so these
+  // endpoints are named-based rather than id-based like every other resource here.
+
+  Future<List<Map<String, dynamic>>> listPharmacyCategories({required String clinicId, required String type}) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/pharmacy-categories?type=$type'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<void> createPharmacyCategory({required String clinicId, required String type, required String name}) {
+    return _authorized(() async {
+      final response = await http.post(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-categories'),
+        headers: _authHeaders,
+        body: jsonEncode({'type': type, 'name': name}),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  Future<void> renamePharmacyCategory({required String clinicId, required String type, required String oldName, required String newName}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-categories/${Uri.encodeComponent(oldName)}?type=$type'),
+        headers: _authHeaders,
+        body: jsonEncode({'name': newName}),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  Future<void> deletePharmacyCategory({required String clinicId, required String type, required String name}) {
+    return _authorized(() async {
+      final response = await http.delete(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-categories/${Uri.encodeComponent(name)}?type=$type'),
+        headers: _authHeaders,
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  // --- Pharmacy storage boxes ---
+  //
+  // Same named-key reasoning as pharmacy-categories above (a drug references its `box` by
+  // name), just without a `type` split since there's only one list of boxes.
+
+  Future<List<Map<String, dynamic>>> listPharmacyBoxes(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/pharmacy-boxes'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<void> createPharmacyBox({required String clinicId, required String name}) {
+    return _authorized(() async {
+      final response = await http.post(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-boxes'),
+        headers: _authHeaders,
+        body: jsonEncode({'name': name}),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  Future<void> renamePharmacyBox({required String clinicId, required String oldName, required String newName}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-boxes/${Uri.encodeComponent(oldName)}'),
+        headers: _authHeaders,
+        body: jsonEncode({'name': newName}),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  Future<void> deletePharmacyBox({required String clinicId, required String name}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/pharmacy-boxes/${Uri.encodeComponent(name)}'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
   // --- Medical / oral conditions ---
   //
   // Both catalogs share the client's single `medical_conditions` permission group — there is

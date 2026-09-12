@@ -54,10 +54,16 @@ import com.clinicsystem.cosmetic.ExposedCosmeticCatalogServiceRepository
 import com.clinicsystem.cosmetic.ExposedCosmeticPackageRepository
 import com.clinicsystem.cosmetic.ExposedCosmeticSessionRepository
 import com.clinicsystem.cosmetic.ExposedCosmeticSettingsRepository
+import com.clinicsystem.pharmacy.ExposedPharmacyBoxRepository
+import com.clinicsystem.pharmacy.ExposedPharmacyCategoryRepository
 import com.clinicsystem.pharmacy.ExposedPharmacyDrugRepository
+import com.clinicsystem.pharmacy.ExposedPharmacySupplierRepository
 import com.clinicsystem.pharmacy.ExposedPharmacyTransactionRepository
+import com.clinicsystem.pharmacy.PharmacyBoxService
+import com.clinicsystem.pharmacy.PharmacyCategoryService
 import com.clinicsystem.pharmacy.PharmacyDrugService
 import com.clinicsystem.pharmacy.PharmacyMigrations
+import com.clinicsystem.pharmacy.PharmacySupplierService
 import com.clinicsystem.pharmacy.PharmacyTransactionService
 import com.clinicsystem.patients.ExposedPatientRepository
 import com.clinicsystem.patients.PatientMigrations
@@ -199,6 +205,9 @@ fun Application.module(
     val xrayRequestService = XRayRequestService(ExposedXRayRequestRepository(database))
     val pharmacyDrugService = PharmacyDrugService(ExposedPharmacyDrugRepository(database))
     val pharmacyTransactionService = PharmacyTransactionService(ExposedPharmacyTransactionRepository(database))
+    val pharmacySupplierService = PharmacySupplierService(ExposedPharmacySupplierRepository(database))
+    val pharmacyCategoryService = PharmacyCategoryService(ExposedPharmacyCategoryRepository(database))
+    val pharmacyBoxService = PharmacyBoxService(ExposedPharmacyBoxRepository(database))
     val medicalConditionService = MedicalConditionService(ExposedMedicalConditionRepository(database))
     val oralConditionService = OralConditionService(ExposedOralConditionRepository(database))
     val noteService = NoteService(ExposedNoteRepository(database))
@@ -228,7 +237,15 @@ fun Application.module(
         queueRoutes(queueEntryService, clinicUsers, jwtService)
         laboratoryRoutes(labTestService, labGroupService, labRequestService, clinicUsers, jwtService)
         xrayRoutes(xrayTypeService, xrayRequestService, clinicUsers, jwtService)
-        pharmacyRoutes(pharmacyDrugService, pharmacyTransactionService, clinicUsers, jwtService)
+        pharmacyRoutes(
+            pharmacyDrugService,
+            pharmacyTransactionService,
+            pharmacySupplierService,
+            pharmacyCategoryService,
+            pharmacyBoxService,
+            clinicUsers,
+            jwtService,
+        )
         conditionsRoutes(medicalConditionService, oralConditionService, clinicUsers, jwtService)
         notesRoutes(noteService, todoItemService, clinicUsers, jwtService)
         cosmeticRoutes(

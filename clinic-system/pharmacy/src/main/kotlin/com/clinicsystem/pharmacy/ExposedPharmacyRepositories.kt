@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.SortOrder
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
@@ -146,5 +147,145 @@ class ExposedPharmacyTransactionRepository(private val database: Database) : Pha
         customerName = row[PharmacyTransactionsTable.customerName],
         handledBy = row[PharmacyTransactionsTable.handledBy],
         createdAt = row[PharmacyTransactionsTable.createdAt],
+    )
+}
+
+class ExposedPharmacySupplierRepository(private val database: Database) : PharmacySupplierRepository {
+    override suspend fun insert(supplier: PharmacySupplier) {
+        query(database) {
+            PharmacySuppliersTable.insert {
+                it[id] = supplier.id
+                it[clinicId] = supplier.clinicId
+                it[name] = supplier.name
+                it[contactNumber] = supplier.contactNumber
+                it[email] = supplier.email
+                it[address] = supplier.address
+                it[notes] = supplier.notes
+            }
+        }
+    }
+
+    override suspend fun findById(id: String): PharmacySupplier? = query(database) {
+        PharmacySuppliersTable.selectAll().where { PharmacySuppliersTable.id eq id }.map(::toSupplier).singleOrNull()
+    }
+
+    override suspend fun listForClinic(clinicId: String): List<PharmacySupplier> = query(database) {
+        PharmacySuppliersTable.selectAll().where { PharmacySuppliersTable.clinicId eq clinicId }.map(::toSupplier)
+    }
+
+    override suspend fun update(supplier: PharmacySupplier) {
+        query(database) {
+            PharmacySuppliersTable.update({ PharmacySuppliersTable.id eq supplier.id }) {
+                it[name] = supplier.name
+                it[contactNumber] = supplier.contactNumber
+                it[email] = supplier.email
+                it[address] = supplier.address
+                it[notes] = supplier.notes
+            }
+        }
+    }
+
+    override suspend fun delete(id: String) {
+        query(database) { PharmacySuppliersTable.deleteWhere { PharmacySuppliersTable.id eq id } }
+    }
+
+    private fun toSupplier(row: ResultRow) = PharmacySupplier(
+        id = row[PharmacySuppliersTable.id],
+        clinicId = row[PharmacySuppliersTable.clinicId],
+        name = row[PharmacySuppliersTable.name],
+        contactNumber = row[PharmacySuppliersTable.contactNumber],
+        email = row[PharmacySuppliersTable.email],
+        address = row[PharmacySuppliersTable.address],
+        notes = row[PharmacySuppliersTable.notes],
+    )
+}
+
+class ExposedPharmacyCategoryRepository(private val database: Database) : PharmacyCategoryRepository {
+    override suspend fun insert(category: PharmacyCategory) {
+        query(database) {
+            PharmacyCategoriesTable.insert {
+                it[clinicId] = category.clinicId
+                it[type] = category.type
+                it[name] = category.name
+            }
+        }
+    }
+
+    override suspend fun findByName(clinicId: String, type: String, name: String): PharmacyCategory? = query(database) {
+        PharmacyCategoriesTable.selectAll().where {
+            (PharmacyCategoriesTable.clinicId eq clinicId) and (PharmacyCategoriesTable.type eq type) and (PharmacyCategoriesTable.name eq name)
+        }.map(::toCategory).singleOrNull()
+    }
+
+    override suspend fun listForClinic(clinicId: String, type: String): List<PharmacyCategory> = query(database) {
+        PharmacyCategoriesTable.selectAll().where {
+            (PharmacyCategoriesTable.clinicId eq clinicId) and (PharmacyCategoriesTable.type eq type)
+        }.map(::toCategory)
+    }
+
+    override suspend fun rename(clinicId: String, type: String, oldName: String, newName: String) {
+        query(database) {
+            PharmacyCategoriesTable.update({
+                (PharmacyCategoriesTable.clinicId eq clinicId) and (PharmacyCategoriesTable.type eq type) and (PharmacyCategoriesTable.name eq oldName)
+            }) {
+                it[name] = newName
+            }
+        }
+    }
+
+    override suspend fun delete(clinicId: String, type: String, name: String) {
+        query(database) {
+            PharmacyCategoriesTable.deleteWhere {
+                (PharmacyCategoriesTable.clinicId eq clinicId) and (PharmacyCategoriesTable.type eq type) and (PharmacyCategoriesTable.name eq name)
+            }
+        }
+    }
+
+    private fun toCategory(row: ResultRow) = PharmacyCategory(
+        clinicId = row[PharmacyCategoriesTable.clinicId],
+        type = row[PharmacyCategoriesTable.type],
+        name = row[PharmacyCategoriesTable.name],
+    )
+}
+
+class ExposedPharmacyBoxRepository(private val database: Database) : PharmacyBoxRepository {
+    override suspend fun insert(box: PharmacyBox) {
+        query(database) {
+            PharmacyBoxesTable.insert {
+                it[clinicId] = box.clinicId
+                it[name] = box.name
+            }
+        }
+    }
+
+    override suspend fun findByName(clinicId: String, name: String): PharmacyBox? = query(database) {
+        PharmacyBoxesTable.selectAll().where {
+            (PharmacyBoxesTable.clinicId eq clinicId) and (PharmacyBoxesTable.name eq name)
+        }.map(::toBox).singleOrNull()
+    }
+
+    override suspend fun listForClinic(clinicId: String): List<PharmacyBox> = query(database) {
+        PharmacyBoxesTable.selectAll().where { PharmacyBoxesTable.clinicId eq clinicId }.map(::toBox)
+    }
+
+    override suspend fun rename(clinicId: String, oldName: String, newName: String) {
+        query(database) {
+            PharmacyBoxesTable.update({
+                (PharmacyBoxesTable.clinicId eq clinicId) and (PharmacyBoxesTable.name eq oldName)
+            }) {
+                it[name] = newName
+            }
+        }
+    }
+
+    override suspend fun delete(clinicId: String, name: String) {
+        query(database) {
+            PharmacyBoxesTable.deleteWhere { (PharmacyBoxesTable.clinicId eq clinicId) and (PharmacyBoxesTable.name eq name) }
+        }
+    }
+
+    private fun toBox(row: ResultRow) = PharmacyBox(
+        clinicId = row[PharmacyBoxesTable.clinicId],
+        name = row[PharmacyBoxesTable.name],
     )
 }

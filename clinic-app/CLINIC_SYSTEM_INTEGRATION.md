@@ -3,14 +3,12 @@
 This copy of the app (originally `mikrotik_manager`, Dart package `azo_clinic`) has been
 wired to the Kotlin/Ktor backend in `../clinic-system/` for **login**, **patients**,
 **prescriptions**, **costs/expenses**, **queue**, **laboratory**, **x-ray**,
-**pharmacy (drugs + transactions)**, **medical/oral conditions**, **notes**, **to-dos**, and
+**pharmacy (drugs + transactions + suppliers + category/box lists)**,
+**medical/oral conditions**, **notes**, **to-dos**, and
 **cosmetic (sessions + packages + catalog + settings)** — replacing Firebase Auth + Firestore
-for those flows.
+for those flows. `pharmacy_provider.dart` no longer makes any Firebase/Firestore call at all.
 
-Still on Firestore, deliberately:
-- **Pharmacy's suppliers, and its form/drug category + storage-box name lists** — simple
-  reference data, not core clinical/financial records; deferred to keep this pass focused.
-- Printing/tickets, Mikrotik/hotspot management — not started.
+Still on Firestore, deliberately: printing/tickets, Mikrotik/hotspot management — not started.
 
 See `clinic-system/README.md` for the full remaining-domains list and the plan published
 as an artifact earlier in this session.
@@ -61,9 +59,15 @@ as an artifact earlier in this session.
 - **`lib/providers/laboratory_provider.dart`** and **`lib/providers/xray_provider.dart`** — both
   cover a catalog (`lab_tests`/`lab_groups` or `xray_types`) plus a request/order list, now
   synced through clinic-system the same way.
-- **`lib/providers/pharmacy_provider.dart`** — drugs and sale/purchase transactions now go
-  through clinic-system. Suppliers and the category/box name lists still go through Firestore
-  (see the scope note above). One related fix: this provider's pending-prescriptions queue used
+- **`lib/providers/pharmacy_provider.dart`** — drugs, sale/purchase transactions, suppliers,
+  and the form/drug category + storage-box name lists all now go through clinic-system;
+  no Firebase/Firestore call remains anywhere in the file. The category/box lists are the
+  interesting part: the server unifies the client's two separate `formCategories`/
+  `drugCategories` string lists into one `pharmacy-categories` resource distinguished by a
+  `type` query param — the same shape the client's own local SQLite cache already used — and
+  both that resource and `pharmacy-boxes` key rows by `name` rather than a generated id, since
+  a drug references its category/box by name, never by id, exactly like the old Firestore
+  document-id-by-name scheme. One related fix: this provider's pending-prescriptions queue used
   to read Firestore's `prescription_history` collection directly — since prescriptions moved to
   clinic-system, that would have silently gone stale, so it now calls
   `ClinicSystemApiService.listPrescriptions` instead (one-shot fetch, refreshable via the new

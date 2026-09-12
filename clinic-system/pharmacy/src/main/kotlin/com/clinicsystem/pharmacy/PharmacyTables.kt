@@ -40,3 +40,32 @@ object PharmacyTransactionsTable : Table("pharmacy_transactions") {
 
     override val primaryKey = PrimaryKey(id)
 }
+
+object PharmacySuppliersTable : Table("pharmacy_suppliers") {
+    val id = varchar("id", 36)
+    val clinicId = varchar("clinic_id", 36)
+    val name = varchar("name", 255)
+    val contactNumber = varchar("contact_number", 64).nullable()
+    val email = varchar("email", 255).nullable()
+    val address = varchar("address", 500).nullable()
+    val notes = text("notes").nullable()
+
+    override val primaryKey = PrimaryKey(id)
+}
+
+/** [name] is part of the primary key, not [id] — see [PharmacyCategory]'s KDoc. */
+object PharmacyCategoriesTable : Table("pharmacy_categories") {
+    val clinicId = varchar("clinic_id", 36)
+    val type = varchar("type", 16)
+    val name = varchar("name", 128)
+
+    override val primaryKey = PrimaryKey(clinicId, type, name)
+}
+
+/** [name] is part of the primary key, not [id] — see [PharmacyBox]'s KDoc. */
+object PharmacyBoxesTable : Table("pharmacy_boxes") {
+    val clinicId = varchar("clinic_id", 36)
+    val name = varchar("name", 128)
+
+    override val primaryKey = PrimaryKey(clinicId, name)
+}

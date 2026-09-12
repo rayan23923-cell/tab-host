@@ -1,16 +1,30 @@
 package com.clinicsystem.api.routes
 
+import com.clinicsystem.api.dto.PharmacyBoxRequest
+import com.clinicsystem.api.dto.PharmacyBoxResponse
+import com.clinicsystem.api.dto.PharmacyCategoryRequest
+import com.clinicsystem.api.dto.PharmacyCategoryResponse
 import com.clinicsystem.api.dto.PharmacyDrugRequest
 import com.clinicsystem.api.dto.PharmacyDrugResponse
+import com.clinicsystem.api.dto.PharmacySupplierRequest
+import com.clinicsystem.api.dto.PharmacySupplierResponse
 import com.clinicsystem.api.dto.PharmacyTransactionRequest
 import com.clinicsystem.api.dto.PharmacyTransactionResponse
+import com.clinicsystem.api.dto.RenamePharmacyBoxRequest
+import com.clinicsystem.api.dto.RenamePharmacyCategoryRequest
 import com.clinicsystem.api.plugins.requireClinicAccess
 import com.clinicsystem.api.plugins.requirePermission
 import com.clinicsystem.core.error.AppException
 import com.clinicsystem.identity.auth.JwtService
 import com.clinicsystem.identity.user.ClinicUserRepository
+import com.clinicsystem.pharmacy.PharmacyBox
+import com.clinicsystem.pharmacy.PharmacyBoxService
+import com.clinicsystem.pharmacy.PharmacyCategory
+import com.clinicsystem.pharmacy.PharmacyCategoryService
 import com.clinicsystem.pharmacy.PharmacyDrug
 import com.clinicsystem.pharmacy.PharmacyDrugService
+import com.clinicsystem.pharmacy.PharmacySupplier
+import com.clinicsystem.pharmacy.PharmacySupplierService
 import com.clinicsystem.pharmacy.PharmacyTransaction
 import com.clinicsystem.pharmacy.PharmacyTransactionService
 import io.ktor.http.HttpStatusCode
@@ -32,6 +46,9 @@ private const val PERMISSION_PHARMACY = "pharmacy"
 fun Route.pharmacyRoutes(
     drugs: PharmacyDrugService,
     transactions: PharmacyTransactionService,
+    suppliers: PharmacySupplierService,
+    categories: PharmacyCategoryService,
+    boxes: PharmacyBoxService,
     clinicUsers: ClinicUserRepository,
     jwtService: JwtService,
 ) {
@@ -144,6 +161,127 @@ fun Route.pharmacyRoutes(
             call.respond(HttpStatusCode.NoContent)
         }
     }
+
+    route("/api/v1/clinics/{clinicId}/pharmacy-suppliers") {
+        get {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            call.respond(suppliers.listSuppliers(clinicId).map { it.toResponse() })
+        }
+        post {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val request = call.receive<PharmacySupplierRequest>()
+            val supplier = suppliers.createSupplier(
+                clinicId = clinicId,
+                name = request.name,
+                contactNumber = request.contactNumber,
+                email = request.email,
+                address = request.address,
+                notes = request.notes,
+                id = request.id,
+            )
+            call.respond(HttpStatusCode.Created, supplier.toResponse())
+        }
+        put("/{id}") {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val existing = call.findSupplierInClinic(suppliers, clinicId)
+            val request = call.receive<PharmacySupplierRequest>()
+            val updated = suppliers.updateSupplier(existing.id) {
+                it.copy(
+                    name = request.name,
+                    contactNumber = request.contactNumber,
+                    email = request.email,
+                    address = request.address,
+                    notes = request.notes,
+                )
+            }
+            call.respond(updated.toResponse())
+        }
+        delete("/{id}") {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val existing = call.findSupplierInClinic(suppliers, clinicId)
+            suppliers.deleteSupplier(existing.id)
+            call.respond(HttpStatusCode.NoContent)
+        }
+    }
+
+    route("/api/v1/clinics/{clinicId}/pharmacy-categories") {
+        get {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val type = call.categoryType()
+            call.respond(categories.listCategories(clinicId, type).map { it.toResponse() })
+        }
+        post {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val request = call.receive<PharmacyCategoryRequest>()
+            val category = categories.createCategory(clinicId, request.type, request.name)
+            call.respond(HttpStatusCode.Created, category.toResponse())
+        }
+        put("/{name}") {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val type = call.categoryType()
+            val oldName = call.categoryName()
+            val request = call.receive<RenamePharmacyCategoryRequest>()
+            val renamed = categories.renameCategory(clinicId, type, oldName, request.name)
+            call.respond(renamed.toResponse())
+        }
+        delete("/{name}") {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val type = call.categoryType()
+            val name = call.categoryName()
+            categories.deleteCategory(clinicId, type, name)
+            call.respond(HttpStatusCode.NoContent)
+        }
+    }
+
+    route("/api/v1/clinics/{clinicId}/pharmacy-boxes") {
+        get {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            call.respond(boxes.listBoxes(clinicId).map { it.toResponse() })
+        }
+        post {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val request = call.receive<PharmacyBoxRequest>()
+            val box = boxes.createBox(clinicId, request.name)
+            call.respond(HttpStatusCode.Created, box.toResponse())
+        }
+        put("/{name}") {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val oldName = call.categoryName()
+            val request = call.receive<RenamePharmacyBoxRequest>()
+            val renamed = boxes.renameBox(clinicId, oldName, request.name)
+            call.respond(renamed.toResponse())
+        }
+        delete("/{name}") {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val name = call.categoryName()
+            boxes.deleteBox(clinicId, name)
+            call.respond(HttpStatusCode.NoContent)
+        }
+    }
 }
 
 private suspend fun ApplicationCall.findDrugInClinic(drugs: PharmacyDrugService, clinicId: String): PharmacyDrug {
@@ -160,6 +298,20 @@ private suspend fun ApplicationCall.findTransactionInClinic(transactions: Pharma
     return transaction
 }
 
+private suspend fun ApplicationCall.findSupplierInClinic(suppliers: PharmacySupplierService, clinicId: String): PharmacySupplier {
+    val id = parameters["id"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing pharmacy supplier id")
+    val supplier = suppliers.getSupplier(id)
+    if (supplier.clinicId != clinicId) throw AppException.NotFound(code = "PHARMACY_SUPPLIER_NOT_FOUND", message = "Pharmacy supplier not found")
+    return supplier
+}
+
+private fun ApplicationCall.categoryType(): String = request.queryParameters["type"]
+    ?: throw AppException.Validation(code = "MISSING_TYPE", message = "Missing category type (form|drug)")
+
+/** Shared by the categories and boxes routes — both key their `/{name}` path segment the same way. */
+private fun ApplicationCall.categoryName(): String =
+    parameters["name"] ?: throw AppException.Validation(code = "MISSING_NAME", message = "Missing name")
+
 private fun ApplicationCall.clinicId(): String =
     parameters["clinicId"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing clinic id")
 
@@ -175,3 +327,11 @@ private fun PharmacyTransaction.toResponse() = PharmacyTransactionResponse(
     id = id, clinicId = clinicId, type = type, items = Json.parseToJsonElement(itemsJson),
     totalAmount = totalAmount, date = date, customerName = customerName, handledBy = handledBy, createdAt = createdAt,
 )
+
+private fun PharmacySupplier.toResponse() = PharmacySupplierResponse(
+    id = id, clinicId = clinicId, name = name, contactNumber = contactNumber, email = email, address = address, notes = notes,
+)
+
+private fun PharmacyCategory.toResponse() = PharmacyCategoryResponse(clinicId = clinicId, type = type, name = name)
+
+private fun PharmacyBox.toResponse() = PharmacyBoxResponse(clinicId = clinicId, name = name)

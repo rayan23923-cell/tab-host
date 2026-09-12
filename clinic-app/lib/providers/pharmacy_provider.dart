@@ -1,7 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/pharmacy_drug.dart';
@@ -10,7 +8,6 @@ import '../models/pharmacy_transaction.dart';
 import '../models/pharmacy_cart_item.dart';
 import '../models/prescription.dart';
 import '../models/cart_session.dart';
-import '../services/firebase_sync_service.dart';
 import '../services/clinic_system_api_service.dart';
 import '../data/pharmacy_data.dart';
 import '../services/local_db_service.dart';
@@ -55,7 +52,6 @@ class PharmacyProvider with ChangeNotifier {
     _reportPaperType = reportPaperType;
     notifyListeners();
   }
-  final FirebaseSyncService _firebaseSync = FirebaseSyncService();
   final ClinicSystemApiService _api = ClinicSystemApiService();
   final LocalDbService _localDb = LocalDbService();
   StreamSubscription? _cloudSub;
@@ -160,59 +156,72 @@ class PharmacyProvider with ChangeNotifier {
     _txSub?.cancel();
   }
 
+  /// clinic-system has no realtime push yet — re-fetching via this one-shot call is how the
+  /// list stays current with other devices for now, same documented gap as drugs/transactions.
   void _initFormCategoryCloudListener() {
     _formCatSub?.cancel();
-    if (FirebaseAuth.instance.currentUser == null) return;
-    _formCatSub = _firebaseSync.getCollectionStream('pharmacy_categories').listen((data) {
-      if (data.isNotEmpty) {
-        final List<String> cloudCats = data.map((item) => item['name'] as String).toList();
-        _formCategories = cloudCats;
-        
-        // Save to SQLite
-        for (var name in cloudCats) {
-          _localDb.saveMasterData('pharmacy_categories', {'id': 'form_$name', 'type': 'form', 'name': name}, isSynced: true);
+    _fetchFormCategoriesFromApi();
+  }
+
+  Future<void> _fetchFormCategoriesFromApi() async {
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    try {
+      final raw = await _api.listPharmacyCategories(clinicId: clinicId, type: 'form');
+      if (raw.isNotEmpty) {
+        _formCategories = raw.map((item) => item['name'] as String).toList();
+        for (var name in _formCategories) {
+          await _localDb.saveMasterData('pharmacy_categories', {'id': 'form_$name', 'type': 'form', 'name': name}, isSynced: true);
         }
-        
         notifyListeners();
       }
-    }, onError: (e) => debugPrint('PharmacyProvider: Form Category stream error: $e'));
+    } catch (e) {
+      debugPrint('PharmacyProvider: Error fetching form categories: $e');
+    }
   }
 
   void _initDrugCategoryCloudListener() {
     _drugCatSub?.cancel();
-    if (FirebaseAuth.instance.currentUser == null) return;
-    _drugCatSub = _firebaseSync.getCollectionStream('pharmacy_drug_categories').listen((data) {
-      if (data.isNotEmpty) {
-        final List<String> cloudCats = data.map((item) => item['name'] as String).toList();
-        _drugCategories = cloudCats;
-        
-        // Save to SQLite
-        for (var name in cloudCats) {
-          _localDb.saveMasterData('pharmacy_categories', {'id': 'drug_$name', 'type': 'drug', 'name': name}, isSynced: true);
+    _fetchDrugCategoriesFromApi();
+  }
+
+  Future<void> _fetchDrugCategoriesFromApi() async {
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    try {
+      final raw = await _api.listPharmacyCategories(clinicId: clinicId, type: 'drug');
+      if (raw.isNotEmpty) {
+        _drugCategories = raw.map((item) => item['name'] as String).toList();
+        for (var name in _drugCategories) {
+          await _localDb.saveMasterData('pharmacy_categories', {'id': 'drug_$name', 'type': 'drug', 'name': name}, isSynced: true);
         }
-        
         notifyListeners();
       }
-    }, onError: (e) => debugPrint('PharmacyProvider: Drug Category stream error: $e'));
+    } catch (e) {
+      debugPrint('PharmacyProvider: Error fetching drug categories: $e');
+    }
   }
 
   void _initBoxCloudListener() {
     _boxSub?.cancel();
+    _fetchBoxesFromApi();
+  }
+
+  Future<void> _fetchBoxesFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) return;
-    _boxSub = _firebaseSync.getCollectionStream('pharmacy_boxes', clinicId: clinicId).listen((data) {
-      if (data.isNotEmpty) {
-        final List<String> cloudBoxes = data.map((item) => item['name'] as String).toList();
-        _boxes = cloudBoxes;
-        
-        // Save to SQLite
-        for (var name in cloudBoxes) {
-          _localDb.saveMasterData('pharmacy_boxes', {'id': name, 'name': name}, isSynced: true);
+    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    try {
+      final raw = await _api.listPharmacyBoxes(clinicId);
+      if (raw.isNotEmpty) {
+        _boxes = raw.map((item) => item['name'] as String).toList();
+        for (var name in _boxes) {
+          await _localDb.saveMasterData('pharmacy_boxes', {'id': name, 'name': name}, isSynced: true);
         }
-        
         notifyListeners();
       }
-    }, onError: (e) => debugPrint('PharmacyProvider: Box stream error: $e'));
+    } catch (e) {
+      debugPrint('PharmacyProvider: Error fetching boxes: $e');
+    }
   }
 
   Future<void> syncDrugsRemote() async {
@@ -440,27 +449,31 @@ class PharmacyProvider with ChangeNotifier {
 
   void _initSupplierCloudListener() {
     _supplierSub?.cancel();
+    _fetchSuppliersFromApi();
+  }
+
+  Future<void> _fetchSuppliersFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) return;
-    _supplierSub = _firebaseSync.getCollectionStream(
-      'pharmacy_suppliers',
-      clinicId: clinicId
-    ).listen((data) {
-      if (data.isNotEmpty) {
-        final List<PharmacySupplier> cloudSuppliers = data.map((item) => PharmacySupplier.fromMap(item)).toList();
+    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    try {
+      final raw = await _api.listPharmacySuppliers(clinicId);
+      if (raw.isNotEmpty) {
+        final cloudSuppliers = raw.map((item) => PharmacySupplier.fromMap(ClinicSystemApiService.pharmacySupplierResponseToJson(item))).toList();
         _suppliers = cloudSuppliers;
-        
+
         // Save to SQLite
         for (var s in cloudSuppliers) {
-          _localDb.saveMasterData('pharmacy_suppliers', s.toMap(), isSynced: true);
+          await _localDb.saveMasterData('pharmacy_suppliers', s.toMap(), isSynced: true);
         }
-        
+
         // Reconciliation
-        _localDb.reconcileMasterData('pharmacy_suppliers', clinicId, cloudSuppliers.map((e) => e.id).toList());
-        
+        await _localDb.reconcileMasterData('pharmacy_suppliers', clinicId, cloudSuppliers.map((e) => e.id).toList());
+
         notifyListeners();
       }
-    }, onError: (e) => debugPrint('PharmacyProvider: Supplier stream error: $e'));
+    } catch (e) {
+      debugPrint('PharmacyProvider: Error fetching suppliers: $e');
+    }
   }
 
   Future<void> _loadSuppliers() async {
@@ -481,14 +494,14 @@ class PharmacyProvider with ChangeNotifier {
   }
 
   Future<void> addSupplier(PharmacySupplier supplier) async {
-    // Suppliers are shared/global for now, but we can isolate them by adding clinicId to model if needed.
     _suppliers.add(supplier);
     _suppliers.sort((a, b) => a.name.compareTo(b.name));
     notifyListeners(); // Optimistic update
-    
+
     await _saveSuppliers();
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     try {
-      await _firebaseSync.syncData('pharmacy_suppliers', supplier.id, supplier.toMap());
+      await _api.createPharmacySupplier(clinicId: clinicId, supplierJson: supplier.toMap());
     } catch (e) {
       debugPrint('Error syncing supplier: $e');
     }
@@ -500,10 +513,11 @@ class PharmacyProvider with ChangeNotifier {
       _suppliers[index] = supplier;
       _suppliers.sort((a, b) => a.name.compareTo(b.name));
       notifyListeners(); // Optimistic update
-      
+
       await _saveSuppliers();
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
       try {
-        await _firebaseSync.syncData('pharmacy_suppliers', supplier.id, supplier.toMap());
+        await _api.updatePharmacySupplier(clinicId: clinicId, supplierId: supplier.id, supplierJson: supplier.toMap());
       } catch (e) {
         debugPrint('Error syncing supplier update: $e');
       }
@@ -513,10 +527,11 @@ class PharmacyProvider with ChangeNotifier {
   Future<void> deleteSupplier(String id) async {
     _suppliers.removeWhere((s) => s.id == id);
     notifyListeners(); // Optimistic update
-    
+
     await _saveSuppliers();
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     try {
-      await _firebaseSync.deleteData('pharmacy_suppliers', id);
+      await _api.deletePharmacySupplier(clinicId: clinicId, supplierId: id);
     } catch (e) {
       debugPrint('Error syncing supplier deletion: $e');
     }
@@ -526,7 +541,12 @@ class PharmacyProvider with ChangeNotifier {
     if (!_formCategories.contains(name)) {
       _formCategories.add(name);
       await _saveFormCategories();
-      await _firebaseSync.syncData('pharmacy_categories', name, {'name': name});
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.createPharmacyCategory(clinicId: clinicId, type: 'form', name: name);
+      } catch (e) {
+        debugPrint('PharmacyProvider: create form category failed for $name: $e');
+      }
       notifyListeners();
     }
   }
@@ -535,7 +555,12 @@ class PharmacyProvider with ChangeNotifier {
     if (!_drugCategories.contains(name)) {
       _drugCategories.add(name);
       await _saveDrugCategories();
-      await _firebaseSync.syncData('pharmacy_drug_categories', name, {'name': name});
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.createPharmacyCategory(clinicId: clinicId, type: 'drug', name: name);
+      } catch (e) {
+        debugPrint('PharmacyProvider: create drug category failed for $name: $e');
+      }
       notifyListeners();
     }
   }
@@ -544,7 +569,12 @@ class PharmacyProvider with ChangeNotifier {
     if (!_boxes.contains(name)) {
       _boxes.add(name);
       await _saveBoxes();
-      await _firebaseSync.syncData('pharmacy_boxes', name, {'name': name});
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.createPharmacyBox(clinicId: clinicId, name: name);
+      } catch (e) {
+        debugPrint('PharmacyProvider: create box failed for $name: $e');
+      }
       notifyListeners();
     }
   }
@@ -552,21 +582,36 @@ class PharmacyProvider with ChangeNotifier {
   Future<void> deleteFormCategory(String name) async {
     _formCategories.remove(name);
     await _saveFormCategories();
-    await _firebaseSync.deleteData('pharmacy_categories', name);
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _api.deletePharmacyCategory(clinicId: clinicId, type: 'form', name: name);
+    } catch (e) {
+      debugPrint('PharmacyProvider: delete form category failed for $name: $e');
+    }
     notifyListeners();
   }
 
   Future<void> deleteDrugCategory(String name) async {
     _drugCategories.remove(name);
     await _saveDrugCategories();
-    await _firebaseSync.deleteData('pharmacy_drug_categories', name);
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _api.deletePharmacyCategory(clinicId: clinicId, type: 'drug', name: name);
+    } catch (e) {
+      debugPrint('PharmacyProvider: delete drug category failed for $name: $e');
+    }
     notifyListeners();
   }
 
   Future<void> deleteBox(String name) async {
     _boxes.remove(name);
     await _saveBoxes();
-    await _firebaseSync.deleteData('pharmacy_boxes', name);
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _api.deletePharmacyBox(clinicId: clinicId, name: name);
+    } catch (e) {
+      debugPrint('PharmacyProvider: delete box failed for $name: $e');
+    }
     notifyListeners();
   }
 
@@ -575,11 +620,14 @@ class PharmacyProvider with ChangeNotifier {
     if (index != -1) {
       _formCategories[index] = newName;
       await _saveFormCategories();
-      await _firebaseSync.deleteData('pharmacy_categories', oldName);
-      await _firebaseSync.syncData('pharmacy_categories', newName, {'name': newName});
-      
-      // Update drugs using this category
       final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.renamePharmacyCategory(clinicId: clinicId, type: 'form', oldName: oldName, newName: newName);
+      } catch (e) {
+        debugPrint('PharmacyProvider: rename form category failed for $oldName: $e');
+      }
+
+      // Update drugs using this category
       for (int i = 0; i < _drugs.length; i++) {
         if (_drugs[i].formCategory == oldName) {
           _drugs[i] = _drugs[i].copyWith(formCategory: newName);
@@ -600,11 +648,14 @@ class PharmacyProvider with ChangeNotifier {
     if (index != -1) {
       _drugCategories[index] = newName;
       await _saveDrugCategories();
-      await _firebaseSync.deleteData('pharmacy_drug_categories', oldName);
-      await _firebaseSync.syncData('pharmacy_drug_categories', newName, {'name': newName});
-      
-      // Update drugs using this category
       final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.renamePharmacyCategory(clinicId: clinicId, type: 'drug', oldName: oldName, newName: newName);
+      } catch (e) {
+        debugPrint('PharmacyProvider: rename drug category failed for $oldName: $e');
+      }
+
+      // Update drugs using this category
       for (int i = 0; i < _drugs.length; i++) {
         if (_drugs[i].category == oldName) {
           _drugs[i] = _drugs[i].copyWith(category: newName);
@@ -625,11 +676,14 @@ class PharmacyProvider with ChangeNotifier {
     if (index != -1) {
       _boxes[index] = newName;
       await _saveBoxes();
-      await _firebaseSync.deleteData('pharmacy_boxes', oldName);
-      await _firebaseSync.syncData('pharmacy_boxes', newName, {'name': newName});
-      
-      // Update drugs using this box
       final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.renamePharmacyBox(clinicId: clinicId, oldName: oldName, newName: newName);
+      } catch (e) {
+        debugPrint('PharmacyProvider: rename box failed for $oldName: $e');
+      }
+
+      // Update drugs using this box
       for (int i = 0; i < _drugs.length; i++) {
         if (_drugs[i].box == oldName) {
           _drugs[i] = _drugs[i].copyWith(box: newName);
