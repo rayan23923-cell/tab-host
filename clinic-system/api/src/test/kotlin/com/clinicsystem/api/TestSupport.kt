@@ -1,0 +1,47 @@
+package com.clinicsystem.api
+
+import com.clinicsystem.core.config.AppConfig
+import com.clinicsystem.database.DataSourceFactory
+import com.clinicsystem.database.DatabaseFactory
+import com.clinicsystem.database.migration.DatabaseMigrations
+import com.clinicsystem.database.migration.MigrationRunner
+import com.clinicsystem.identity.IdentityMigrations
+import com.clinicsystem.identity.auth.AdminBootstrap
+import com.clinicsystem.identity.clinic.ExposedClinicRepository
+import com.clinicsystem.identity.user.ExposedClinicUserRepository
+import com.clinicsystem.patients.PatientMigrations
+import io.ktor.server.testing.ApplicationTestBuilder
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+
+/** Shared plumbing for API integration tests: a fresh SQLite file DB, every migration
+ * applied, the default clinic + super-admin bootstrapped, and the real [module] wired
+ * into the test engine. */
+object TestSupport {
+    const val ADMIN_EMAIL = "admin@clinic.local"
+    const val ADMIN_PASSWORD = AppConfig.DEFAULT_DEV_ADMIN_PASSWORD
+
+    fun newTempDbFile(): File {
+        val file = Files.createTempFile("clinicsystem-api-test", ".db").toFile()
+        file.delete()
+        file.deleteOnExit()
+        return file
+    }
+
+    fun ApplicationTestBuilder.installTestApp(dbFile: File, extraEnv: Map<String, String> = emptyMap()): AppConfig {
+        val config = AppConfig.load(
+            env = { key -> if (key == "DATABASE_PATH") dbFile.absolutePath else extraEnv[key] },
+        )
+        val dataSource = DataSourceFactory.create(config)
+        MigrationRunner(dataSource).migrate(DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all())
+
+        val database = DatabaseFactory.connect(dataSource)
+        val clinics = ExposedClinicRepository(database)
+        val clinicUsers = ExposedClinicUserRepository(database)
+        runBlocking { AdminBootstrap.ensureAdminExists(clinics, clinicUsers, config.adminBootstrapEmail, config.adminBootstrapPassword) }
+
+        application { module(dataSource, database, config, clinics, clinicUsers) }
+        return config
+    }
+}

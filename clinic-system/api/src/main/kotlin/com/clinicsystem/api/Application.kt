@@ -1,0 +1,147 @@
+package com.clinicsystem.api
+
+import com.clinicsystem.api.plugins.AUTH_RATE_LIMIT
+import com.clinicsystem.api.plugins.configureCallLogging
+import com.clinicsystem.api.plugins.configureErrorHandling
+import com.clinicsystem.api.plugins.configureRateLimiting
+import com.clinicsystem.api.plugins.configureRequestLimits
+import com.clinicsystem.api.plugins.configureSerialization
+import com.clinicsystem.api.routes.apiV1Routes
+import com.clinicsystem.api.routes.authRoutes
+import com.clinicsystem.api.routes.clinicRoutes
+import com.clinicsystem.api.routes.clinicUserRoutes
+import com.clinicsystem.api.routes.healthRoutes
+import com.clinicsystem.api.routes.patientRoutes
+import com.clinicsystem.core.config.AppConfig
+import com.clinicsystem.database.DataSourceFactory
+import com.clinicsystem.database.DatabaseFactory
+import com.clinicsystem.database.migration.DatabaseMigrations
+import com.clinicsystem.database.migration.MigrationRunner
+import com.clinicsystem.identity.IdentityMigrations
+import com.clinicsystem.identity.auth.AdminBootstrap
+import com.clinicsystem.identity.auth.AuthService
+import com.clinicsystem.identity.auth.ExposedRefreshTokenRepository
+import com.clinicsystem.identity.auth.JwtService
+import com.clinicsystem.identity.clinic.ClinicRepository
+import com.clinicsystem.identity.clinic.ExposedClinicRepository
+import com.clinicsystem.identity.user.ClinicUserRepository
+import com.clinicsystem.identity.user.ExposedClinicUserRepository
+import com.clinicsystem.patients.ExposedPatientRepository
+import com.clinicsystem.patients.PatientMigrations
+import com.clinicsystem.patients.PatientService
+import io.ktor.server.application.Application
+import io.ktor.server.cio.CIO
+import io.ktor.server.cio.CIOApplicationEngine
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.plugins.ratelimit.rateLimit
+import io.ktor.server.routing.routing
+import java.util.concurrent.CountDownLatch
+import javax.sql.DataSource
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.exposed.v1.jdbc.Database
+import org.slf4j.LoggerFactory
+
+private val logger = LoggerFactory.getLogger("Application")
+
+/** Everything a caller needs to shut the running server down cleanly. */
+class ServerHandle internal constructor(
+    private val engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>,
+    private val dataSource: DataSource,
+) {
+    fun stop() {
+        engine.stop(1000, 2000)
+        // A clean connection close lets SQLite checkpoint the -wal file back into the main
+        // database file instead of leaving that for next boot.
+        (dataSource as? AutoCloseable)?.close()
+    }
+}
+
+/**
+ * Plain JVM entry point: runs the server as a standalone process. This is a completely
+ * separate deployable from the tab-host `server/` project in the same repository — see the
+ * README for why the two are not merged.
+ */
+fun main() {
+    val config = AppConfig.load()
+    val handle = startServer(config)
+
+    // Ktor's CIO engine runs its workers on daemon threads, so the JVM would otherwise exit the
+    // instant main() returns. Block the main thread until a shutdown signal arrives.
+    val shutdownLatch = CountDownLatch(1)
+    Runtime.getRuntime().addShutdownHook(
+        Thread {
+            logger.info("Shutdown signal received, stopping gracefully")
+            handle.stop()
+            logger.info("SERVER STOPPED")
+            shutdownLatch.countDown()
+        },
+    )
+    shutdownLatch.await()
+}
+
+/** Builds the database, runs pending migrations, and starts the Ktor engine (non-blocking). */
+fun startServer(config: AppConfig): ServerHandle {
+    logger.info("Starting {} on {}:{}", config.serverName, config.serverHost, config.serverPort)
+    validateProductionSafety(config)
+
+    val dataSource = DataSourceFactory.create(config)
+    MigrationRunner(dataSource).migrate(DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all())
+    logger.info("DATABASE_CONNECTED")
+
+    val database = DatabaseFactory.connect(dataSource)
+    val clinics = ExposedClinicRepository(database)
+    val clinicUsers = ExposedClinicUserRepository(database)
+    runBlocking { AdminBootstrap.ensureAdminExists(clinics, clinicUsers, config.adminBootstrapEmail, config.adminBootstrapPassword) }
+
+    val engine = embeddedServer(CIO, host = config.serverHost, port = config.serverPort) {
+        module(dataSource, database, config, clinics, clinicUsers)
+    }
+    engine.start(wait = false)
+    logger.info("SERVER_STARTED")
+    return ServerHandle(engine, dataSource)
+}
+
+/** Fails fast rather than serving traffic with defaults nobody meant to keep. */
+internal fun validateProductionSafety(config: AppConfig) {
+    if (!config.isProduction) return
+
+    val insecureDefaults = buildList {
+        if (config.jwtSecret == AppConfig.DEFAULT_DEV_JWT_SECRET) add("JWT_SECRET")
+        if (config.adminBootstrapPassword == AppConfig.DEFAULT_DEV_ADMIN_PASSWORD) add("ADMIN_BOOTSTRAP_PASSWORD")
+    }
+    check(insecureDefaults.isEmpty()) {
+        "Refusing to start with ENVIRONMENT=${config.environment}: " +
+            "${insecureDefaults.joinToString()} must be set explicitly outside development."
+    }
+}
+
+fun Application.module(
+    dataSource: DataSource,
+    database: Database,
+    config: AppConfig,
+    clinics: ClinicRepository,
+    clinicUsers: ClinicUserRepository,
+) {
+    val refreshTokens = ExposedRefreshTokenRepository(database)
+    val jwtService = JwtService(config.jwtSecret)
+    val authService = AuthService(clinicUsers, refreshTokens, jwtService, config)
+    val patientService = PatientService(ExposedPatientRepository(database))
+
+    configureSerialization()
+    configureErrorHandling()
+    configureCallLogging()
+    configureRequestLimits(config.maxRequestBodyBytes)
+    configureRateLimiting(config.authRateLimitPerMinute)
+
+    routing {
+        healthRoutes(dataSource, config)
+        apiV1Routes()
+        rateLimit(AUTH_RATE_LIMIT) {
+            authRoutes(authService)
+        }
+        clinicRoutes(clinics, clinicUsers, jwtService)
+        clinicUserRoutes(clinicUsers, jwtService)
+        patientRoutes(patientService, clinicUsers, jwtService)
+    }
+}
