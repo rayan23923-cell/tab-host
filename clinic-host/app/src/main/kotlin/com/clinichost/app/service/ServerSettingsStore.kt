@@ -1,0 +1,89 @@
+package com.clinichost.app.service
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import java.security.SecureRandom
+import java.util.Base64
+
+/**
+ * Everything clinic-host needs to boot clinic-system's server, persisted per-install.
+ *
+ * The JWT signing secret and the admin bootstrap password are generated locally on first run
+ * (never hardcoded, never the well-known `dev-insecure-secret-change-me` / `admin-change-me`
+ * defaults clinic-system falls back to) and stored in an Android Keystore-backed encrypted
+ * file — appropriate since, unlike the JVM `server/`/`clinic-system` deployments, this secret
+ * lives on a device a patient could physically pick up in the waiting room.
+ */
+class ServerSettingsStore(context: Context) {
+
+    private val prefs = run {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyGenParameterSpec(
+                KeyGenParameterSpec.Builder(MasterKey.DEFAULT_MASTER_KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build(),
+            )
+            .build()
+        EncryptedSharedPreferences.create(
+            context,
+            "clinic_host_server_settings",
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
+    }
+
+    var port: Int
+        get() = prefs.getInt(KEY_PORT, DEFAULT_PORT)
+        set(value) = prefs.edit().putInt(KEY_PORT, value).apply()
+
+    var autoStartOnBoot: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_START, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_START, value).apply()
+
+    var adminEmail: String
+        get() = prefs.getString(KEY_ADMIN_EMAIL, DEFAULT_ADMIN_EMAIL) ?: DEFAULT_ADMIN_EMAIL
+        set(value) = prefs.edit().putString(KEY_ADMIN_EMAIL, value).apply()
+
+    /** Generated once on first access and reused for the life of the install. */
+    val jwtSecret: String
+        get() = prefs.getString(KEY_JWT_SECRET, null) ?: generateSecret().also {
+            prefs.edit().putString(KEY_JWT_SECRET, it).apply()
+        }
+
+    /**
+     * Generated once on first access unless [setAdminPassword] is called explicitly from the
+     * setup screen — either way, callers should surface this once (e.g. right after first
+     * launch) so whoever runs the clinic actually knows the admin login, since it is never the
+     * clinic-system default.
+     */
+    val adminPassword: String
+        get() = prefs.getString(KEY_ADMIN_PASSWORD, null) ?: generateSecret(byteLength = 12).also {
+            prefs.edit().putString(KEY_ADMIN_PASSWORD, it).apply()
+        }
+
+    fun setAdminPassword(password: String) {
+        prefs.edit().putString(KEY_ADMIN_PASSWORD, password).apply()
+    }
+
+    private fun generateSecret(byteLength: Int = 32): String {
+        val bytes = ByteArray(byteLength)
+        SecureRandom().nextBytes(bytes)
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
+
+    companion object {
+        private const val KEY_PORT = "port"
+        private const val KEY_AUTO_START = "auto_start_on_boot"
+        private const val KEY_ADMIN_EMAIL = "admin_email"
+        private const val KEY_JWT_SECRET = "jwt_secret"
+        private const val KEY_ADMIN_PASSWORD = "admin_password"
+        const val DEFAULT_PORT = 8080
+        const val DEFAULT_ADMIN_EMAIL = "admin@clinic.local"
+    }
+}

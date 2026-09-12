@@ -1,0 +1,90 @@
+# Clinic Host — Android server platform for clinic-system
+
+A small Android app whose entire job is to run [`clinic-system`](../clinic-system/)'s Ktor
+backend *on the clinic's own tablet*, so [`clinic-app`](../clinic-app/) (the Flutter client)
+can talk to it over the clinic's Wi-Fi instead of a machine somewhere else on the internet. It
+is a **server host**, not a competing UI — there is no patient list or prescription screen here,
+only a status dashboard and setup for the server itself.
+
+This is a brand-new project, not a revival of the old `host-app/`/`client-app/`/`tv-app`
+prototype from this repo's first iteration — those three directories never got past an empty
+`AndroidManifest.xml` each and are unrelated to clinic-system's data model or API.
+
+## Why a composite build, not a copy
+
+`settings.gradle.kts` does:
+
+```kotlin
+includeBuild("../clinic-system")
+```
+
+and `app/build.gradle.kts` depends on `com.clinicsystem:api:1.0.0`. Gradle's automatic
+dependency substitution resolves that coordinate to `clinic-system`'s own `:api` project
+(its `group`/`version` are set for exactly this purpose in `clinic-system/build.gradle.kts`)
+and compiles it from source as part of this build. Practically: this app always runs whatever
+`clinic-system`'s own test suite has already exercised, with zero version-skew risk and no
+publish-a-jar step — a change to `clinic-system` is picked up here the next time this project
+builds, nothing to keep in sync by hand.
+
+## What's in the app
+
+- **`ClinicHostForegroundService`** — calls `clinic-system`'s `startServer(config)` (already a
+  non-blocking call designed for exactly this, per `Application.kt`'s own doc comment) from
+  inside a foreground service, so the server keeps running with the screen off or the app UI
+  closed. Publishes its live status (`Stopped` / `Starting` / `Running(port, lanAddresses)` /
+  `Failed(message)`) as a `StateFlow` the UI observes.
+- **`ServerSettingsStore`** — port, admin login email, auto-start-on-boot, and two secrets
+  generated once per install and stored in an Android Keystore-backed encrypted file: the JWT
+  signing secret and the admin bootstrap password. Neither is ever the well-known
+  `dev-insecure-secret-change-me` / `admin-change-me` defaults `clinic-system` falls back to —
+  a real per-install secret matters here in a way it doesn't for a JVM deployment, since this
+  device can be physically picked up in a waiting room.
+- **`BootReceiver`** — restarts the service on device boot if auto-start is enabled.
+- **`MainActivity`** (Jetpack Compose) — start/stop, the LAN address(es) + port to type into
+  `clinic-app`'s settings screen, port/admin-email fields, an auto-start toggle, a
+  reveal-on-demand admin password, and a button to request exemption from battery optimization
+  (recommended — without it, Android can pause the server after the screen's been off a while,
+  disconnecting every other device on the network).
+
+## ⚠️ The one thing that needs verifying on a real device
+
+`clinic-system`'s `:database` module defaults to `org.xerial:sqlite-jdbc` as its JDBC driver —
+a driver whose native binaries target desktop OSes (glibc-based Linux, macOS, Windows) and do
+**not** load on Android's ART runtime / Bionic libc. This was a real, load-bearing gap in
+running clinic-system's server code unmodified inside an Android process, not a detail to
+paper over:
+
+- `AppConfig` gained a `jdbcDriverClassName` field (env override `JDBC_DRIVER_CLASS_NAME`,
+  defaulting to `org.sqlite.JDBC` so every existing JVM deployment of `clinic-system`/`server/`
+  is unaffected), and `DataSourceFactory` now reads it instead of hardcoding the xerial driver.
+- `ClinicHostForegroundService` overrides it to `org.sqldroid.SQLDroidDriver` — the
+  [SQLDroid](https://github.com/SQLDroid/SQLDroid) driver wraps Android's built-in native SQLite
+  behind the standard `java.sql.Driver` interface, which is what Exposed/HikariCP expect.
+
+**This pairing (Exposed's JDBC access patterns + a single-connection HikariCP pool + SQLDroid)
+has not been run once** — there is no Android SDK or emulator in the environment that wrote this
+project, only a JVM. Before trusting this on a real clinic device:
+
+1. Build with a real Android SDK (`./gradlew :app:assembleDebug` — no `gradlew` is checked in
+   here for the same reason `server/`'s original doc gives: generating the wrapper needs
+   `services.gradle.org`, unavailable in this environment; run `gradle wrapper` once, or open
+   the folder directly in Android Studio).
+2. Install on a device or emulator, start the server from the app, and confirm
+   `clinic-app` can actually log in and fetch/create a patient or prescription against it.
+3. If SQLDroid doesn't hold up under real use, the fallback is either swapping specific
+   repositories (`ExposedPatientRepository`, `ExposedPrescriptionRepository`, ...) for a
+   Room/`androidx.sqlite`-backed implementation per module, or running `clinic-system` as a
+   separate JVM process the Android app supervises (e.g. via Termux-style packaging) instead of
+   in-process — both are larger changes than this pass, so they're deliberately not done
+   speculatively here.
+
+## Setup on a real clinic tablet
+
+1. Install this app on the tablet that will stay on and connected to the clinic's Wi-Fi.
+2. Open it, grant the notification permission, and tap **Disable battery optimization for this
+   app**.
+3. Tap **Start server**. The status card shows the address to type into `clinic-app`'s
+   `ApiConfig` (`http://<address>:8080` by default).
+4. Reveal the generated admin email/password once and use it to log in from `clinic-app` the
+   first time; create real staff accounts from there and stop using the bootstrap admin day to
+   day.

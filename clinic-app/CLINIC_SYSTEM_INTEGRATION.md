@@ -1,11 +1,12 @@
-# Integration with clinic-system (replaces Firebase for login + patients)
+# Integration with clinic-system (replaces Firebase for login + patients + prescriptions)
 
 This copy of the app (originally `mikrotik_manager`, Dart package `azo_clinic`) has been
-wired to the Kotlin/Ktor backend in `../clinic-system/` for **login** and **patient data**,
-replacing Firebase Auth + Firestore for those two flows specifically. Every other domain
-(pharmacy, lab, x-ray, cosmetic, finance, prescriptions, queue, tickets, Mikrotik/hotspot
-management, ...) still goes through Firestore as before — clinic-system only covers
-Auth + Clinics + Users + Patients so far (see `clinic-system/README.md`).
+wired to the Kotlin/Ktor backend in `../clinic-system/` for **login**, **patient data**, and
+**prescription history**, replacing Firebase Auth + Firestore for those flows specifically.
+Every other domain (pharmacy, lab, x-ray, cosmetic, finance, queue, tickets, Mikrotik/hotspot
+management, ...) still goes through Firestore as before — clinic-system covers
+Auth + Clinics + Users + Patients + Prescriptions so far (see `clinic-system/README.md` and
+the full remaining-domains plan published as an artifact in this session).
 
 ## What changed
 
@@ -34,6 +35,17 @@ Auth + Clinics + Users + Patients so far (see `clinic-system/README.md`).
   chart, images, radiographs, etc. all funnel through the same call). Fetching now calls
   `GET /clinics/{id}/patients` directly rather than Firestore's paginated query.
 - **`lib/main.dart`** — loads the saved API base URL at startup (`ApiConfig.load()`).
+- **`lib/services/clinic_system_api_service.dart`** also gained `listPrescriptions`,
+  `createPrescription`, `getPrescription`, `updatePrescriptionStatus`, and
+  `deletePrescription`. `drugs` (the client's `Drug` list) is sent through as one opaque JSON
+  array, same reasoning as `clinicalData` for patients.
+- **`lib/providers/prescription_history_provider.dart`** — every `_firebaseSync` call replaced
+  with the matching `ClinicSystemApiService` call: `addPrescription` now POSTs a create,
+  `updatePrescriptionStatus` PUTs the status endpoint, `clearHistory` DELETEs each record, and
+  `getPrescriptionById`'s cloud fallback now GETs from clinic-system instead of querying
+  Firestore directly. The local `SharedPreferences` cache and the LAN `RemoteSyncService`
+  broadcast (used for e.g. pushing a fresh prescription to a printer/receiver device on the
+  same network) are unrelated to Firebase and were left untouched.
 
 ## Known limitations of this pass
 
@@ -41,9 +53,9 @@ Auth + Clinics + Users + Patients so far (see `clinic-system/README.md`).
   `PatientProvider`'s old Firestore live-query listener is now a no-op; the patient list only
   refreshes when explicitly re-fetched (login, pull-to-refresh, screen re-entry). Documented as
   a known gap in `clinic-system/README.md`'s "القادم" section, not an oversight.
-- **No pagination.** `GET /clinics/{id}/patients` returns the whole clinic's list in one call.
-  Fine for a single clinic's realistic patient count; would need real pagination before that
-  stops being true.
+- **No pagination.** `GET /clinics/{id}/patients` (and `GET /clinics/{id}/prescriptions`)
+  returns the whole clinic's list in one call. Fine for a single clinic's realistic
+  patient/prescription count; would need real pagination before that stops being true.
 - **No permanent patient deletion.** clinic-system only supports archiving (`isArchived`), by
   design — `hardDeletePatient` now only clears the local cache; the record still exists on the
   server unless separately archived via `deletePatient`/`archivePatient`.

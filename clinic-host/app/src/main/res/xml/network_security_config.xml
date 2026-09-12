@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  This app IS the server: it serves plain HTTP (no TLS) on the local network by design — see
+  clinic-system/README.md and clinic-plan.html for why (a self-signed cert on a LAN-only kiosk
+  device buys little and costs the client apps a lot of trust-pinning complexity). Cleartext
+  traffic is allowed everywhere as a deliberate consequence of that choice, not an oversight.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

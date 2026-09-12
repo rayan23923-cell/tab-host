@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Clinic Host</string>
+    <string name="notification_channel_name">Clinic Server</string>
+    <string name="notification_channel_description">Keeps the clinic server running in the background</string>
+</resources>

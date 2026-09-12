@@ -31,7 +31,7 @@ object DataSourceFactory {
             //  - busy_timeout: a lock conflict waits and retries instead of failing immediately.
             jdbcUrl = "jdbc:sqlite:${config.databasePath}" +
                 "?foreign_keys=on&journal_mode=WAL&busy_timeout=$BUSY_TIMEOUT_MILLIS"
-            driverClassName = "org.sqlite.JDBC"
+            driverClassName = config.jdbcDriverClassName
             // SQLite allows only one writer at a time; a single pooled connection avoids
             // "database is locked" errors under concurrent requests. Raise this when the
             // underlying database becomes PostgreSQL, which handles concurrent writers fine.

@@ -277,4 +277,87 @@ class ClinicSystemApiService {
     flat['isSynced'] = true;
     return flat;
   }
+
+  Future<List<Map<String, dynamic>>> listPrescriptions(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(
+        _uri('/api/v1/clinics/$clinicId/prescriptions'),
+        headers: _authHeaders,
+      );
+      final body = _decode(response) as List;
+      return body.cast<Map<String, dynamic>>();
+    });
+  }
+
+  /// [prescriptionJson] is a full `Prescription.toJson()` map; `drugs` is sent
+  /// through as-is (the server stores it as one opaque JSON array, exactly as
+  /// `clinicalData` does for patients).
+  Future<Map<String, dynamic>> createPrescription({
+    required String clinicId,
+    required Map<String, dynamic> prescriptionJson,
+  }) {
+    return _authorized(() async {
+      final body = {
+        'id': prescriptionJson['id'],
+        'patientId': prescriptionJson['patientId'],
+        'patientName': prescriptionJson['patientName'],
+        'age': prescriptionJson['age'] ?? '',
+        'sex': prescriptionJson['sex'] ?? '',
+        'notes': prescriptionJson['notes'] ?? '',
+        'prefix': prescriptionJson['prefix'] ?? '',
+        'suffix': prescriptionJson['suffix'] ?? '',
+        'requestedByDoctorId': prescriptionJson['requestedByDoctorId'],
+        'requestedByDoctorName': prescriptionJson['requestedByDoctorName'],
+        'date': prescriptionJson['date'],
+        'drugs': prescriptionJson['drugs'] ?? [],
+      };
+      final response = await http.post(
+        _uri('/api/v1/clinics/$clinicId/prescriptions'),
+        headers: _authHeaders,
+        body: jsonEncode(body),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> getPrescription(String prescriptionId, {required String clinicId}) {
+    return _authorized(() async {
+      final response = await http.get(
+        _uri('/api/v1/clinics/$clinicId/prescriptions/$prescriptionId'),
+        headers: _authHeaders,
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updatePrescriptionStatus({
+    required String clinicId,
+    required String prescriptionId,
+    required String status,
+  }) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/prescriptions/$prescriptionId/status'),
+        headers: _authHeaders,
+        body: jsonEncode({'status': status}),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deletePrescription({required String clinicId, required String prescriptionId}) {
+    return _authorized(() async {
+      final response = await http.delete(
+        _uri('/api/v1/clinics/$clinicId/prescriptions/$prescriptionId'),
+        headers: _authHeaders,
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  /// [drugs] on the response is a raw JSON list of the same shape
+  /// `Drug.toJson()` produces, so `Prescription.fromJson` can consume this
+  /// map directly once `date` is already an ISO string (it is).
+  static Map<String, dynamic> prescriptionResponseToJson(Map<String, dynamic> response) =>
+      Map<String, dynamic>.from(response);
 }

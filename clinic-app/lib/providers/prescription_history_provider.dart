@@ -1,11 +1,10 @@
 import 'dart:convert';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/prescription.dart';
 import '../models/remote_command.dart';
 import '../services/remote_sync_service.dart';
-import '../services/firebase_sync_service.dart';
+import '../services/clinic_system_api_service.dart';
 import 'log_provider.dart';
 import 'dart:async';
 import '../models/clinic_user.dart';
@@ -14,10 +13,9 @@ class PrescriptionHistoryProvider with ChangeNotifier {
   List<Prescription> _history = [];
   bool _isLoading = true;
   bool _hasMoreHistory = true;
-  DocumentSnapshot? _lastHistorySnapshot;
 
   final RemoteSyncService _remoteService = RemoteSyncService();
-  final FirebaseSyncService _firebaseSync = FirebaseSyncService();
+  final ClinicSystemApiService _api = ClinicSystemApiService();
   LogProvider? _logProvider;
   ClinicUser? _currentUser;
   StreamSubscription? _remoteSub;
@@ -26,14 +24,12 @@ class PrescriptionHistoryProvider with ChangeNotifier {
     if (_currentUser?.id != user?.id || _currentUser?.clinicId != user?.clinicId) {
       _currentUser = user;
       _history.clear();
-      _lastHistorySnapshot = null;
       _hasMoreHistory = true;
-      
+
       final clinicId = _currentUser?.clinicId;
       if (clinicId != null && clinicId != 'main_clinic') {
          _loadHistory();
          fetchInitialHistory();
-         syncWithCloudBidirectional();
       } else {
          debugPrint('PrescriptionHistoryProvider: Skipping sync until valid clinic is established');
       }
@@ -69,12 +65,16 @@ class PrescriptionHistoryProvider with ChangeNotifier {
     if (_isLoading && _history.isNotEmpty) return;
     _isLoading = true;
     _hasMoreHistory = true;
-    _lastHistorySnapshot = null;
     notifyListeners();
 
     await _fetchHistory();
   }
 
+  /// clinic-system's `GET /clinics/{id}/prescriptions` returns the whole
+  /// clinic's history in one call — no cursor-based pagination yet (unlike
+  /// the Firestore query this replaces) — so this always fetches everything
+  /// and marks the list complete; a later `fetchMoreHistory` call is
+  /// therefore a harmless no-op.
   Future<void> fetchMoreHistory() async {
     if (_isLoading || !_hasMoreHistory) return;
     _isLoading = true;
@@ -85,40 +85,23 @@ class PrescriptionHistoryProvider with ChangeNotifier {
 
   Future<void> _fetchHistory() async {
     try {
-      final snapshot = await _firebaseSync.fetchCollectionPaginated(
-        'prescription_history',
-        limit: 20,
-        startAfter: _lastHistorySnapshot,
-        orderByField: 'date',
-        descending: true,
-        clinicId: _currentUser?.clinicId ?? 'main_clinic',
-      );
-
-      if (snapshot.docs.isNotEmpty) {
-        final newHistory = snapshot.docs.map((doc) => Prescription.fromJson(doc.data())).toList();
-        
-        for (var p in newHistory) {
-          final index = _history.indexWhere((lh) => lh.id == p.id);
-          if (index == -1) {
-            _history.add(p);
-          } else {
-            _history[index] = p;
-          }
-        }
-        
-        _lastHistorySnapshot = snapshot.docs.last;
-        
-        if (snapshot.docs.length < 20) {
-          _hasMoreHistory = false;
-        }
-      } else {
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      if (!_api.isLoggedIn) {
+        debugPrint('PrescriptionHistoryProvider: Skipping fetch (not logged in to clinic-system)');
         _hasMoreHistory = false;
+        return;
       }
-      
+
+      final raw = await _api.listPrescriptions(clinicId);
+      _history = raw
+          .map((item) => Prescription.fromJson(ClinicSystemApiService.prescriptionResponseToJson(item)))
+          .toList();
       _history.sort((a, b) => b.date.compareTo(a.date));
+      _hasMoreHistory = false;
       await _saveHistory();
     } catch (e) {
       debugPrint('Error fetching prescription history: $e');
+      _hasMoreHistory = false;
     } finally {
       _isLoading = false;
       notifyListeners();
@@ -132,6 +115,9 @@ class PrescriptionHistoryProvider with ChangeNotifier {
     ));
   }
 
+  /// Pulls clinic-system's full history (server truth) and pushes up any
+  /// prescription this app has locally that the server doesn't know about
+  /// yet — the direct replacement for the old Firestore bidirectional sync.
   Future<String> syncWithCloudBidirectional() async {
     final clinicId = _currentUser?.clinicId;
     if (clinicId == null || clinicId == 'main_clinic') {
@@ -143,51 +129,45 @@ class PrescriptionHistoryProvider with ChangeNotifier {
     notifyListeners();
     int pulled = 0;
     int pushed = 0;
-    
+
     try {
-      final cloudData = await _firebaseSync.fetchCollection(
-        'prescription_history',
-        clinicId: clinicId
-      );
-      if (cloudData == null) {
-        debugPrint('PrescriptionHistoryProvider: Cloud fetch failed, skipping sync.');
-        _isLoading = false;
-        notifyListeners();
-        return 'Sync Error: Connection/Permission Failure';
-      }
-      final Set<String> cloudIds = {};
-      
-      for (var item in cloudData) {
-         final cloudPrescription = Prescription.fromJson(item);
-         cloudIds.add(cloudPrescription.id);
-         
-         final index = _history.indexWhere((p) => p.id == cloudPrescription.id);
-         if (index == -1) {
-           _history.add(cloudPrescription);
-           pulled++;
-         } else {
-           _history[index] = cloudPrescription;
-         }
-      }
-      
-      _history.sort((a, b) => b.date.compareTo(a.date));
-      await _saveHistory();
-      
-      for (var p in _history) {
-        if (!cloudIds.contains(p.id)) {
-          final prescriptionToSync = p.clinicId.isEmpty ? p.copyWith(clinicId: clinicId) : p;
-          await _firebaseSync.syncData('prescription_history', p.id, prescriptionToSync.toJson());
-          pushed++;
+      final raw = await _api.listPrescriptions(clinicId);
+      final Set<String> serverIds = {};
+
+      for (var item in raw) {
+        final serverPrescription = Prescription.fromJson(ClinicSystemApiService.prescriptionResponseToJson(item));
+        serverIds.add(serverPrescription.id);
+
+        final index = _history.indexWhere((p) => p.id == serverPrescription.id);
+        if (index == -1) {
+          _history.add(serverPrescription);
+          pulled++;
+        } else {
+          _history[index] = serverPrescription;
         }
       }
-      
+
+      _history.sort((a, b) => b.date.compareTo(a.date));
+      await _saveHistory();
+
+      for (var p in _history) {
+        if (!serverIds.contains(p.id)) {
+          final prescriptionToSync = p.clinicId.isEmpty ? p.copyWith(clinicId: clinicId) : p;
+          try {
+            await _api.createPrescription(clinicId: clinicId, prescriptionJson: prescriptionToSync.toJson());
+            pushed++;
+          } catch (e) {
+            debugPrint('PrescriptionHistoryProvider: push failed for ${p.id}: $e');
+          }
+        }
+      }
     } catch (e) {
       debugPrint('Bidirectional Cloud Sync Error (Prescriptions): $e');
       _isLoading = false;
       notifyListeners();
       return 'Sync Error: $e';
     }
-    
+
     _isLoading = false;
     notifyListeners();
     return 'Prescriptions Synced: pulled $pulled, pushed $pushed';
@@ -225,9 +205,12 @@ class PrescriptionHistoryProvider with ChangeNotifier {
     final prescriptionWithClinic = prescription.copyWith(clinicId: clinicId);
     _history.insert(0, prescriptionWithClinic);
     _saveHistory();
-    _firebaseSync.syncData('prescription_history', prescription.id, prescriptionWithClinic.toJson());
+    _api.createPrescription(clinicId: clinicId, prescriptionJson: prescriptionWithClinic.toJson()).catchError((e) {
+      debugPrint('PrescriptionHistoryProvider: create failed for ${prescription.id}: $e');
+      return <String, dynamic>{};
+    });
     syncPrescriptionsRemote();
-    
+
     _logProvider?.addLog(
       action: 'create',
       entityType: 'prescription',
@@ -244,14 +227,22 @@ class PrescriptionHistoryProvider with ChangeNotifier {
       final updatedPrescription = _history[index].copyWith(status: newStatus);
       _history[index] = updatedPrescription;
       await _saveHistory();
-      await _firebaseSync.syncData('prescription_history', id, updatedPrescription.toJson());
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      try {
+        await _api.updatePrescriptionStatus(clinicId: clinicId, prescriptionId: id, status: newStatus);
+      } catch (e) {
+        debugPrint('PrescriptionHistoryProvider: status update failed for $id: $e');
+      }
       notifyListeners();
     }
   }
 
   void clearHistory() {
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     for (var item in _history) {
-      _firebaseSync.deleteData('prescription_history', item.id);
+      _api.deletePrescription(clinicId: clinicId, prescriptionId: item.id).catchError((e) {
+        debugPrint('PrescriptionHistoryProvider: delete failed for ${item.id}: $e');
+      });
     }
     _history.clear();
     _saveHistory();
@@ -261,7 +252,7 @@ class PrescriptionHistoryProvider with ChangeNotifier {
   List<Prescription> search(String query) {
     if (query.isEmpty) return _history;
     final lowercaseQuery = query.toLowerCase();
-    return _history.where((p) => 
+    return _history.where((p) =>
       p.id.toLowerCase() == lowercaseQuery ||
       p.patientName.toLowerCase().contains(lowercaseQuery) ||
       p.notes.toLowerCase().contains(lowercaseQuery)
@@ -276,26 +267,20 @@ class PrescriptionHistoryProvider with ChangeNotifier {
     );
     if (local != null) return local;
 
-    // 2. Search Firebase if not in local cache
+    // 2. Fall back to clinic-system if not in the local cache
     try {
-      final doc = await FirebaseFirestore.instance
-          .collection('prescription_history')
-          .doc(id)
-          .get();
-      
-      if (doc.exists && doc.data() != null) {
-        final prescription = Prescription.fromJson(doc.data()!);
-        // Add to history to avoid re-fetching
-        if (!_history.any((p) => p.id == prescription.id)) {
-           _history.add(prescription);
-           _history.sort((a, b) => b.date.compareTo(a.date));
-           _saveHistory();
-           notifyListeners();
-        }
-        return prescription;
+      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+      final raw = await _api.getPrescription(id, clinicId: clinicId);
+      final prescription = Prescription.fromJson(ClinicSystemApiService.prescriptionResponseToJson(raw));
+      if (!_history.any((p) => p.id == prescription.id)) {
+         _history.add(prescription);
+         _history.sort((a, b) => b.date.compareTo(a.date));
+         _saveHistory();
+         notifyListeners();
       }
+      return prescription;
     } catch (e) {
-      debugPrint('Error fetching prescription by ID from Firebase: $e');
+      debugPrint('Error fetching prescription by ID from clinic-system: $e');
     }
     return null;
   }

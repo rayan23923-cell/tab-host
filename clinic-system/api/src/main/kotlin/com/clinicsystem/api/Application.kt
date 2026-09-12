@@ -12,6 +12,7 @@ import com.clinicsystem.api.routes.clinicRoutes
 import com.clinicsystem.api.routes.clinicUserRoutes
 import com.clinicsystem.api.routes.healthRoutes
 import com.clinicsystem.api.routes.patientRoutes
+import com.clinicsystem.api.routes.prescriptionRoutes
 import com.clinicsystem.core.config.AppConfig
 import com.clinicsystem.database.DataSourceFactory
 import com.clinicsystem.database.DatabaseFactory
@@ -29,6 +30,9 @@ import com.clinicsystem.identity.user.ExposedClinicUserRepository
 import com.clinicsystem.patients.ExposedPatientRepository
 import com.clinicsystem.patients.PatientMigrations
 import com.clinicsystem.patients.PatientService
+import com.clinicsystem.prescriptions.ExposedPrescriptionRepository
+import com.clinicsystem.prescriptions.PrescriptionMigrations
+import com.clinicsystem.prescriptions.PrescriptionService
 import io.ktor.server.application.Application
 import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
@@ -86,7 +90,9 @@ fun startServer(config: AppConfig): ServerHandle {
     validateProductionSafety(config)
 
     val dataSource = DataSourceFactory.create(config)
-    MigrationRunner(dataSource).migrate(DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all())
+    MigrationRunner(dataSource).migrate(
+        DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all() + PrescriptionMigrations.all(),
+    )
     logger.info("DATABASE_CONNECTED")
 
     val database = DatabaseFactory.connect(dataSource)
@@ -127,6 +133,7 @@ fun Application.module(
     val jwtService = JwtService(config.jwtSecret)
     val authService = AuthService(clinicUsers, refreshTokens, jwtService, config)
     val patientService = PatientService(ExposedPatientRepository(database))
+    val prescriptionService = PrescriptionService(ExposedPrescriptionRepository(database))
 
     configureSerialization()
     configureErrorHandling()
@@ -143,5 +150,6 @@ fun Application.module(
         clinicRoutes(clinics, clinicUsers, jwtService)
         clinicUserRoutes(clinicUsers, jwtService)
         patientRoutes(patientService, clinicUsers, jwtService)
+        prescriptionRoutes(prescriptionService, clinicUsers, jwtService)
     }
 }

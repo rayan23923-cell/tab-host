@@ -125,6 +125,7 @@ Flutter دفعة واحدة (صيدلية، مختبر، أشعة، تجميل،
 | `SERVER_HOST` / `SERVER_PORT` | `0.0.0.0` / `8080` | عنوان/منفذ الربط |
 | `TIMEZONE` | `Asia/Baghdad` | يُتحقق أنها IANA zone صالحة عند الإقلاع |
 | `DATABASE_PATH` | `./data/clinicsystem.db` | مسار ملف SQLite |
+| `JDBC_DRIVER_CLASS_NAME` | `org.sqlite.JDBC` | راجع `clinic-host/README.md` — يُستبدل بـ `org.sqldroid.SQLDroidDriver` عند التشغيل داخل تطبيق أندرويد لأن سائق xerial لا يعمل هناك |
 | `JWT_SECRET` | قيمة تطوير غير آمنة | **إلزامي التعيين صراحة خارج `development`** |
 | `TOKEN_EXPIRATION_MINUTES` | `15` | صلاحية access token |
 | `REFRESH_TOKEN_VALIDITY_DAYS` | `30` | صلاحية refresh token |
@@ -149,6 +150,10 @@ Flutter دفعة واحدة (صيدلية، مختبر، أشعة، تجميل،
 | GET, PUT | `/api/v1/clinics/{id}/users/{userId}` | نفس ما سبق |
 | GET, POST | `/api/v1/clinics/{id}/patients` | صلاحية `patients` + نفس العيادة (أو super-admin) |
 | GET, PUT | `/api/v1/clinics/{id}/patients/{patientId}` | نفس ما سبق |
+| GET, POST | `/api/v1/clinics/{id}/prescriptions` | صلاحية `prescription` + نفس العيادة (أو super-admin) |
+| GET | `/api/v1/clinics/{id}/prescriptions/{id}` | نفس ما سبق |
+| PUT | `/api/v1/clinics/{id}/prescriptions/{id}/status` | نفس ما سبق |
+| DELETE | `/api/v1/clinics/{id}/prescriptions/{id}` | نفس ما سبق |
 
 ## التحقق الذي تم فعليًا
 
@@ -181,11 +186,35 @@ Flutter دفعة واحدة (صيدلية، مختبر، أشعة، تجميل،
 اختياريًا في الطلب — عميل Flutter يولّد UUID للمريض محليًا *قبل* أي مزامنة، فلا بد أن
 يقبله السيرفر كما هو بدل توليد واحد جديد مختلف.
 
+## تحديث: موديول `:prescriptions` (Domain الثاني بعد المرضى)
+
+نفس نمط `:patients` بالضبط: جدول واحد بحقول مكتوبة النوع لكل ما هو بسيط (المريض،
+الطبيب الطالب، الحالة، التاريخ...) وحقل JSON واحد مبهم (`drugsJson`) لقائمة
+`Drug` كما يجمّعها عميل Flutter فعلاً محليًا — لا يُستعلَم داخله أبدًا على السيرفر.
+صلاحية `prescription` تطابق ما يستخدمه Flutter فعليًا (`permission_constants.dart`).
+6 اختبارات خدمة + اختبارا مسار (route) integration جديدة، كلها ضمن نفس
+`gradle build` الناجح. عميل Flutter (`PrescriptionHistoryProvider`) مربوط بها الآن
+بدل Firestore، بنفس أسلوب `PatientProvider`: كاش محلي عبر `SharedPreferences`
+كخط رجعة، والسيرفر هو مصدر الحقيقة عند توفر الاتصال.
+
+## تحديث: `clinic-host/` — تطبيق أندرويد يستضيف هذا السيرفر فعليًا
+
+`../clinic-host/` تطبيق أندرويد جديد مستقل (Gradle composite build عبر
+`includeBuild("../clinic-system")`) يشغّل `startServer(config)` من موديول `:api`
+هذا داخل Foreground Service على تابلت العيادة نفسه، بدل تشغيل هذا السيرفر على
+جهاز JVM منفصل. استلزم ذلك تعديلاً واحدًا هنا: `AppConfig.jdbcDriverClassName`
+(افتراضيًا `org.sqlite.JDBC` كما كان، فلا يتأثر أي نشر JVM حالي) لأن سائق
+xerial's sqlite-jdbc الافتراضي لا يعمل على Android — التفاصيل والمخاطر غير
+المتحقق منها بعد (لا بيئة أندرويد فعلية توفّرت لاختبارها) في
+`clinic-host/README.md`.
+
 ## القادم (لم يُبنَ بعد، بانتظار قرار)
 
-- بقية الـ~30 domain الموجودة في التطبيق: صيدلية، مختبر، أشعة، تجميل، مالية
-  (تكاليف/مصاريف)، طوابير، وصفات، ملاحظات، مهام، طباعة/تذاكر، وإدارة أجهزة
-  Mikrotik/hotspot — كل واحدة تُضاف كموديول جديد بنفس نمط `:patients` عند
-  الحاجة.
-- Audit logging (مثل `server/`) للتعديلات على سجلات المرضى — لم يُبنَ في هذا
-  التمرير الأول عمدًا (النطاق كان "الأساس" فقط)، لكنه إضافة طبيعية تالية.
+- بقية الـ~28 domain المتبقية في التطبيق: صيدلية، مختبر، أشعة، تجميل، مالية
+  (تكاليف/مصاريف)، طوابير، ملاحظات، مهام، طباعة/تذاكر، وإدارة أجهزة
+  Mikrotik/hotspot — كل واحدة تُضاف كموديول جديد بنفس نمط `:patients`/`:prescriptions`
+  عند الحاجة؛ التفاصيل والترتيب المقترح في خطة `clinic-plan.html` المنشورة.
+- Audit logging (مثل `server/`) للتعديلات على سجلات المرضى/الوصفات — لم يُبنَ في
+  هذا التمرير عمدًا، لكنه إضافة طبيعية تالية.
+- التحقق الفعلي من `clinic-host/` على جهاز أندرويد حقيقي (خصوصًا سائق SQLDroid) —
+  لم يتوفر SDK/محاكي أندرويد في البيئة التي كتبت هذا المشروع.

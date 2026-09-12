@@ -17,6 +17,13 @@ data class AppConfig(
     val serverPort: Int,
     val timezone: String,
     val databasePath: String,
+    /**
+     * JDBC driver class for [databasePath]. Defaults to `org.xerial:sqlite-jdbc`'s driver,
+     * which ships native binaries for desktop OSes only — it does not load on Android's ART
+     * runtime. A host embedding this server inside an Android process (see `clinic-host/`)
+     * must override this to an Android-compatible SQLite JDBC driver instead.
+     */
+    val jdbcDriverClassName: String,
     val jwtSecret: String,
     val tokenExpirationMinutes: Long,
     val refreshTokenValidityDays: Long,
@@ -64,6 +71,7 @@ data class AppConfig(
                 serverPort = port,
                 timezone = timezone,
                 databasePath = env("DATABASE_PATH") ?: DEFAULT_DATABASE_PATH,
+                jdbcDriverClassName = env("JDBC_DRIVER_CLASS_NAME") ?: DEFAULT_JDBC_DRIVER_CLASS_NAME,
                 jwtSecret = env("JWT_SECRET") ?: DEFAULT_DEV_JWT_SECRET,
                 tokenExpirationMinutes = tokenExpiration,
                 refreshTokenValidityDays = refreshTokenDays,
@@ -82,6 +90,7 @@ data class AppConfig(
         private const val DEFAULT_PORT = 8080
         private const val DEFAULT_TIMEZONE = "Asia/Baghdad"
         private const val DEFAULT_DATABASE_PATH = "./data/clinicsystem.db"
+        private const val DEFAULT_JDBC_DRIVER_CLASS_NAME = "org.sqlite.JDBC"
         private const val DEFAULT_TOKEN_EXPIRATION_MINUTES = 15L
         private const val DEFAULT_REFRESH_TOKEN_DAYS = 30L
         private const val DEFAULT_ADMIN_BOOTSTRAP_EMAIL = "admin@clinic.local"
