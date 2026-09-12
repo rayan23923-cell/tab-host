@@ -16,6 +16,7 @@ class AppConfigTest {
         assertEquals("Asia/Baghdad", config.timezone)
         assertEquals("./data/tabhost.db", config.databasePath)
         assertEquals("./backups", config.backupPath)
+        assertEquals("./documents", config.documentsPath)
         assertEquals(15L, config.tokenExpirationMinutes)
         assertEquals(30L, config.refreshTokenValidityDays)
         assertEquals("INFO", config.logLevel)

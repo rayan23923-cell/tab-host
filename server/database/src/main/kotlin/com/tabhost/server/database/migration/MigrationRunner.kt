@@ -80,15 +80,16 @@ class MigrationRunner(private val dataSource: DataSource) {
         val previousAutoCommit = connection.autoCommit
         connection.autoCommit = false
         try {
-            connection.createStatement().use { statement ->
-                // Naive statement splitting: fine for the plain CREATE TABLE/INSERT DDL used so
-                // far. Revisit (e.g. a real SQL statement splitter) before any migration needs a
-                // semicolon inside a string literal or a trigger body.
-                migration.sql.split(";")
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .forEach { statement.execute(it) }
-            }
+            // Naive statement splitting: fine for the plain CREATE TABLE/INSERT DDL used so far.
+            // Line comments are stripped first so a semicolon inside a comment can't be mistaken
+            // for a statement terminator (executing the resulting comment-only fragment is what
+            // caused sqlite-jdbc to throw a spurious "prepared statement has been finalized").
+            // Revisit (e.g. a real SQL statement splitter) before any migration needs a
+            // semicolon inside a string literal or a trigger body.
+            stripLineComments(migration.sql).split(";")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .forEach { sql -> connection.createStatement().use { it.execute(sql) } }
             connection.prepareStatement(
                 "INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)",
             ).use { statement ->
@@ -106,6 +107,13 @@ class MigrationRunner(private val dataSource: DataSource) {
             connection.autoCommit = previousAutoCommit
         }
     }
+
+    /** Strips `-- ...` line comments so a semicolon inside one can't be mistaken for a statement terminator. */
+    private fun stripLineComments(sql: String): String =
+        sql.lineSequence().joinToString("\n") { line ->
+            val commentIndex = line.indexOf("--")
+            if (commentIndex >= 0) line.substring(0, commentIndex) else line
+        }
 
     private fun checksumOf(sql: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(sql.toByteArray(Charsets.UTF_8))

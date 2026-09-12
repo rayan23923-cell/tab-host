@@ -9,6 +9,7 @@ import com.tabhost.server.identity.IdentityMigrations
 import com.tabhost.server.identity.auth.AdminBootstrap
 import com.tabhost.server.identity.rbac.ExposedRbacRepository
 import com.tabhost.server.identity.user.ExposedUserRepository
+import com.tabhost.server.patients.PatientMigrations
 import io.ktor.server.testing.ApplicationTestBuilder
 import java.io.File
 import java.nio.file.Files
@@ -26,12 +27,21 @@ object TestSupport {
         return file
     }
 
+    fun newTempDocumentsDir(): File = Files.createTempDirectory("tabhost-api-test-docs").toFile()
+
     fun ApplicationTestBuilder.installTestApp(dbFile: File, extraEnv: Map<String, String> = emptyMap()): AppConfig {
+        val documentsDir = newTempDocumentsDir()
         val config = AppConfig.load(
-            env = { key -> if (key == "DATABASE_PATH") dbFile.absolutePath else extraEnv[key] },
+            env = { key ->
+                when (key) {
+                    "DATABASE_PATH" -> dbFile.absolutePath
+                    "DOCUMENTS_PATH" -> extraEnv[key] ?: documentsDir.absolutePath
+                    else -> extraEnv[key]
+                }
+            },
         )
         val dataSource = DataSourceFactory.create(config)
-        MigrationRunner(dataSource).migrate(DatabaseMigrations.all() + IdentityMigrations.all())
+        MigrationRunner(dataSource).migrate(DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all())
 
         val database = DatabaseFactory.connect(dataSource)
         val users = ExposedUserRepository(database)

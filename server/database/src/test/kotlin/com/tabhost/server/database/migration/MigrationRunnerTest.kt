@@ -42,7 +42,7 @@ class MigrationRunnerTest {
                 }
                 statement.executeQuery("SELECT COUNT(*) AS count FROM schema_migrations").use { rs ->
                     assertTrue(rs.next())
-                    assertEquals(1, rs.getInt("count"))
+                    assertEquals(DatabaseMigrations.all().size, rs.getInt("count"))
                 }
             }
         }
@@ -58,7 +58,7 @@ class MigrationRunnerTest {
             connection.createStatement().use { statement ->
                 statement.executeQuery("SELECT COUNT(*) AS count FROM schema_migrations").use { rs ->
                     assertTrue(rs.next())
-                    assertEquals(1, rs.getInt("count"))
+                    assertEquals(DatabaseMigrations.all().size, rs.getInt("count"))
                 }
             }
         }

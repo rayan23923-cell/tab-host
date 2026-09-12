@@ -9,11 +9,14 @@ import com.tabhost.server.api.plugins.configureSerialization
 import com.tabhost.server.api.routes.apiV1Routes
 import com.tabhost.server.api.routes.authRoutes
 import com.tabhost.server.api.routes.healthRoutes
+import com.tabhost.server.api.routes.healthSafetyRoutes
+import com.tabhost.server.api.routes.patientRoutes
 import com.tabhost.server.api.routes.roleRoutes
 import com.tabhost.server.api.routes.userRoutes
 import com.tabhost.server.core.config.AppConfig
 import com.tabhost.server.database.DataSourceFactory
 import com.tabhost.server.database.DatabaseFactory
+import com.tabhost.server.database.audit.ExposedAuditLogRepository
 import com.tabhost.server.database.migration.DatabaseMigrations
 import com.tabhost.server.database.migration.MigrationRunner
 import com.tabhost.server.identity.IdentityMigrations
@@ -26,6 +29,16 @@ import com.tabhost.server.identity.rbac.ExposedRbacRepository
 import com.tabhost.server.identity.rbac.RbacRepository
 import com.tabhost.server.identity.user.ExposedUserRepository
 import com.tabhost.server.identity.user.UserRepository
+import com.tabhost.server.patients.HealthSafetyService
+import com.tabhost.server.patients.PatientMigrations
+import com.tabhost.server.patients.PatientService
+import com.tabhost.server.patients.contact.ExposedPatientContactRepository
+import com.tabhost.server.patients.document.DocumentStorage
+import com.tabhost.server.patients.document.ExposedPatientDocumentRepository
+import com.tabhost.server.patients.medical.ExposedAllergyRepository
+import com.tabhost.server.patients.medical.ExposedMedicalHistoryRepository
+import com.tabhost.server.patients.patient.ExposedPatientRepository
+import com.tabhost.server.patients.safety.ExposedHealthSafetyCheckRepository
 import io.ktor.server.application.Application
 import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
@@ -85,7 +98,7 @@ fun startServer(config: AppConfig): ServerHandle {
 
     // 1. Database check + 2. Migration check (daily startup checklist, steps 1-2)
     val dataSource = DataSourceFactory.create(config)
-    MigrationRunner(dataSource).migrate(DatabaseMigrations.all() + IdentityMigrations.all())
+    MigrationRunner(dataSource).migrate(DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all())
     logger.info("DATABASE_CONNECTED")
 
     val database = DatabaseFactory.connect(dataSource)
@@ -127,6 +140,22 @@ fun Application.module(
     val jwtService = JwtService(config.jwtSecret)
     val authService = AuthService(users, rbac, devices, refreshTokens, jwtService, config)
 
+    val auditLog = ExposedAuditLogRepository(database)
+    val patientService = PatientService(
+        patients = ExposedPatientRepository(database),
+        contacts = ExposedPatientContactRepository(database),
+        medicalHistory = ExposedMedicalHistoryRepository(database),
+        allergies = ExposedAllergyRepository(database),
+        documents = ExposedPatientDocumentRepository(database),
+        documentStorage = DocumentStorage(config.documentsPath),
+        auditLog = auditLog,
+    )
+    val healthSafetyService = HealthSafetyService(
+        patients = ExposedPatientRepository(database),
+        checks = ExposedHealthSafetyCheckRepository(database),
+        auditLog = auditLog,
+    )
+
     configureSerialization()
     configureErrorHandling()
     configureCallLogging()
@@ -141,5 +170,7 @@ fun Application.module(
         }
         userRoutes(users, rbac, jwtService)
         roleRoutes(rbac, jwtService)
+        patientRoutes(patientService, rbac, jwtService)
+        healthSafetyRoutes(healthSafetyService, rbac, jwtService)
     }
 }

@@ -10,6 +10,7 @@ package com.tabhost.server.database.migration
 object DatabaseMigrations {
     private val entries = listOf(
         MigrationEntry(version = 1, name = "init_schema_info", fileName = "V1__init_schema_info.sql"),
+        MigrationEntry(version = 3, name = "audit", fileName = "V3__audit.sql"),
     )
 
     fun all(): List<Migration> = MigrationLoader.load(entries)

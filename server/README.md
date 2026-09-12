@@ -21,19 +21,20 @@ Kotlin 1.9.24 — وGradle لا يسمح بوجود نسختين مختلفتي�
 نفس الـ build الواحد. هذا الفصل يخدم أيضًا الهدف المعماري نفسه: Server Engine
 مستقل حرفيًا، يمكن أخذ مجلد `server/` وحده ونقله لأي جهاز آخر.
 
-## الحالة الحالية: PHASE 1 + PHASE 2
+## الحالة الحالية: PHASE 1 + PHASE 2 + PHASE 3
 
 تم تنفيذ ما يلي، ولا شيء غيره:
 
 | الموديول | المسؤولية |
 |---|---|
 | `:core` | `AppConfig` (تحميل الإعدادات من env vars)، هرمية `AppException` الموحدة، مولّد UUID |
-| `:database` | `DataSourceFactory` (HikariCP + SQLite)، `MigrationRunner` مكتوب يدويًا و versioned، `DatabaseFactory` (ربط Exposed) |
+| `:database` | `DataSourceFactory` (HikariCP + SQLite)، `MigrationRunner` مكتوب يدويًا و versioned، `DatabaseFactory` (ربط Exposed)، `AuditLog` (سجل تدقيق عام) |
 | `:identity` | Users/Roles/Permissions (RBAC)، تسجيل الأجهزة، Access+Refresh Tokens، تجزئة كلمات المرور، bootstrap أول admin |
-| `:api` | Ktor CIO، ContentNegotiation، StatusPages بصيغة خطأ موحدة، `GET /health`، `/api/v1/auth`، `/api/v1/users`، `/api/v1/roles`، `/api/v1/permissions` |
+| `:patients` | Patients، Contacts، Medical History، Allergies، Documents (تخزين على القرص)، Health Safety Check — كل مسار مُدقَّق (audited) |
+| `:api` | Ktor CIO، ContentNegotiation، StatusPages بصيغة خطأ موحدة، `GET /health`، `/api/v1/auth`، `/api/v1/users`، `/api/v1/roles`، `/api/v1/patients/*`، `/api/v1/patients/{id}/health-safety-checks` |
 
-لا يوجد Patients ولا Appointments بعد — تلك مراحل قادمة (PHASE 3+) بعد
-التأكد من ثبات هذا الأساس.
+لا يوجد Appointments/Treatments/Chairs/Doctors/Students بعد — تلك PHASE 4+
+بعد التأكد من ثبات هذا الأساس.
 
 ### PHASE 2 — Authentication + RBAC
 
@@ -67,6 +68,60 @@ Kotlin 1.9.24 — وGradle لا يسمح بوجود نسختين مختلفتي�
   `JWT_SECRET` أو `ADMIN_BOOTSTRAP_PASSWORD` لا يزالان على القيمة
   الافتراضية غير الآمنة، **يرفض السيرفر البدء** بدل العمل بإعدادات غير آمنة
   بصمت.
+
+## PHASE 3 — Patients + Medical History + Health Safety Check
+
+- **موديول `:patients` جديد ومستقل** (`:core`, `:database` فقط كـ dependencies
+  — لا يعرف شيئًا عن `:identity`). يحتوي داخليًا: `patient`، `contact`،
+  `medical` (history + allergies)، `document`، `safety` — كل حزمة بجداولها
+  ومستودعاتها الخاصة.
+- **فصل البيانات الحساسة عن الأساسية:** جدول `patients` يحمل فقط الهوية
+  الديموغرافية (الاسم، تاريخ الميلاد، الجنس، الرقم الوطني). كل شيء آخر —
+  جهة الاتصال، التاريخ الطبي، الحساسية، الوثائق، فحص السلامة — في جداول
+  منفصلة تمامًا؛ استعلام "قائمة المرضى" العادي لا يلمس أي بيانات سريرية
+  إطلاقًا.
+- **`patient_contacts` علاقة 1:1** حقيقية (`patient_id` هو الـ Primary Key
+  نفسه)، تُحدَّث عبر `REPLACE INTO` (upsert أصلي في SQLite) بدل
+  find-then-update/insert يدوي.
+- **الوثائق (Documents): تخزين الملف بمعزل عن قاعدة البيانات.** البايتات
+  الفعلية تُكتب على القرص (`DocumentStorage`, مسار `DOCUMENTS_PATH`) باسم
+  ملف = UUID الوثيقة نفسه (**وليس** اسم الملف الذي رفعه المستخدم) — يمنع
+  path traversal من الأساس. قاعدة البيانات تحتفظ فقط بالميتاداتا
+  (الاسم الأصلي، النوع، الحجم، من رفعه، متى). `DocumentStorage.read()` يتحقق
+  أن المسار المُطلَق للملف لا يزال داخل مجلد `DOCUMENTS_PATH` قبل قراءته
+  (`canonicalFile` comparison) كطبقة حماية إضافية.
+- **Health Safety Check موديول مستقل عن CRUD المريض العادي** (`HealthSafetyService`
+  منفصل عن `PatientService`)، وله صلاحية خاصة به `health_safety.perform` بدل
+  إعادة استخدام `patients.update` — لأن اجتياز فحص السلامة قبل أي إجراء
+  سريري بوابة سريرية مختلفة تمامًا عن مجرد تعديل بيانات المريض، وقد يُمنح
+  لأشخاص (طبيب مُشرِف) لا يملكون صلاحية تعديل السجل نفسه.
+- **كل عملية تعديل تُدقَّق (audited).** كل method في `PatientService`/
+  `HealthSafetyService` يأخذ `actorUserId`/`ipAddress` من الطلب المُصادَق
+  عليه فعليًا، ويكتب سطرًا في `audit_logs` (من PHASE Hardening) — من فعل
+  ماذا ومتى وممن، بلا استثناء.
+- **رفع الملفات عبر multipart/form-data حقيقي** (`call.receiveMultipart()`)
+  بدل base64 داخل JSON — أنسب للملفات الطبية الفعلية (أشعة، موافقات ممسوحة
+  ضوئيًا) وأخف على الشبكة.
+- **صلاحيات `patients.read/create/update/delete` كانت مزروعة مسبقًا في
+  PHASE 2** (قبل بناء الموديول فعليًا) — لم يحتج الأمر أي migration جديد
+  لها، فقط `health_safety.perform` الجديدة أُضيفت في `V4__patients.sql`.
+
+### باگ حقيقي تم اكتشافه وإصلاحه أثناء PHASE 3: تقسيم SQL الساذج ينكسر على تعليق فيه فاصلة منقوطة
+
+أثناء اختبار `:patients` ظهر خطأ غامض من sqlite-jdbc نفسه:
+`SQLException: The prepared statement has been finalized` — رسالة توحي بمشكلة
+GC/threading داخل الـdriver. بعد كتابة اختبار تشخيصي ينفّذ كل عبارة SQL على
+حدة ويطبع نتيجتها، تبيّن السبب الحقيقي: `MigrationRunner` يقسّم كل ملف
+migration ببساطة عبر `sql.split(";")`، وملف `V4__patients.sql` يحتوي تعليقًا
+بشريًا فيه فاصلة منقوطة عرضًا:
+`-- File bytes live on disk (see DocumentStorage); only metadata is in the database.`
+— فانقسم عندها التعليق نفسه إلى "عبارة SQL" منفصلة، لا تحتوي شيئًا سوى نص
+تعليق، وتنفيذها هو ما كان يُسقِط الـdriver بهذا الخطأ المُضلِّل. **الإصلاح
+الجذري:** `MigrationRunner` الآن يُزيل كل تعليقات `-- ...` من كل سطر قبل
+التقسيم على الفاصلة المنقوطة — فلا يمكن لفاصلة منقوطة داخل تعليق أن تُخلَط
+مع فاصلة منقوطة فعلية بعد الآن. (نفس التحذير القديم في تعليق الكود ما زال
+قائمًا: فاصلة منقوطة داخل *string literal* أو *trigger body* ستحتاج مُقسِّم
+SQL حقيقي — لم نصل بعد لتلك الحالة).
 
 ## Hardening / Production Readiness (بعد PHASE 2)
 
@@ -162,6 +217,7 @@ Dashboard، Watchdog، Battery Optimization، WebSocket، Backup/Restore
 | `SERVER_PORT` | `8080` | المنفذ |
 | `TIMEZONE` | `Asia/Baghdad` | يُتحقق أنها منطقة IANA صالحة عند الإقلاع (وإلا رفض فوري) |
 | `DATABASE_PATH` | `./data/tabhost.db` | مسار ملف SQLite |
+| `DOCUMENTS_PATH` | `./documents` | مجلد تخزين ملفات وثائق المرضى الفعلية (كل ملف باسم UUID الوثيقة) |
 | `BACKUP_PATH` | `./backups` | مسار النسخ الاحتياطي (يُستخدم من PHASE 9 — غير مُستخدم بعد) |
 | `JWT_SECRET` | قيمة تطوير غير آمنة | **إلزامي التعيين صراحة خارج `development`** — وإلا يرفض السيرفر البدء |
 | `TOKEN_EXPIRATION_MINUTES` | `15` | مدة صلاحية access token بالدقائق |
@@ -186,19 +242,36 @@ Dashboard، Watchdog، Battery Optimization، WebSocket، Backup/Restore
 | GET, POST | `/api/v1/roles` | `users.manage` |
 | POST | `/api/v1/roles/{id}/permissions` | `users.manage` |
 | GET | `/api/v1/permissions` | `users.manage` |
+| GET | `/api/v1/patients` | `patients.read` |
+| POST | `/api/v1/patients` | `patients.create` |
+| GET | `/api/v1/patients/{id}` | `patients.read` |
+| PUT | `/api/v1/patients/{id}` | `patients.update` |
+| GET, PUT | `/api/v1/patients/{id}/contact` | `patients.read` / `patients.update` |
+| GET, POST | `/api/v1/patients/{id}/medical-history` | `patients.read` / `patients.update` |
+| GET, POST | `/api/v1/patients/{id}/allergies` | `patients.read` / `patients.update` |
+| GET, POST | `/api/v1/patients/{id}/documents` (رفع = multipart/form-data) | `patients.read` / `patients.update` |
+| GET | `/api/v1/patients/{id}/documents/{documentId}` (تنزيل البايتات الفعلية) | `patients.read` |
+| GET, POST | `/api/v1/patients/{id}/health-safety-checks` | `patients.read` / `health_safety.perform` |
 
 ## التحقق الذي تم فعليًا (ليس افتراضًا)
 
-- `gradle build` من جذر `server/` — **ناجح**، **51 اختبارًا** (unit + migration
-  + pragma/foreign-key verification + repository tests على SQLite حقيقي +
-  API integration عبر `testApplication` + concurrency + rate-limit + body-size)،
+- `gradle build` من جذر `server/` — **ناجح**، **72 اختبارًا** عبر كل الموديولات
+  الخمسة (unit + migration + pragma/foreign-key verification + repository
+  tests على SQLite حقيقي + API integration عبر `testApplication` +
+  concurrency + rate-limit + body-size + patients/health-safety end-to-end)،
   **صفر إخفاقات**.
-- شغّلت السيرفر كعملية JVM حقيقية (وليس test) ثلاث مرات منفصلة وتحققت بـ
+- شغّلت السيرفر كعملية JVM حقيقية (وليس test) عدة مرات منفصلة وتحققت بـ
   `curl`/`ps`/`kill` فعليًا من: تسلسل تسجيل الدخول والصلاحيات والـRBAC
   الكامل (سيناريو PHASE 2)، وجود ملفي `-wal`/`-shm` (WAL فعليًا)، رقم
   storage حقيقي من قرص هذه البيئة نفسها، حد rate limit بالضبط (10 ثم 429)،
   إغلاق نظيف حقيقي عبر `SIGTERM` (سجل `Shutdown completed` ثم
   `SERVER STOPPED`)، وملف لوج فعلي يُكتب بجانب الـconsole.
+- **سيناريو PHASE 3 كامل على سيرفر حقيقي:** تسجيل دخول admin → إنشاء مريض →
+  قراءته → تحديث جهة الاتصال → إضافة سجل تاريخ طبي → إضافة حساسية → رفع
+  وثيقة فعلية عبر multipart (وتحقّقت من وجود الملف على القرص باسم UUID
+  الوثيقة) → تنزيلها والتأكد أن البايتات المُستعادة مطابقة تمامًا لما رُفع
+  → إجراء فحص سلامة صحية وقراءته. كل خطوة أعادت status code الصحيح
+  والبيانات الصحيحة.
 - إصدارات كل مكتبة تم التحقق منها مباشرة من Maven Central metadata (وليس
   تخمينًا أو بحثًا فقط): Kotlin 2.4.20، Ktor 3.5.2 (منها `ktor-server-rate-limit`)،
   Exposed 1.5.0، kotlinx-coroutines 1.11.0، kotlinx-serialization 1.11.0،
@@ -232,7 +305,9 @@ Honor Pad X9 يعمل كخادم فعلي بلا تدخل يومي:
 
 ## القادم
 
-القرار مطلوب منك: هل ننتقل الآن لبناء **Android Host (PHASE 10)** فعليًا
-(الخطوة الوحيدة التي تُشغّل هذا كله على Honor Pad X9 بلا شاشة/لوحة مفاتيح)،
-أم PHASE 3 (Patients + Medical History + Health Safety Check) كما كان
-مخطَّطًا أصلًا؟
+PHASE 3 مكتملة الآن (موديول `:patients` + كل الـ endpoints + 72 اختبارًا
+ناجحًا + سيناريو حقيقي كامل على سيرفر فعلي). القرار مطلوب منك للمرحلة
+التالية: **PHASE 4** (Doctors/Students/Supervisors/Clinics/Departments/
+Dental Chairs الديناميكية) كما هو مخطَّط أصلًا، أم الانتقال إلى **Android
+Host (PHASE 10)** الآن (الخطوة الوحيدة التي تُشغّل هذا كله فعليًا على
+Honor Pad X9 بلا شاشة/لوحة مفاتيح، دون الحاجة لانتظار بقية المراحل)؟

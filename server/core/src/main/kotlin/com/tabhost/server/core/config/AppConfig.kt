@@ -18,6 +18,7 @@ data class AppConfig(
     val timezone: String,
     val databasePath: String,
     val backupPath: String,
+    val documentsPath: String,
     val jwtSecret: String,
     val tokenExpirationMinutes: Long,
     val refreshTokenValidityDays: Long,
@@ -65,6 +66,7 @@ data class AppConfig(
                 timezone = timezone,
                 databasePath = env("DATABASE_PATH") ?: DEFAULT_DATABASE_PATH,
                 backupPath = env("BACKUP_PATH") ?: DEFAULT_BACKUP_PATH,
+                documentsPath = env("DOCUMENTS_PATH") ?: DEFAULT_DOCUMENTS_PATH,
                 jwtSecret = env("JWT_SECRET") ?: DEFAULT_DEV_JWT_SECRET,
                 tokenExpirationMinutes = tokenExpiration,
                 refreshTokenValidityDays = refreshTokenDays,
@@ -83,6 +85,7 @@ data class AppConfig(
         private const val DEFAULT_TIMEZONE = "Asia/Baghdad"
         private const val DEFAULT_DATABASE_PATH = "./data/tabhost.db"
         private const val DEFAULT_BACKUP_PATH = "./backups"
+        private const val DEFAULT_DOCUMENTS_PATH = "./documents"
         private const val DEFAULT_TOKEN_EXPIRATION_MINUTES = 15L
         private const val DEFAULT_REFRESH_TOKEN_DAYS = 30L
         private const val DEFAULT_LOG_LEVEL = "INFO"
