@@ -10,6 +10,7 @@ import com.clinicsystem.api.routes.apiV1Routes
 import com.clinicsystem.api.routes.authRoutes
 import com.clinicsystem.api.routes.clinicRoutes
 import com.clinicsystem.api.routes.clinicUserRoutes
+import com.clinicsystem.api.routes.userProfileImageRoutes
 import com.clinicsystem.api.routes.roleRoutes
 import com.clinicsystem.api.routes.healthRoutes
 import com.clinicsystem.api.routes.patientFileRoutes
@@ -39,6 +40,8 @@ import com.clinicsystem.identity.roles.ExposedRoleTemplateRepository
 import com.clinicsystem.identity.roles.RoleTemplateService
 import com.clinicsystem.identity.user.ClinicUserRepository
 import com.clinicsystem.identity.user.ExposedClinicUserRepository
+import com.clinicsystem.identity.user.UserProfileImageService
+import com.clinicsystem.identity.user.UserProfileImageStorage
 import com.clinicsystem.conditions.ConditionsMigrations
 import com.clinicsystem.conditions.ExposedMedicalConditionRepository
 import com.clinicsystem.conditions.ExposedOralConditionRepository
@@ -225,6 +228,7 @@ fun Application.module(
     val cosmeticCatalogServiceService = CosmeticCatalogServiceService(ExposedCosmeticCatalogServiceRepository(database))
     val cosmeticSettingsService = CosmeticSettingsService(ExposedCosmeticSettingsRepository(database))
     val roleTemplateService = RoleTemplateService(ExposedRoleTemplateRepository(database))
+    val userProfileImageService = UserProfileImageService(clinicUsers, UserProfileImageStorage(java.io.File(config.uploadsPath)))
 
     configureSerialization()
     configureErrorHandling()
@@ -240,6 +244,7 @@ fun Application.module(
         }
         clinicRoutes(clinics, clinicUsers, jwtService)
         clinicUserRoutes(clinicUsers, jwtService)
+        userProfileImageRoutes(userProfileImageService, clinicUsers, jwtService)
         roleRoutes(roleTemplateService, clinicUsers, jwtService)
         patientRoutes(patientService, clinicUsers, jwtService)
         patientFileRoutes(patientFileService, clinicUsers, jwtService)

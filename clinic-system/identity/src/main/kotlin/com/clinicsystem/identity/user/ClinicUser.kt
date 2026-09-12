@@ -12,6 +12,12 @@ package com.clinicsystem.identity.user
  * [canAccess] mirrors the client's own `PermissionProvider.canAccess`: an ADMIN (or a user
  * explicitly granted the `"admin"` feature code) can do anything; everyone else needs the
  * specific feature code in their own [permissions] list.
+ *
+ * [profileImage] holds the storage path of an uploaded avatar (see `UserProfileImageStorage`),
+ * not a public URL — the API route computes the servable URL from it. Null means no avatar has
+ * been uploaded. [profileImageContentType] is the MIME type of that stored file, needed to serve
+ * it back with the right `Content-Type` header (the file on disk carries no extension, same
+ * convention as `PatientFile`).
  */
 data class ClinicUser(
     val id: String,
@@ -25,6 +31,7 @@ data class ClinicUser(
     val isActive: Boolean,
     val language: String,
     val profileImage: String?,
+    val profileImageContentType: String?,
     val createdAt: String,
     val updatedAt: String,
 ) {

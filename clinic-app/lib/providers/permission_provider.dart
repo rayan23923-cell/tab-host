@@ -518,17 +518,28 @@ class PermissionProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  /// clinic-system's user-update endpoint has no `profileImage` field yet — this stays a
-  /// local-only change until that's added server-side, same "documented gap, not an oversight"
-  /// treatment as every other known limitation in this migration.
-  Future<void> updateProfileImage(String userId, String imageId) async {
+  /// Uploads [imageFile] to clinic-system as [userId]'s avatar (self, or any user when the
+  /// caller holds `system_users`, matching the server's own authorization) and stores the
+  /// returned server path locally. Returns false (and leaves the user unchanged) if there's no
+  /// real clinic-system clinic yet or the upload fails — same "swallow and log" treatment as
+  /// every other background sync call in this provider.
+  Future<bool> updateProfileImage(String userId, File imageFile) async {
     final index = _users.indexWhere((u) => u.id == userId);
-    if (index != -1) {
-      final updatedUser = _users[index].copyWith(profileImage: imageId);
+    if (index == -1) return false;
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    if (clinicId == 'main_clinic') return false;
+    try {
+      final response = await _api.uploadUserProfileImage(clinicId: clinicId, userId: userId, file: imageFile);
+      final imagePath = response['profileImage'] as String?;
+      final updatedUser = _users[index].copyWith(profileImage: imagePath);
       _users[index] = updatedUser;
       if (_currentUser?.id == userId) _currentUser = updatedUser;
       await _saveUsers();
       notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('PermissionProvider: profile image upload failed for $userId: $e');
+      return false;
     }
   }
 

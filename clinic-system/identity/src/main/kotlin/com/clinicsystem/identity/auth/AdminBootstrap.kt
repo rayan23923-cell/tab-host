@@ -57,6 +57,7 @@ object AdminBootstrap {
             isActive = true,
             language = "en",
             profileImage = null,
+            profileImageContentType = null,
             createdAt = now,
             updatedAt = now,
         )

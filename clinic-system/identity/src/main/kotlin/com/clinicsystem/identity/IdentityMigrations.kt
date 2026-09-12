@@ -9,6 +9,7 @@ object IdentityMigrations {
     private val entries = listOf(
         MigrationEntry(version = 2, name = "identity", fileName = "V2__identity.sql"),
         MigrationEntry(version = 15, name = "role_templates", fileName = "V15__role_templates.sql"),
+        MigrationEntry(version = 17, name = "user_profile_image", fileName = "V17__user_profile_image.sql"),
     )
 
     fun all(): List<Migration> = MigrationLoader.load(entries)

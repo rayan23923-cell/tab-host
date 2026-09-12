@@ -10,6 +10,7 @@ import 'package:azo_clinic/widgets/themed_loading_indicator.dart';
 import '../models/clinic_user.dart';
 import '../services/discovery_service.dart';
 import '../services/auth_service.dart';
+import '../services/clinic_system_api_service.dart';
 import '../services/google_drive_service.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -149,6 +150,24 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
 
+
+  /// Renders a saved-user's avatar from clinic-system — same `Image.network` + auth-header
+  /// approach as `_avatarImage` in `profile_screen.dart`.
+  Widget _quickLoginAvatar(ClinicUser user) {
+    final path = user.profileImage;
+    if (path == null || !ClinicSystemApiService.isRemoteFileRef(path)) {
+      return const Icon(Icons.person, color: AppTheme.primaryColor);
+    }
+    final api = ClinicSystemApiService();
+    return Image.network(
+      api.absoluteFileUrl(path),
+      width: 50,
+      height: 50,
+      fit: BoxFit.cover,
+      headers: api.fileAuthHeaders,
+      errorBuilder: (_, __, ___) => const Icon(Icons.person, color: AppTheme.primaryColor),
+    );
+  }
 
   Future<void> _quickLogin(ClinicUser user) async {
     final l10n = context.read<L10nProvider>();
@@ -324,17 +343,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               CircleAvatar(
                                 radius: 25,
                                 backgroundColor: AppTheme.primaryColor.withOpacity(0.1),
-                                child: user.profileImage != null
-                                    ? ClipOval(
-                                        child: Image.network(
-                                          user.profileImage!,
-                                          width: 50,
-                                          height: 50,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) => const Icon(Icons.person, color: AppTheme.primaryColor),
-                                        ),
-                                      )
-                                    : const Icon(Icons.person, color: AppTheme.primaryColor),
+                                child: ClipOval(child: _quickLoginAvatar(user)),
                               ),
                               const SizedBox(height: 8),
                               Text(

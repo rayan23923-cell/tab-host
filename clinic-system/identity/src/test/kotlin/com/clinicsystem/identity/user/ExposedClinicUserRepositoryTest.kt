@@ -36,6 +36,7 @@ class ExposedClinicUserRepositoryTest {
             isActive = true,
             language = "en",
             profileImage = null,
+            profileImageContentType = null,
             createdAt = "t",
             updatedAt = "t",
         )
@@ -52,7 +53,7 @@ class ExposedClinicUserRepositoryTest {
         ensureClinic(db, "c1")
         val repository = ExposedClinicUserRepository(db)
 
-        val user = ClinicUser("u1", "c1", "a", "a@clinic.local", "h", UserRole.RECEPTION, emptyList(), false, true, "en", null, "t", "t")
+        val user = ClinicUser("u1", "c1", "a", "a@clinic.local", "h", UserRole.RECEPTION, emptyList(), false, true, "en", null, null, "t", "t")
         repository.insert(user)
 
         assertEquals(emptyList(), repository.findById("u1")!!.permissions)
@@ -60,10 +61,10 @@ class ExposedClinicUserRepositoryTest {
 
     @Test
     fun `canAccess grants everything to ADMIN and only granted features to everyone else`() {
-        val admin = ClinicUser("u1", "c1", "a", "a@x", "h", UserRole.ADMIN, emptyList(), false, true, "en", null, "t", "t")
+        val admin = ClinicUser("u1", "c1", "a", "a@x", "h", UserRole.ADMIN, emptyList(), false, true, "en", null, null, "t", "t")
         assertTrue(admin.canAccess("anything"))
 
-        val reception = ClinicUser("u2", "c1", "b", "b@x", "h", UserRole.RECEPTION, listOf("queue"), false, true, "en", null, "t", "t")
+        val reception = ClinicUser("u2", "c1", "b", "b@x", "h", UserRole.RECEPTION, listOf("queue"), false, true, "en", null, null, "t", "t")
         assertTrue(reception.canAccess("queue"))
         assertFalse(reception.canAccess("pharmacy"))
     }
@@ -75,8 +76,8 @@ class ExposedClinicUserRepositoryTest {
         ensureClinic(db, "c2")
         val repository = ExposedClinicUserRepository(db)
 
-        repository.insert(ClinicUser("u1", "c1", "a", "a@x", "h", UserRole.DOCTOR, emptyList(), false, true, "en", null, "t", "t"))
-        repository.insert(ClinicUser("u2", "c2", "b", "b@x", "h", UserRole.DOCTOR, emptyList(), false, true, "en", null, "t", "t"))
+        repository.insert(ClinicUser("u1", "c1", "a", "a@x", "h", UserRole.DOCTOR, emptyList(), false, true, "en", null, null, "t", "t"))
+        repository.insert(ClinicUser("u2", "c2", "b", "b@x", "h", UserRole.DOCTOR, emptyList(), false, true, "en", null, null, "t", "t"))
 
         val clinicOneUsers = repository.listForClinic("c1")
         assertEquals(1, clinicOneUsers.size)
@@ -89,7 +90,7 @@ class ExposedClinicUserRepositoryTest {
         ensureClinic(db, "c1")
         val repository = ExposedClinicUserRepository(db)
 
-        val user = ClinicUser("u1", "c1", "a", "a@x", "h", UserRole.DOCTOR, listOf("patients"), false, true, "en", null, "t", "t")
+        val user = ClinicUser("u1", "c1", "a", "a@x", "h", UserRole.DOCTOR, listOf("patients"), false, true, "en", null, null, "t", "t")
         repository.insert(user)
 
         repository.update(user.copy(isActive = false, permissions = listOf("patients", "queue")))

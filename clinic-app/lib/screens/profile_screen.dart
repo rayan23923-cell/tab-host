@@ -2,9 +2,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import '../providers/permission_provider.dart';
-import '../services/google_drive_service.dart';
+import '../services/clinic_system_api_service.dart';
 import '../services/auth_service.dart';
 import '../models/clinic_user.dart';
 
@@ -16,7 +15,6 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  final GoogleDriveService _driveService = GoogleDriveService();
   bool _isUploading = false;
 
   Future<void> _pickAndUploadAvatar(BuildContext context) async {
@@ -25,41 +23,45 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     if (image == null) return;
 
+    final provider = context.read<PermissionProvider>();
+    final user = provider.currentUser;
+    if (user == null) return;
+
     setState(() => _isUploading = true);
-
     try {
-      final signedIn = await _driveService.signIn();
-      if (!signedIn) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Please sign in to Google Drive to upload avatar')),
-          );
-        }
-        setState(() => _isUploading = false);
-        return;
-      }
-
-      final fileId = await _driveService.uploadFile(File(image.path));
-      if (fileId != null && mounted) {
-        final provider = context.read<PermissionProvider>();
-        if (provider.currentUser != null) {
-          await provider.updateProfileImage(provider.currentUser!.id, fileId);
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Profile picture updated!')),
-            );
-          }
-        }
-      }
-    } catch (e) {
+      final success = await provider.updateProfileImage(user.id, File(image.path));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Upload failed: $e')),
+          SnackBar(content: Text(success ? 'Profile picture updated!' : 'Upload failed')),
         );
       }
     } finally {
       if (mounted) setState(() => _isUploading = false);
     }
+  }
+
+  /// Renders a user's avatar from clinic-system (see `ClinicSystemApiService.uploadUserProfileImage`)
+  /// — same `Image.network` + auth-header approach as patient photos, via `_patientFileImage` in
+  /// `patient_details_screen.dart`.
+  Widget _avatarImage(ClinicUser user) {
+    final path = user.profileImage;
+    if (path == null || !ClinicSystemApiService.isRemoteFileRef(path)) {
+      return const Icon(Icons.person, size: 80, color: Colors.blue);
+    }
+    final api = ClinicSystemApiService();
+    return Image.network(
+      api.absoluteFileUrl(path),
+      width: 160,
+      height: 160,
+      fit: BoxFit.cover,
+      headers: api.fileAuthHeaders,
+      loadingBuilder: (context, child, progress) =>
+          progress == null ? child : const Center(child: CircularProgressIndicator()),
+      errorBuilder: (context, error, stackTrace) {
+        debugPrint('Profile Image Load Error: $error');
+        return const Icon(Icons.person, size: 80, color: Colors.blue);
+      },
+    );
   }
 
   @override
@@ -93,23 +95,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   CircleAvatar(
                     radius: 80,
                     backgroundColor: Colors.blue.shade100,
-                    child: ClipOval(
-                      child: user.profileImage != null
-                          ? CachedNetworkImage(
-                              imageUrl: 'https://drive.google.com/uc?id=${user.profileImage}&export=download',
-                              width: 160,
-                              height: 160,
-                              fit: BoxFit.cover,
-                              placeholder: (context, url) => const Center(
-                                child: CircularProgressIndicator(),
-                              ),
-                              errorWidget: (context, url, error) {
-                                debugPrint('Profile Image Load Error: $error');
-                                return const Icon(Icons.person, size: 80, color: Colors.blue);
-                              },
-                            )
-                          : const Icon(Icons.person, size: 80, color: Colors.blue),
-                    ),
+                    child: ClipOval(child: _avatarImage(user)),
                   ),
                   Positioned(
                     bottom: 0,

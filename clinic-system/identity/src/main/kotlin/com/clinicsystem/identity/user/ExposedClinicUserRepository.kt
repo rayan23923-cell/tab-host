@@ -26,6 +26,7 @@ class ExposedClinicUserRepository(private val database: Database) : ClinicUserRe
                 it[isActive] = user.isActive
                 it[language] = user.language
                 it[profileImage] = user.profileImage
+                it[profileImageContentType] = user.profileImageContentType
                 it[createdAt] = user.createdAt
                 it[updatedAt] = user.updatedAt
             }
@@ -56,6 +57,7 @@ class ExposedClinicUserRepository(private val database: Database) : ClinicUserRe
                 it[isActive] = user.isActive
                 it[language] = user.language
                 it[profileImage] = user.profileImage
+                it[profileImageContentType] = user.profileImageContentType
                 it[updatedAt] = user.updatedAt
             }
         }
@@ -80,6 +82,7 @@ class ExposedClinicUserRepository(private val database: Database) : ClinicUserRe
         isActive = row[ClinicUsersTable.isActive],
         language = row[ClinicUsersTable.language],
         profileImage = row[ClinicUsersTable.profileImage],
+        profileImageContentType = row[ClinicUsersTable.profileImageContentType],
         createdAt = row[ClinicUsersTable.createdAt],
         updatedAt = row[ClinicUsersTable.updatedAt],
     )

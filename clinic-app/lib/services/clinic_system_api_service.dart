@@ -1497,6 +1497,44 @@ class ClinicSystemApiService {
     return flat;
   }
 
+  // --- Profile image ---
+  //
+  // Same "multipart upload, plain-bytes download" shape as patient files below — a user's own
+  // avatar (or, for a `system_users` admin, anyone else's) lives on this server, not Google
+  // Drive.
+
+  /// Uploads/replaces an avatar. Any active user may call this for their own [userId]; only a
+  /// `system_users` admin may call it for someone else's — the server enforces that, this just
+  /// sends the bytes. Returns the updated `ClinicUserResponse` map, whose `profileImage` is a
+  /// path relative to this server, resolved via [absoluteFileUrl] wherever it's rendered.
+  Future<Map<String, dynamic>> uploadUserProfileImage({
+    required String clinicId,
+    required String userId,
+    required File file,
+  }) {
+    return _authorized(() async {
+      final request = http.MultipartRequest(
+        'PUT',
+        _uri('/api/v1/clinics/$clinicId/users/$userId/profile-image'),
+      );
+      request.headers.addAll(fileAuthHeaders);
+      request.files.add(await http.MultipartFile.fromPath('file', file.path));
+      final streamedResponse = await request.send();
+      final response = await http.Response.fromStream(streamedResponse);
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteUserProfileImage({required String clinicId, required String userId}) {
+    return _authorized(() async {
+      final response = await http.delete(
+        _uri('/api/v1/clinics/$clinicId/users/$userId/profile-image'),
+        headers: _authHeaders,
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
   // --- Roles & role templates ---
 
   Future<List<String>> listRoles() {

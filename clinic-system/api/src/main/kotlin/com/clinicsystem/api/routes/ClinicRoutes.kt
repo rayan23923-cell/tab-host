@@ -72,6 +72,7 @@ fun Route.clinicRoutes(clinics: ClinicRepository, clinicUsers: ClinicUserReposit
                 isActive = true,
                 language = "en",
                 profileImage = null,
+                profileImageContentType = null,
                 createdAt = now,
                 updatedAt = now,
             )

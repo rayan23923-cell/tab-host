@@ -160,11 +160,25 @@ as an artifact earlier in this session.
   no image either. Fetching those bytes over HTTP before embedding would fix it; not built here,
   since the report generator is synchronous and out of this pass's scope (patient photos/
   radiographs' upload/display, not printing).
-- **Only patient photos/radiographs upload to clinic-system.** A user's `profileImage`, a
-  cosmetic session's before/after images, and a pharmacy drug's `imagePath` are all still local-
-  device-only paths (see `clinic-system/README.md`'s "القادم" section) — deliberately out of
-  scope for this pass; `PatientFileService`/`PatientFileStorage` on the server are written
-  generically enough to extend to them later without redesigning anything.
+- **Patient photos/radiographs and a user's profile image upload to clinic-system; a cosmetic
+  session's before/after images and a pharmacy drug's `imagePath` are still local-device-only
+  paths** (see `clinic-system/README.md`'s "القادم" section) — deliberately out of scope for this
+  pass; `PatientFileService`/`PatientFileStorage` (and now `UserProfileImageService`/
+  `UserProfileImageStorage`) on the server are written generically enough to extend to them
+  later without redesigning anything.
+- **A user's avatar (`ClinicUser.profileImage`) now uploads to clinic-system instead of Google
+  Drive.** `PUT`/`DELETE /api/v1/clinics/{clinicId}/users/{id}/profile-image` allow the user
+  themself or a `system_users` admin to manage it (checked by hand in
+  `UserProfileImageRoutes.kt`, not `requirePermission`'s single-feature-code model, since every
+  active account — regardless of permissions — must be able to manage its own avatar); `GET` is
+  open to any active member of the same clinic, matching how avatars are already shown in
+  `system_users_screen.dart`'s staff list. `profile_screen.dart`'s `_pickAndUploadAvatar` calls
+  `PermissionProvider.updateProfileImage(userId, File)` (now an actual upload, returning success/
+  failure, not a local-only field write), and `profile_screen.dart`/`login_screen.dart`/
+  `settings_screen.dart` all render it via `Image.network` + `ClinicSystemApiService
+  .fileAuthHeaders`, same convention as patient photos — subject to the same token-snapshot
+  caveat noted above. `GoogleDriveService` itself is untouched and still used for its other
+  purposes (backups, ticket header/footer images, printing settings).
 - **`PermissionProvider`'s own background session-refresh (`initialize()`/`reAuthenticate()`)
   still calls Firebase's `cloudLogin`.** This is a *different* code path from the login screen —
   a silent revalidation attempt on app relaunch — and was deliberately left alone rather than

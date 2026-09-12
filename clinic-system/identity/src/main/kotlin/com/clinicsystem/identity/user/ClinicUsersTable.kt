@@ -17,6 +17,7 @@ object ClinicUsersTable : Table("clinic_users") {
     val isActive = bool("is_active").default(true)
     val language = varchar("language", 8).default("en")
     val profileImage = varchar("profile_image", 500).nullable()
+    val profileImageContentType = text("profile_image_content_type").nullable()
     val createdAt = varchar("created_at", 64)
     val updatedAt = varchar("updated_at", 64)
 

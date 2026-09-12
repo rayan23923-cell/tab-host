@@ -61,6 +61,7 @@ fun Route.clinicUserRoutes(clinicUsers: ClinicUserRepository, jwtService: JwtSer
                 isActive = true,
                 language = "en",
                 profileImage = null,
+                profileImageContentType = null,
                 createdAt = now,
                 updatedAt = now,
             )
@@ -120,7 +121,10 @@ private fun String.toRole(): UserRole =
         throw AppException.Validation(code = "INVALID_ROLE", message = "defaultRole must be one of ${UserRole.entries.joinToString()}")
     }
 
-private fun ClinicUser.toResponse() = ClinicUserResponse(
+/** Also used by [com.clinicsystem.api.routes.userProfileImageRoutes] — kept `internal` so both
+ * route files agree on exactly one place that turns a stored [ClinicUser.profileImage] path into
+ * the URL clients fetch it from. */
+internal fun ClinicUser.toResponse() = ClinicUserResponse(
     id = id,
     clinicId = clinicId,
     username = username,
@@ -130,7 +134,7 @@ private fun ClinicUser.toResponse() = ClinicUserResponse(
     isSuperAdmin = isSuperAdmin,
     isActive = isActive,
     language = language,
-    profileImage = profileImage,
+    profileImage = if (profileImage != null) "/api/v1/clinics/$clinicId/users/$id/profile-image" else null,
     createdAt = createdAt,
     updatedAt = updatedAt,
 )

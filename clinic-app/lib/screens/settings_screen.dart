@@ -13,7 +13,7 @@ import '../providers/prescription_history_provider.dart';
 import '../providers/ticket_provider.dart';
 import '../providers/cost_provider.dart';
 import '../services/system_service.dart';
-import 'package:cached_network_image/cached_network_image.dart';
+import '../services/clinic_system_api_service.dart';
 import 'profile_screen.dart';
 import 'notification_settings_screen.dart';
 import '../providers/update_provider.dart';
@@ -276,6 +276,25 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
+  /// Renders a user's avatar from clinic-system — same `Image.network` + auth-header approach as
+  /// `_avatarImage` in `profile_screen.dart`.
+  Widget _profileHeaderAvatar(String? path) {
+    if (path == null || !ClinicSystemApiService.isRemoteFileRef(path)) {
+      return const Icon(Icons.person, size: 35, color: Colors.blue);
+    }
+    final api = ClinicSystemApiService();
+    return Image.network(
+      api.absoluteFileUrl(path),
+      width: 70,
+      height: 70,
+      fit: BoxFit.cover,
+      loadingBuilder: (context, child, progress) =>
+          progress == null ? child : const CircularProgressIndicator(strokeWidth: 2),
+      errorBuilder: (context, error, stackTrace) => const Icon(Icons.person, size: 35, color: Colors.blue),
+      headers: api.fileAuthHeaders,
+    );
+  }
+
   Widget _buildProfileHeader(BuildContext context, dynamic user, L10nProvider l10n, PermissionProvider userProvider) {
     return Container(
       color: Colors.white,
@@ -287,18 +306,7 @@ class SettingsScreen extends StatelessWidget {
             CircleAvatar(
               radius: 35,
               backgroundColor: Colors.blue.shade50,
-              child: ClipOval(
-                child: user.profileImage != null
-                    ? CachedNetworkImage(
-                        imageUrl: 'https://drive.google.com/uc?id=${user.profileImage}&export=download',
-                        width: 70,
-                        height: 70,
-                        fit: BoxFit.cover,
-                        errorWidget: (ctx, url, err) => const Icon(Icons.person, size: 35, color: Colors.blue),
-                        placeholder: (ctx, url) => const CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.person, size: 35, color: Colors.blue),
-              ),
+              child: ClipOval(child: _profileHeaderAvatar(user.profileImage as String?)),
             ),
             const SizedBox(width: 16),
             Expanded(
