@@ -20,6 +20,7 @@ import io.ktor.server.routing.route
 import java.time.Instant
 
 private const val PERMISSION_USERS_MANAGE = "users.manage"
+private const val MIN_PASSWORD_LENGTH = 8
 
 fun Route.userRoutes(users: UserRepository, rbac: RbacRepository, jwtService: JwtService) {
     route("/api/v1/users") {
@@ -33,6 +34,15 @@ fun Route.userRoutes(users: UserRepository, rbac: RbacRepository, jwtService: Jw
             call.requirePermission(jwtService, rbac, PERMISSION_USERS_MANAGE)
             val request = call.receive<CreateUserRequest>()
 
+            if (request.username.isBlank()) {
+                throw AppException.Validation(code = "INVALID_USERNAME", message = "Username must not be blank")
+            }
+            if (request.password.length < MIN_PASSWORD_LENGTH) {
+                throw AppException.Validation(
+                    code = "PASSWORD_TOO_SHORT",
+                    message = "Password must be at least $MIN_PASSWORD_LENGTH characters",
+                )
+            }
             if (users.findByUsername(request.username) != null) {
                 throw AppException.Conflict(code = "USERNAME_TAKEN", message = "Username is already in use")
             }

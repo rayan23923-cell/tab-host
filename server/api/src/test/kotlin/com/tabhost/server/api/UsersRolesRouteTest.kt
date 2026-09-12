@@ -109,6 +109,25 @@ class UsersRolesRouteTest {
     }
 
     @Test
+    fun `creating a user with a too-short password is rejected`() = testApplication {
+        installTestApp(dbFile)
+        val token = client.loginAsAdmin()
+
+        val response = client.post("/api/v1/users") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    CreateUserRequest.serializer(),
+                    CreateUserRequest("shortpw", "1234567", "Short Password", roleNames = emptyList()),
+                ),
+            )
+        }
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        assertTrue(response.bodyAsText().contains("PASSWORD_TOO_SHORT"))
+    }
+
+    @Test
     fun `a user without users-manage permission gets 403 from an admin endpoint`() = testApplication {
         installTestApp(dbFile)
         val adminToken = client.loginAsAdmin()
@@ -119,14 +138,14 @@ class UsersRolesRouteTest {
             setBody(
                 json.encodeToString(
                     CreateUserRequest.serializer(),
-                    CreateUserRequest("front.desk", "pw12345", "Front Desk", roleNames = emptyList()),
+                    CreateUserRequest("front.desk", "pw123456", "Front Desk", roleNames = emptyList()),
                 ),
             )
         }
 
         val loginResponse = client.post("/api/v1/auth/login") {
             contentType(ContentType.Application.Json)
-            setBody(json.encodeToString(LoginRequest.serializer(), LoginRequest("front.desk", "pw12345", "TABLET")))
+            setBody(json.encodeToString(LoginRequest.serializer(), LoginRequest("front.desk", "pw123456", "TABLET")))
         }
         val frontDeskToken = json.decodeFromString(TokenResponse.serializer(), loginResponse.bodyAsText()).accessToken
 
@@ -165,13 +184,13 @@ class UsersRolesRouteTest {
             setBody(
                 json.encodeToString(
                     CreateUserRequest.serializer(),
-                    CreateUserRequest("reception1", "pw12345", "Reception One", roleNames = listOf("RECEPTIONIST")),
+                    CreateUserRequest("reception1", "pw123456", "Reception One", roleNames = listOf("RECEPTIONIST")),
                 ),
             )
         }
         val loginResponse = client.post("/api/v1/auth/login") {
             contentType(ContentType.Application.Json)
-            setBody(json.encodeToString(LoginRequest.serializer(), LoginRequest("reception1", "pw12345", "TABLET")))
+            setBody(json.encodeToString(LoginRequest.serializer(), LoginRequest("reception1", "pw123456", "TABLET")))
         }
         val receptionToken = json.decodeFromString(TokenResponse.serializer(), loginResponse.bodyAsText()).accessToken
 

@@ -1,5 +1,6 @@
 package com.tabhost.server.database.migration
 
+import java.security.MessageDigest
 import java.sql.Connection
 import javax.sql.DataSource
 import org.slf4j.LoggerFactory
@@ -12,6 +13,11 @@ import org.slf4j.LoggerFactory
  * migration tools has historically been inconsistent, and this is simple enough (create
  * tracking table, diff applied versions, run each pending script in its own transaction)
  * that owning it outright is less risk than depending on it.
+ *
+ * Every applied migration's SQL is fingerprinted (SHA-256) and the fingerprint is checked
+ * again on every later run: if a migration file changes after it was already applied to a
+ * real database, that's schema drift nobody meant, and it's better to refuse to start than
+ * to silently run in a state nobody can reason about.
  */
 class MigrationRunner(private val dataSource: DataSource) {
     private val logger = LoggerFactory.getLogger(MigrationRunner::class.java)
@@ -24,14 +30,20 @@ class MigrationRunner(private val dataSource: DataSource) {
 
         dataSource.connection.use { connection ->
             ensureMigrationsTable(connection)
-            val applied = appliedVersions(connection)
+            val applied = appliedChecksums(connection)
 
             for (migration in ordered) {
-                if (migration.version in applied) {
-                    logger.debug("Skipping already-applied migration V{} ({})", migration.version, migration.name)
-                    continue
+                val checksum = checksumOf(migration.sql)
+                val appliedChecksum = applied[migration.version]
+                when {
+                    appliedChecksum == null -> applyMigration(connection, migration, checksum)
+                    appliedChecksum != checksum -> throw IllegalStateException(
+                        "Migration V${migration.version} (${migration.name}) has changed since it was applied: " +
+                            "its content no longer matches what is recorded in schema_migrations. " +
+                            "Never edit an already-applied migration — add a new one instead.",
+                    )
+                    else -> logger.debug("Skipping already-applied migration V{} ({})", migration.version, migration.name)
                 }
-                applyMigration(connection, migration)
             }
         }
     }
@@ -43,6 +55,7 @@ class MigrationRunner(private val dataSource: DataSource) {
                 CREATE TABLE IF NOT EXISTS schema_migrations (
                     version    INTEGER PRIMARY KEY,
                     name       TEXT NOT NULL,
+                    checksum   TEXT NOT NULL DEFAULT '',
                     applied_at TEXT NOT NULL
                 )
                 """.trimIndent(),
@@ -50,19 +63,19 @@ class MigrationRunner(private val dataSource: DataSource) {
         }
     }
 
-    private fun appliedVersions(connection: Connection): Set<Int> {
+    private fun appliedChecksums(connection: Connection): Map<Int, String> {
         connection.createStatement().use { statement ->
-            statement.executeQuery("SELECT version FROM schema_migrations").use { resultSet ->
-                val versions = mutableSetOf<Int>()
+            statement.executeQuery("SELECT version, checksum FROM schema_migrations").use { resultSet ->
+                val checksums = mutableMapOf<Int, String>()
                 while (resultSet.next()) {
-                    versions += resultSet.getInt("version")
+                    checksums[resultSet.getInt("version")] = resultSet.getString("checksum")
                 }
-                return versions
+                return checksums
             }
         }
     }
 
-    private fun applyMigration(connection: Connection, migration: Migration) {
+    private fun applyMigration(connection: Connection, migration: Migration, checksum: String) {
         logger.info("Applying migration V{}: {}", migration.version, migration.name)
         val previousAutoCommit = connection.autoCommit
         connection.autoCommit = false
@@ -77,11 +90,12 @@ class MigrationRunner(private val dataSource: DataSource) {
                     .forEach { statement.execute(it) }
             }
             connection.prepareStatement(
-                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+                "INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)",
             ).use { statement ->
                 statement.setInt(1, migration.version)
                 statement.setString(2, migration.name)
-                statement.setString(3, java.time.Instant.now().toString())
+                statement.setString(3, checksum)
+                statement.setString(4, java.time.Instant.now().toString())
                 statement.executeUpdate()
             }
             connection.commit()
@@ -91,5 +105,10 @@ class MigrationRunner(private val dataSource: DataSource) {
         } finally {
             connection.autoCommit = previousAutoCommit
         }
+    }
+
+    private fun checksumOf(sql: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(sql.toByteArray(Charsets.UTF_8))
+        return digest.joinToString(separator = "") { "%02x".format(it) }
     }
 }

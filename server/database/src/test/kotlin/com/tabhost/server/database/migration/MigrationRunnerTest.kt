@@ -8,6 +8,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class MigrationRunnerTest {
@@ -61,5 +62,18 @@ class MigrationRunnerTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `detects drift when an already-applied migration's content changes`() {
+        val original = Migration(version = 1, name = "init_schema_info", sql = "CREATE TABLE schema_info (key TEXT PRIMARY KEY, value TEXT)")
+        MigrationRunner(dataSource).migrate(listOf(original))
+
+        val tampered = original.copy(sql = original.sql + "; -- someone edited this after it ran")
+
+        val error = assertFailsWith<IllegalStateException> {
+            MigrationRunner(dataSource).migrate(listOf(tampered))
+        }
+        assertTrue(error.message!!.contains("changed since it was applied"))
     }
 }

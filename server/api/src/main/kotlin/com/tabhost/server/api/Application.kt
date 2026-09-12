@@ -1,6 +1,10 @@
 package com.tabhost.server.api
 
+import com.tabhost.server.api.plugins.AUTH_RATE_LIMIT
+import com.tabhost.server.api.plugins.configureCallLogging
 import com.tabhost.server.api.plugins.configureErrorHandling
+import com.tabhost.server.api.plugins.configureRateLimiting
+import com.tabhost.server.api.plugins.configureRequestLimits
 import com.tabhost.server.api.plugins.configureSerialization
 import com.tabhost.server.api.routes.apiV1Routes
 import com.tabhost.server.api.routes.authRoutes
@@ -27,6 +31,7 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.plugins.ratelimit.rateLimit
 import io.ktor.server.routing.routing
 import java.util.concurrent.CountDownLatch
 import javax.sql.DataSource
@@ -36,6 +41,19 @@ import org.slf4j.LoggerFactory
 
 private val logger = LoggerFactory.getLogger("Application")
 
+/** Everything a caller needs to shut the running server down cleanly. */
+class ServerHandle internal constructor(
+    private val engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>,
+    private val dataSource: DataSource,
+) {
+    fun stop() {
+        engine.stop(1000, 2000)
+        // Important now that WAL mode is on: a clean connection close lets SQLite checkpoint
+        // the -wal file back into the main database file instead of leaving that for next boot.
+        (dataSource as? AutoCloseable)?.close()
+    }
+}
+
 /**
  * Plain JVM entry point: runs the server as a standalone process (Mini PC, Linux, a VPS).
  * A future Android host does NOT call this `main` — it links this module as a library
@@ -44,14 +62,16 @@ private val logger = LoggerFactory.getLogger("Application")
  */
 fun main() {
     val config = AppConfig.load()
-    val engine = startServer(config)
+    val handle = startServer(config)
 
     // Ktor's CIO engine runs its workers on daemon threads, so the JVM would otherwise exit
     // the instant main() returns. Block the main thread until a shutdown signal arrives.
     val shutdownLatch = CountDownLatch(1)
     Runtime.getRuntime().addShutdownHook(
         Thread {
-            engine.stop(1000, 2000)
+            logger.info("Shutdown signal received, stopping gracefully")
+            handle.stop()
+            logger.info("SERVER STOPPED")
             shutdownLatch.countDown()
         },
     )
@@ -59,12 +79,14 @@ fun main() {
 }
 
 /** Builds the database, runs pending migrations, and starts the Ktor engine (non-blocking). */
-fun startServer(config: AppConfig): EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration> {
-    logger.info("Starting tab-host server on {}:{}", config.serverHost, config.serverPort)
+fun startServer(config: AppConfig): ServerHandle {
+    logger.info("Starting {} on {}:{}", config.serverName, config.serverHost, config.serverPort)
     validateProductionSafety(config)
 
+    // 1. Database check + 2. Migration check (daily startup checklist, steps 1-2)
     val dataSource = DataSourceFactory.create(config)
     MigrationRunner(dataSource).migrate(DatabaseMigrations.all() + IdentityMigrations.all())
+    logger.info("DATABASE_CONNECTED")
 
     val database = DatabaseFactory.connect(dataSource)
     val users = ExposedUserRepository(database)
@@ -75,11 +97,12 @@ fun startServer(config: AppConfig): EmbeddedServer<CIOApplicationEngine, CIOAppl
         module(dataSource, database, config, users, rbac)
     }
     engine.start(wait = false)
-    return engine
+    logger.info("SERVER_STARTED")
+    return ServerHandle(engine, dataSource)
 }
 
 /** Fails fast rather than serving traffic with defaults nobody meant to keep. */
-private fun validateProductionSafety(config: AppConfig) {
+internal fun validateProductionSafety(config: AppConfig) {
     if (!config.isProduction) return
 
     val insecureDefaults = buildList {
@@ -106,10 +129,16 @@ fun Application.module(
 
     configureSerialization()
     configureErrorHandling()
+    configureCallLogging()
+    configureRequestLimits(config.maxRequestBodyBytes)
+    configureRateLimiting(config.authRateLimitPerMinute)
+
     routing {
-        healthRoutes(dataSource)
+        healthRoutes(dataSource, config)
         apiV1Routes()
-        authRoutes(authService)
+        rateLimit(AUTH_RATE_LIMIT) {
+            authRoutes(authService)
+        }
         userRoutes(users, rbac, jwtService)
         roleRoutes(rbac, jwtService)
     }

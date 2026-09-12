@@ -109,7 +109,7 @@ class AuthService(
         val accessTokenExpiresAt = now.plus(config.tokenExpirationMinutes, ChronoUnit.MINUTES)
 
         val rawRefreshToken = RefreshTokenCrypto.generateRawToken()
-        val refreshTokenExpiresAt = now.plus(REFRESH_TOKEN_VALIDITY_DAYS, ChronoUnit.DAYS)
+        val refreshTokenExpiresAt = now.plus(config.refreshTokenValidityDays, ChronoUnit.DAYS)
         refreshTokens.insert(
             RefreshToken(
                 id = Ids.newId(),
@@ -142,8 +142,4 @@ class AuthService(
 
     private fun accountDisabled() =
         AppException.Unauthorized(code = "ACCOUNT_DISABLED", message = "This account has been disabled")
-
-    companion object {
-        private const val REFRESH_TOKEN_VALIDITY_DAYS = 30L
-    }
 }

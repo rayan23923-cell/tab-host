@@ -12,6 +12,8 @@ class AppExceptionTest {
         assertEquals(409, AppException.Conflict("DUPLICATE", "no").httpStatusCode)
         assertEquals(401, AppException.Unauthorized().httpStatusCode)
         assertEquals(403, AppException.Forbidden().httpStatusCode)
+        assertEquals(413, AppException.PayloadTooLarge().httpStatusCode)
+        assertEquals(429, AppException.TooManyRequests().httpStatusCode)
         assertEquals(500, AppException.Internal().httpStatusCode)
     }
 

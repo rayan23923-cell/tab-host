@@ -29,6 +29,12 @@ sealed class AppException(
     class Forbidden(code: String = "FORBIDDEN", message: String = "You do not have permission to do this") :
         AppException(code, message, 403)
 
+    class PayloadTooLarge(code: String = "PAYLOAD_TOO_LARGE", message: String = "Request body is too large") :
+        AppException(code, message, 413)
+
+    class TooManyRequests(code: String = "TOO_MANY_REQUESTS", message: String = "Too many requests, please slow down") :
+        AppException(code, message, 429)
+
     class Internal(code: String = "INTERNAL_ERROR", message: String = "Internal server error") :
         AppException(code, message, 500)
 }

@@ -26,8 +26,10 @@ object TestSupport {
         return file
     }
 
-    fun ApplicationTestBuilder.installTestApp(dbFile: File): AppConfig {
-        val config = AppConfig.load(env = { key -> if (key == "DATABASE_PATH") dbFile.absolutePath else null })
+    fun ApplicationTestBuilder.installTestApp(dbFile: File, extraEnv: Map<String, String> = emptyMap()): AppConfig {
+        val config = AppConfig.load(
+            env = { key -> if (key == "DATABASE_PATH") dbFile.absolutePath else extraEnv[key] },
+        )
         val dataSource = DataSourceFactory.create(config)
         MigrationRunner(dataSource).migrate(DatabaseMigrations.all() + IdentityMigrations.all())
 
