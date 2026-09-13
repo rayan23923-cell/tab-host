@@ -11,22 +11,45 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.clinichost.app.service.BackupManager
+import com.clinichost.app.service.BackupWorker
 import com.clinichost.app.service.ClinicHostForegroundService
+import com.clinichost.app.service.DeviceStatus
+import com.clinichost.app.service.DeviceStatus.freeGbText
+import com.clinichost.app.service.DeviceStatus.totalGbText
+import com.clinichost.app.service.DeviceStatus.usedGbText
+import com.clinichost.app.service.HotspotManager
+import com.clinichost.app.service.HotspotState
 import com.clinichost.app.service.ServerSettingsStore
 import com.clinichost.app.service.ServerStatus
+import com.clinichost.app.service.SmsResult
+import com.clinichost.app.service.SmsReminderSender
+import com.clinicsystem.core.monitoring.ConnectedClientsTracker
+import java.text.DateFormat
+import java.time.Duration
+import java.time.Instant
+import java.util.Date
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var settings: ServerSettingsStore
+    private var pendingSms: Pair<String, String>? = null
+    private var smsResult by mutableStateOf<SmsResult?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,10 +60,49 @@ class MainActivity : ComponentActivity() {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
+        val locationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) HotspotManager.start(this)
+        }
+
+        val smsPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val (phone, message) = pendingSms ?: return@registerForActivityResult
+            pendingSms = null
+            smsResult = if (granted) {
+                SmsReminderSender.send(this, phone, message)
+            } else {
+                SmsResult.Failed("SEND_SMS permission was denied")
+            }
+        }
+
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    ClinicHostScreen(settings = settings, onRequestBatteryExemption = ::requestBatteryOptimizationExemption)
+                    ClinicHostScreen(
+                        settings = settings,
+                        onRequestBatteryExemption = ::requestBatteryOptimizationExemption,
+                        onStartHotspot = {
+                            if (androidx.core.content.ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                                android.content.pm.PackageManager.PERMISSION_GRANTED
+                            ) {
+                                HotspotManager.start(this)
+                            } else {
+                                locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                            }
+                        },
+                        onStopHotspot = HotspotManager::stop,
+                        smsResult = smsResult,
+                        onSendTestSms = { phone, message ->
+                            smsResult = null
+                            if (androidx.core.content.ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) ==
+                                android.content.pm.PackageManager.PERMISSION_GRANTED
+                            ) {
+                                smsResult = SmsReminderSender.send(this, phone, message)
+                            } else {
+                                pendingSms = phone to message
+                                smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -56,10 +118,70 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ClinicHostScreen(settings: ServerSettingsStore, onRequestBatteryExemption: () -> Unit) {
+private fun ClinicHostScreen(
+    settings: ServerSettingsStore,
+    onRequestBatteryExemption: () -> Unit,
+    onStartHotspot: () -> Unit,
+    onStopHotspot: () -> Unit,
+    smsResult: SmsResult?,
+    onSendTestSms: (phone: String, message: String) -> Unit,
+) {
     val status by ClinicHostForegroundService.statusFlow.collectAsState()
+    val hotspotStatus by HotspotManager.statusFlow.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val smsAvailable = remember { SmsReminderSender.isAvailable(context) }
+    var simpleMode by remember { mutableStateOf(settings.simpleMode) }
 
+    LaunchedEffect(hotspotStatus) {
+        if (hotspotStatus is HotspotState.On) ClinicHostForegroundService.refreshLanAddresses()
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            AssistChip(
+                onClick = {
+                    simpleMode = !simpleMode
+                    settings.simpleMode = simpleMode
+                },
+                label = { Text(if (simpleMode) "الوضع: بسيط ↔ متقدم" else "Mode: advanced ↔ simple") },
+            )
+        }
+        if (simpleMode) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                SimpleDashboard(status = status, settings = settings)
+            }
+        } else {
+            AdvancedDashboard(
+                status = status,
+                hotspotStatus = hotspotStatus,
+                settings = settings,
+                smsAvailable = smsAvailable,
+                smsResult = smsResult,
+                onSendTestSms = onSendTestSms,
+                onStartHotspot = onStartHotspot,
+                onStopHotspot = onStopHotspot,
+                onRequestBatteryExemption = onRequestBatteryExemption,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AdvancedDashboard(
+    status: ServerStatus,
+    hotspotStatus: HotspotState,
+    settings: ServerSettingsStore,
+    smsAvailable: Boolean,
+    smsResult: SmsResult?,
+    onSendTestSms: (phone: String, message: String) -> Unit,
+    onStartHotspot: () -> Unit,
+    onStopHotspot: () -> Unit,
+    onRequestBatteryExemption: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var port by remember { mutableStateOf(settings.port.toString()) }
     var adminEmail by remember { mutableStateOf(settings.adminEmail) }
     var autoStart by remember { mutableStateOf(settings.autoStartOnBoot) }
@@ -78,6 +200,8 @@ private fun ClinicHostScreen(settings: ServerSettingsStore, onRequestBatteryExem
             style = MaterialTheme.typography.bodyMedium,
         )
 
+        DeviceStatusCard()
+
         StatusCard(status)
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -89,6 +213,70 @@ private fun ClinicHostScreen(settings: ServerSettingsStore, onRequestBatteryExem
                 onClick = { ClinicHostForegroundService.stop(context) },
                 enabled = status is ServerStatus.Running || status is ServerStatus.Starting,
             ) { Text("Stop server") }
+        }
+
+        HorizontalDivider()
+
+        Text("Local hotspot", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "No Wi-Fi network to join? Start a local-only hotspot so other devices can still " +
+                "reach this server directly — it doesn't share this device's internet, only lets " +
+                "devices talk to each other on this one.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        HotspotSection(hotspotStatus = hotspotStatus, onStart = onStartHotspot, onStop = onStopHotspot)
+
+        HorizontalDivider()
+
+        Text("SMS reminders", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        if (smsAvailable) {
+            Text(
+                "This device has cellular hardware. Send a test message to confirm it can " +
+                    "actually reach a SIM before wiring this into real reminders.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            SmsTestSection(result = smsResult, onSend = onSendTestSms)
+        } else {
+            Text(
+                "This device has no cellular radio (Wi-Fi-only hardware), so it can't send SMS " +
+                    "itself. This needs a SIM-capable device to work at all.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
+        HorizontalDivider()
+
+        Text("Backup & restore", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            if (status is ServerStatus.Stopped) {
+                "Saves the database and any uploaded patient files into one file you can copy " +
+                    "off this device. Losing this tablet without a backup means losing all clinic data."
+            } else {
+                "Stop the server first — backing up or restoring while it's running could copy a " +
+                    "half-written file."
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
+        BackupSection(enabled = status is ServerStatus.Stopped)
+
+        var autoBackup by remember { mutableStateOf(settings.autoBackupEnabled) }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Automatic daily backup")
+                Text(
+                    "Briefly stops the server once a day to back up safely, then restarts it. " +
+                        "Keeps the 7 most recent automatic backups.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Switch(
+                checked = autoBackup,
+                onCheckedChange = { checked ->
+                    autoBackup = checked
+                    settings.autoBackupEnabled = checked
+                    if (checked) BackupWorker.schedule(context) else BackupWorker.cancel(context)
+                },
+            )
         }
 
         HorizontalDivider()
@@ -156,6 +344,369 @@ private fun ClinicHostScreen(settings: ServerSettingsStore, onRequestBatteryExem
     }
 }
 
+/**
+ * The doctor-facing dashboard: what's actually running, whether it's backed up, and how to
+ * connect a new device — no ports, no JDBC, no hotspot jargon. Every number here is real data
+ * (server status, device storage/battery, backup history, recent request IPs), not a mockup
+ * placeholder; there's deliberately no "connected devices by type" chart since the server has no
+ * way to know if a client is a phone or a tablet, only that some IP made a request recently.
+ */
+@Composable
+private fun SimpleDashboard(status: ServerStatus, settings: ServerSettingsStore) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var storage by remember { mutableStateOf(DeviceStatus.storage()) }
+    var battery by remember { mutableStateOf(DeviceStatus.battery(context)) }
+    var connectedDevices by remember { mutableIntStateOf(0) }
+    var now by remember { mutableStateOf(Instant.now()) }
+    var backups by remember { mutableStateOf(BackupManager.listBackups(context)) }
+    var autoBackup by remember { mutableStateOf(settings.autoBackupEnabled) }
+    var autoStart by remember { mutableStateOf(settings.autoStartOnBoot) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            storage = DeviceStatus.storage()
+            battery = DeviceStatus.battery(context)
+            connectedDevices = ConnectedClientsTracker.countSeenWithin(Duration.ofMinutes(10))
+            now = Instant.now()
+            backups = BackupManager.listBackups(context)
+            kotlinx.coroutines.delay(5_000)
+        }
+    }
+
+    val lastBackupText = backups.maxByOrNull { it.lastModified() }?.let {
+        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it.lastModified()))
+    } ?: "لا توجد نسخة بعد"
+
+    val (statusLabel, statusColor) = when (status) {
+        is ServerStatus.Running -> "الخادم يعمل" to MaterialTheme.colorScheme.primary
+        is ServerStatus.Starting -> "جارٍ التشغيل…" to MaterialTheme.colorScheme.tertiary
+        is ServerStatus.Stopped -> "الخادم متوقف" to MaterialTheme.colorScheme.onSurfaceVariant
+        is ServerStatus.Failed -> "حدث خطأ" to MaterialTheme.colorScheme.error
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("لوحة تحكم العيادة", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(statusLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = statusColor)
+                    if (status is ServerStatus.Failed) {
+                        Text(status.message, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text("$connectedDevices جهاز استخدم النظام في آخر 10 دقائق", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (status is ServerStatus.Running || status is ServerStatus.Starting) {
+                    OutlinedButton(onClick = { ClinicHostForegroundService.stop(context) }) { Text("إيقاف الخادم") }
+                } else {
+                    Button(onClick = { ClinicHostForegroundService.start(context) }) { Text("تشغيل الخادم") }
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            SimpleMetricCard(
+                modifier = Modifier.weight(1f),
+                label = "مدة التشغيل",
+                value = if (status is ServerStatus.Running) formatUptime(Duration.between(status.startedAt, now)) else "—",
+            )
+            SimpleMetricCard(modifier = Modifier.weight(1f), label = "آخر نسخة احتياطية", value = lastBackupText)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            SimpleMetricCard(modifier = Modifier.weight(1f), label = "البطارية", value = "${battery.percent}%")
+            SimpleMetricCard(modifier = Modifier.weight(1f), label = "المساحة الحرة", value = storage.freeGbText())
+        }
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("مساحة التخزين", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.align(Alignment.Start))
+                StorageGauge(usedPercent = storage.usedPercent)
+                Text(
+                    "${storage.freeGbText()} متاحة من ${storage.totalGbText()}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        if (status is ServerStatus.Running && status.lanAddresses.isNotEmpty()) {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    QrCode(content = "http://${status.lanAddresses.first()}:${status.port}", sizeDp = 96)
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column {
+                        Text("ربط جهاز جديد", fontWeight = FontWeight.Bold)
+                        Text(
+                            "افتح تطبيق العيادة على أي هاتف واطلب منه مسح هذا الرمز — لا حاجة لكتابة أي عنوان",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("الأتمتة", fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("نسخ احتياطي تلقائي يوميًا")
+                        Text("يحفظ بيانات العيادة كل يوم دون تدخل منك", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(
+                        checked = autoBackup,
+                        onCheckedChange = { checked ->
+                            autoBackup = checked
+                            settings.autoBackupEnabled = checked
+                            if (checked) BackupWorker.schedule(context) else BackupWorker.cancel(context)
+                        },
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("تشغيل تلقائي عند فتح الجهاز")
+                        Text("لا حاجة للدخول إلى التطبيق كل صباح", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = autoStart, onCheckedChange = { autoStart = it; settings.autoStartOnBoot = it })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimpleMetricCard(label: String, value: String, modifier: Modifier = Modifier) {
+    ElevatedCard(modifier = modifier) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(label, style = MaterialTheme.typography.bodySmall)
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun StorageGauge(usedPercent: Int, sizeDp: Int = 120) {
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val valueColor = MaterialTheme.colorScheme.primary
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(sizeDp.dp)) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeWidth = size.minDimension * 0.14f
+            drawArc(
+                color = trackColor,
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+            )
+            drawArc(
+                color = valueColor,
+                startAngle = -90f,
+                sweepAngle = 360f * usedPercent.coerceIn(0, 100) / 100f,
+                useCenter = false,
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("$usedPercent%", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("مستخدمة", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+private fun formatUptime(duration: Duration): String {
+    val hours = duration.toHours()
+    val minutes = duration.toMinutesPart()
+    return if (hours > 0) "$hours س $minutes د" else "$minutes د"
+}
+
+@Composable
+private fun HotspotSection(hotspotStatus: HotspotState, onStart: () -> Unit, onStop: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = onStart, enabled = hotspotStatus is HotspotState.Off || hotspotStatus is HotspotState.Failed) {
+                Text("Start local hotspot")
+            }
+            OutlinedButton(onClick = onStop, enabled = hotspotStatus is HotspotState.On || hotspotStatus is HotspotState.Starting) {
+                Text("Stop hotspot")
+            }
+        }
+        when (hotspotStatus) {
+            is HotspotState.Starting -> Text("Starting…", style = MaterialTheme.typography.bodyMedium)
+            is HotspotState.On -> {
+                Text("Network: ${hotspotStatus.ssid}", fontWeight = FontWeight.Bold)
+                Text("Password: ${hotspotStatus.password}", fontWeight = FontWeight.Bold)
+                Text(
+                    "Scan with any camera to join this Wi-Fi network directly:",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                QrCode(content = "WIFI:T:WPA;S:${hotspotStatus.ssid};P:${hotspotStatus.password};;", sizeDp = 160)
+            }
+            is HotspotState.Failed -> Text(
+                "Could not start hotspot: ${hotspotStatus.reason}",
+                color = MaterialTheme.colorScheme.error,
+            )
+            is HotspotState.Off -> {}
+        }
+    }
+}
+
+@Composable
+private fun SmsTestSection(result: SmsResult?, onSend: (phone: String, message: String) -> Unit) {
+    var phone by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("This is a test reminder from Clinic Host.") }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it },
+            label = { Text("Phone number (with country code)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = message,
+            onValueChange = { message = it },
+            label = { Text("Message") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(onClick = { onSend(phone, message) }, enabled = phone.isNotBlank() && message.isNotBlank()) {
+            Text("Send test SMS")
+        }
+        when (result) {
+            is SmsResult.Sent -> Text(
+                "Handed to the radio successfully. Delivery still depends on carrier/SIM status.",
+                color = MaterialTheme.colorScheme.primary,
+            )
+            is SmsResult.Failed -> Text("Failed: ${result.reason}", color = MaterialTheme.colorScheme.error)
+            null -> {}
+        }
+    }
+}
+
+@Composable
+private fun BackupSection(enabled: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var backups by remember { mutableStateOf(BackupManager.listBackups(context)) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var isBusy by remember { mutableStateOf(false) }
+    var confirmingRestore by remember { mutableStateOf<java.io.File?>(null) }
+
+    fun refresh() { backups = BackupManager.listBackups(context) }
+
+    confirmingRestore?.let { file ->
+        AlertDialog(
+            onDismissRequest = { confirmingRestore = null },
+            title = { Text("Replace current data?") },
+            text = { Text("Restoring \"${file.name}\" overwrites the current database and uploaded files. This can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingRestore = null
+                    isBusy = true
+                    message = null
+                    BackupManager.restore(context, file).fold(
+                        onSuccess = { message = "Restored from ${file.name}. Start the server to use it." },
+                        onFailure = { e -> message = "Restore failed: ${e.message}" },
+                    )
+                    isBusy = false
+                }) { Text("Restore") }
+            },
+            dismissButton = { TextButton(onClick = { confirmingRestore = null }) { Text("Cancel") } },
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            enabled = enabled && !isBusy,
+            onClick = {
+                isBusy = true
+                message = null
+                BackupManager.backup(context).fold(
+                    onSuccess = { file -> message = "Backup saved: ${file.name}" },
+                    onFailure = { e -> message = "Backup failed: ${e.message}" },
+                )
+                refresh()
+                isBusy = false
+            },
+        ) { Text("Backup now") }
+
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+
+        if (backups.isEmpty()) {
+            Text("No backups yet.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text("Existing backups:", fontWeight = FontWeight.Bold)
+            backups.forEach { file ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(file.name, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "${DateFormat.getDateTimeInstance().format(Date(file.lastModified()))} · ${file.length() / 1024} KB",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    TextButton(
+                        enabled = enabled && !isBusy,
+                        onClick = { confirmingRestore = file },
+                    ) { Text("Restore") }
+                    TextButton(
+                        enabled = !isBusy,
+                        onClick = {
+                            BackupManager.delete(file)
+                            refresh()
+                        },
+                    ) { Text("Delete") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceStatusCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var storage by remember { mutableStateOf(DeviceStatus.storage()) }
+    var battery by remember { mutableStateOf(DeviceStatus.battery(context)) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            storage = DeviceStatus.storage()
+            battery = DeviceStatus.battery(context)
+            kotlinx.coroutines.delay(5_000)
+        }
+    }
+
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Device status", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            with(DeviceStatus) {
+                Text(
+                    "Storage: ${storage.usedGbText()} used of ${storage.totalGbText()} " +
+                        "(${storage.usedPercent}%) — ${storage.freeGbText()} free",
+                )
+            }
+            val chargingText = when {
+                battery.isCharging && battery.source != null -> "Charging (${battery.source})"
+                battery.isCharging -> "Charging"
+                else -> "Not charging"
+            }
+            Text("Battery: ${battery.percent}% — $chargingText")
+        }
+    }
+}
+
 @Composable
 private fun StatusCard(status: ServerStatus) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -168,9 +719,16 @@ private fun StatusCard(status: ServerStatus) {
                     if (status.lanAddresses.isEmpty()) {
                         Text("Connect to Wi-Fi to make this reachable from other devices.")
                     } else {
+                        val primaryUrl = "http://${status.lanAddresses.first()}:${status.port}"
                         status.lanAddresses.forEach { address ->
                             Text("http://$address:${status.port}", fontWeight = FontWeight.Bold)
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            "Scan in the clinic-app settings screen to connect instantly:",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        QrCode(content = primaryUrl)
                     }
                 }
                 is ServerStatus.Failed -> {
