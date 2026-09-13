@@ -1,14 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 import '../providers/permission_provider.dart';
 import '../providers/queue_provider.dart';
 import '../screens/login_screen.dart';
-import '../screens/dashboard_screen.dart';
 import '../services/auth_service.dart';
 import '../screens/main_shell.dart';
-import '../screens/super_admin_dashboard.dart';
-import 'health_beauty_loading.dart';
 
 class AuthWrapper extends StatefulWidget {
   const AuthWrapper({super.key});
@@ -96,14 +92,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
     debugPrint('AZO: AuthWrapper currentUser: ${currentUser?.id}');
     
     if (currentUser != null) {
-      debugPrint('AZO: AuthWrapper user found, checking super admin status...');
-      // Check if user is super admin
-      if (currentUser.isSuperAdmin && context.watch<PermissionProvider>().controlledClinic == null) {
-        debugPrint('AZO: AuthWrapper returning SuperAdminDashboard');
-        return const SuperAdminDashboard();
-      }
-      
-      // Regular users or super admins "controlling" a clinic go to main shell
+      // This app is a single clinic/center's own app — logging in always goes straight into
+      // that clinic (MainShell), never a multi-clinic picker, regardless of isSuperAdmin.
       debugPrint('AZO: AuthWrapper returning MainShell');
       return const MainShell();
     }

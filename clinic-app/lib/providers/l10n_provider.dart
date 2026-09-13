@@ -1373,6 +1373,19 @@ class L10nProvider with ChangeNotifier {
         'or_divider': 'أو',
         'username_email': 'اسم المستخدم أو البريد الإلكتروني',
         'remove_session': 'إزالة من هذا الجهاز',
+        'find_server': 'البحث عن الخادم',
+        'searching_for_server': 'جاري البحث عن الخادم على الشبكة...',
+        'servers_found': 'الأجهزة الموجودة',
+        'no_servers_found': 'لم يتم العثور على خادم على هذه الشبكة',
+        'no_servers_found_hint': 'تأكد أن هذا الجهاز متصل بنفس شبكة واي فاي التي يعمل عليها خادم العيادة',
+        'scan_qr_instead': 'مسح رمز QR بدلاً من ذلك',
+        'enter_address_manually': 'إدخال العنوان يدويًا',
+        'server_address': 'عنوان الخادم',
+        'server_address_hint': 'مثال: 192.168.1.10:8080',
+        'current_server': 'الخادم الحالي',
+        'rescan': 'إعادة البحث',
+        'use_this_server': 'استخدام هذا الخادم',
+        'invalid_server_address': 'عنوان الخادم غير صالح',
       };
 
     } else {
@@ -2167,6 +2180,19 @@ class L10nProvider with ChangeNotifier {
         'or_divider': 'OR',
         'username_email': 'Username or Email',
         'remove_session': 'Remove from this device',
+        'find_server': 'Find server',
+        'searching_for_server': 'Searching for a server on the network...',
+        'servers_found': 'Servers found',
+        'no_servers_found': 'No server found on this network',
+        'no_servers_found_hint': 'Make sure this device is on the same Wi-Fi network as the clinic server',
+        'scan_qr_instead': 'Scan QR code instead',
+        'enter_address_manually': 'Enter address manually',
+        'server_address': 'Server address',
+        'server_address_hint': 'e.g. 192.168.1.10:8080',
+        'current_server': 'Current server',
+        'rescan': 'Rescan',
+        'use_this_server': 'Use this server',
+        'invalid_server_address': 'Invalid server address',
       };
     }
   }
