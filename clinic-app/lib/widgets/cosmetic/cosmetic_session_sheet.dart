@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../models/cosmetic_service.dart';
 import '../../models/drawing_stroke.dart';
 import '../../providers/cosmetic_provider.dart';
+import '../../services/clinic_system_api_service.dart';
 import 'face_map_widget.dart';
 import 'anatomy_map_widget.dart';
 import 'cosmetic_settings_widgets.dart';
@@ -13,6 +14,16 @@ import 'dart:io';
 import 'package:image_picker/image_picker.dart';
 import '../../screens/image_comparison_screen.dart';
 import '../qr_scanner_dialog.dart';
+
+/// Renders a before/after photo whether [path] is still only on local device storage or has
+/// been uploaded to clinic-system — mirrors `_patientFileImage` in patient_details_screen.dart.
+Widget _sessionImage(String path, {double? width, double? height, BoxFit? fit}) {
+  if (ClinicSystemApiService.isRemoteFileRef(path)) {
+    final api = ClinicSystemApiService();
+    return Image.network(api.absoluteFileUrl(path), width: width, height: height, fit: fit, headers: api.fileAuthHeaders);
+  }
+  return Image.file(File(path), width: width, height: height, fit: fit);
+}
 
 class CosmeticSessionSheet extends StatefulWidget {
   final CosmeticServiceType type;
@@ -703,12 +714,7 @@ class _CosmeticSessionSheetState extends State<CosmeticSessionSheet> {
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(8),
-                      child: Image.file(
-                        File(images[index]),
-                        width: 100,
-                        height: 100,
-                        fit: BoxFit.cover,
-                      ),
+                      child: _sessionImage(images[index], width: 100, height: 100, fit: BoxFit.cover),
                     ),
                     Positioned(
                       top: 4,
@@ -749,7 +755,7 @@ class _CosmeticSessionSheetState extends State<CosmeticSessionSheet> {
     return iqd.toStringAsFixed(0);
   }
 
-  void _saveSession() {
+  Future<void> _saveSession() async {
     final l10n = Provider.of<L10nProvider>(context, listen: false);
     if (!_formKey.currentState!.validate()) return;
     
@@ -853,11 +859,21 @@ class _CosmeticSessionSheetState extends State<CosmeticSessionSheet> {
     }
     
     if (widget.existingSession != null) {
-      session = _reconstructWithOldId(session, widget.existingSession!.id);
+      session = _reconstructSession(session, id: widget.existingSession!.id);
+    }
+
+    // Any freshly-picked before/after photo is still a local device path — upload it now that
+    // the session's final id is settled, so it's visible from other devices too.
+    final uploadedBefore = await _uploadPickedImages(session.id, 'before', session.beforeImagePaths);
+    final uploadedAfter = await _uploadPickedImages(session.id, 'after', session.afterImagePaths);
+    session = _reconstructSession(session, beforeImagePaths: uploadedBefore, afterImagePaths: uploadedAfter);
+    if (!mounted) return;
+
+    if (widget.existingSession != null) {
       widget.provider.updateSession(session);
     } else {
       widget.provider.addSession(session);
-      
+
       // Auto-create Cost record for new sessions
       if (priceUSD > 0) {
         context.read<CostProvider>().addCost(Cost(
@@ -874,7 +890,7 @@ class _CosmeticSessionSheetState extends State<CosmeticSessionSheet> {
         ));
       }
     }
-    
+
     Navigator.pop(context);
     
     ScaffoldMessenger.of(context).showSnackBar(
@@ -885,45 +901,74 @@ class _CosmeticSessionSheetState extends State<CosmeticSessionSheet> {
     );
   }
 
-  CosmeticSession _reconstructWithOldId(CosmeticSession s, String id) {
+  /// Rebuilds [s] as the same concrete subtype with [id]/[beforeImagePaths]/[afterImagePaths]
+  /// swapped in where given (every other field carried over unchanged) — used both to restore
+  /// an edited session's original id, and to promote just-uploaded images' local paths to their
+  /// server URLs once `uploadSessionImage` returns (see `_uploadPickedImages`).
+  CosmeticSession _reconstructSession(
+    CosmeticSession s, {
+    String? id,
+    List<String>? beforeImagePaths,
+    List<String>? afterImagePaths,
+  }) {
+    final newId = id ?? s.id;
+    final before = beforeImagePaths ?? s.beforeImagePaths;
+    final after = afterImagePaths ?? s.afterImagePaths;
     if (s is LaserSession) {
       return LaserSession(
-        id: id, patientId: s.patientId, date: s.date, priceIQD: s.priceIQD, priceUSD: s.priceUSD, 
-        doctorId: s.doctorId, notes: s.notes, area: s.area, machine: s.machine, fluence: s.fluence, 
+        id: newId, patientId: s.patientId, date: s.date, priceIQD: s.priceIQD, priceUSD: s.priceUSD,
+        doctorId: s.doctorId, notes: s.notes, area: s.area, machine: s.machine, fluence: s.fluence,
         pulseDuration: s.pulseDuration, spotSize: s.spotSize,
-        pulseType: s.pulseType, isPackageSession: s.isPackageSession, 
+        pulseType: s.pulseType, isPackageSession: s.isPackageSession,
         maxStrokes: s.maxStrokes, deviceSettings: s.deviceSettings,
         room: s.room, wavelength: s.wavelength,
         anatomyDrawing: s.anatomyDrawing, injectionPoints: s.injectionPoints,
         visits: s.visits, paidIQD: s.paidIQD, paidUSD: s.paidUSD,
-        beforeImagePaths: s.beforeImagePaths, afterImagePaths: s.afterImagePaths,
+        beforeImagePaths: before, afterImagePaths: after,
       );
     } else if (s is BotoxSession) {
       return BotoxSession(
-        id: id, patientId: s.patientId, date: s.date, priceIQD: s.priceIQD, priceUSD: s.priceUSD, 
-        doctorId: s.doctorId, notes: s.notes, brand: s.brand, areas: s.areas, 
-        isRetouch: s.isRetouch, originalSessionId: s.originalSessionId, anatomyDrawing: s.anatomyDrawing, 
+        id: newId, patientId: s.patientId, date: s.date, priceIQD: s.priceIQD, priceUSD: s.priceUSD,
+        doctorId: s.doctorId, notes: s.notes, brand: s.brand, areas: s.areas,
+        isRetouch: s.isRetouch, originalSessionId: s.originalSessionId, anatomyDrawing: s.anatomyDrawing,
         visits: s.visits, paidIQD: s.paidIQD, paidUSD: s.paidUSD,
-        beforeImagePaths: s.beforeImagePaths, afterImagePaths: s.afterImagePaths,
+        beforeImagePaths: before, afterImagePaths: after,
       );
     } else if (s is FillerSession) {
       return FillerSession(
-        id: id, patientId: s.patientId, date: s.date, priceIQD: s.priceIQD, priceUSD: s.priceUSD, 
-        doctorId: s.doctorId, notes: s.notes, volume: s.volume, batchNumber: s.batchNumber, 
-        injectionPoints: s.injectionPoints, brand: s.brand, anatomyDrawing: s.anatomyDrawing, 
+        id: newId, patientId: s.patientId, date: s.date, priceIQD: s.priceIQD, priceUSD: s.priceUSD,
+        doctorId: s.doctorId, notes: s.notes, volume: s.volume, batchNumber: s.batchNumber,
+        injectionPoints: s.injectionPoints, brand: s.brand, anatomyDrawing: s.anatomyDrawing,
         visits: s.visits, paidIQD: s.paidIQD, paidUSD: s.paidUSD,
-        beforeImagePaths: s.beforeImagePaths, afterImagePaths: s.afterImagePaths,
+        beforeImagePaths: before, afterImagePaths: after,
       );
     } else {
       return SkinCareSession(
-        id: id, patientId: s.patientId, date: s.date, priceIQD: s.priceIQD, priceUSD: s.priceUSD, 
-        doctorId: s.doctorId, notes: s.notes, treatmentType: (s as SkinCareSession).treatmentType, 
-        cocktail: s.cocktail, isPackageSession: s.isPackageSession, 
+        id: newId, patientId: s.patientId, date: s.date, priceIQD: s.priceIQD, priceUSD: s.priceUSD,
+        doctorId: s.doctorId, notes: s.notes, treatmentType: (s as SkinCareSession).treatmentType,
+        cocktail: s.cocktail, isPackageSession: s.isPackageSession,
         anatomyDrawing: s.anatomyDrawing, injectionPoints: s.injectionPoints,
         visits: s.visits, paidIQD: s.paidIQD, paidUSD: s.paidUSD,
-        beforeImagePaths: s.beforeImagePaths, afterImagePaths: s.afterImagePaths,
+        beforeImagePaths: before, afterImagePaths: after,
       );
     }
+  }
+
+  /// Uploads every not-yet-remote entry of [paths] (tagged [kind], `"before"`|`"after"`) to
+  /// clinic-system under [sessionId], returning a same-shaped list with each successfully
+  /// uploaded path replaced by the server's URL — entries that fail (offline, etc.) or are
+  /// already remote are left as-is.
+  Future<List<String>> _uploadPickedImages(String sessionId, String kind, List<String> paths) async {
+    final result = <String>[];
+    for (final path in paths) {
+      if (ClinicSystemApiService.isRemoteFileRef(path)) {
+        result.add(path);
+        continue;
+      }
+      final url = await widget.provider.uploadSessionImage(sessionId, kind, File(path));
+      result.add(url ?? path);
+    }
+    return result;
   }
 
   void _openServiceSettings(BuildContext context) {

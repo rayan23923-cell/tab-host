@@ -727,6 +727,42 @@ class PharmacyProvider with ChangeNotifier {
     }
   }
 
+  /// Uploads [file] as [drugId]'s photo and stores the server's returned URL on the local
+  /// drug — mirrors `PatientProvider._uploadToServer`. Silently no-ops (keeping whatever
+  /// `imagePath` the drug already had) on failure — offline, no clinic yet, etc.
+  Future<void> uploadDrugImage(String drugId, File file) async {
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId == null || clinicId == 'main_clinic') return;
+    try {
+      final response = await _api.uploadPharmacyDrugImage(clinicId: clinicId, drugId: drugId, file: file);
+      final updated = PharmacyDrug.fromMap(ClinicSystemApiService.pharmacyDrugResponseToJson(response));
+      final index = _drugs.indexWhere((d) => d.id == drugId);
+      if (index != -1) {
+        _drugs[index] = updated;
+        await _saveDrugs();
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('PharmacyProvider: image upload failed for drug $drugId: $e');
+    }
+  }
+
+  Future<void> deleteDrugImage(String drugId) async {
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId == null || clinicId == 'main_clinic') return;
+    try {
+      await _api.deletePharmacyDrugImage(clinicId: clinicId, drugId: drugId);
+      final index = _drugs.indexWhere((d) => d.id == drugId);
+      if (index != -1) {
+        _drugs[index] = _drugs[index].copyWith(imagePath: null);
+        await _saveDrugs();
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('PharmacyProvider: image delete failed for drug $drugId: $e');
+    }
+  }
+
   Future<void> deleteDrug(String id) async {
     _drugs.removeWhere((d) => d.id == id);
     await _saveDrugs();

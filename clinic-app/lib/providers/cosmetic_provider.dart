@@ -150,6 +150,22 @@ class CosmeticProvider with ChangeNotifier {
 
   // --- Session Management ---
 
+  /// Uploads [file] as one before/after photo of session [sessionId] and returns the server's
+  /// relative file URL, or null on failure (offline, no clinic yet, ...) — callers keep the
+  /// local path in that case. [kind] is `"before"` or `"after"`, matching the server's own
+  /// `CosmeticSessionFile.kind`. Mirrors `PatientProvider._uploadToServer`.
+  Future<String?> uploadSessionImage(String sessionId, String kind, File file) async {
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId == null || clinicId == 'main_clinic') return null;
+    try {
+      final response = await _api.uploadCosmeticSessionFile(clinicId: clinicId, sessionId: sessionId, kind: kind, file: file);
+      return response['url'] as String?;
+    } catch (e) {
+      debugPrint('CosmeticProvider: image upload failed for session $sessionId: $e');
+      return null;
+    }
+  }
+
   void addSession(CosmeticSession session) {
     _sessions.add(session);
 

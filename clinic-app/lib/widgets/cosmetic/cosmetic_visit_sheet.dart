@@ -7,11 +7,22 @@ import 'face_map_widget.dart';
 import 'anatomy_map_widget.dart';
 import 'package:provider/provider.dart';
 import '../../providers/permission_provider.dart';
+import '../../services/clinic_system_api_service.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
+
+/// Renders a before/after photo whether [path] is still only on local device storage or has
+/// been uploaded to clinic-system — mirrors `_patientFileImage` in patient_details_screen.dart.
+Widget _visitImage(String path, {double? width, double? height, BoxFit? fit}) {
+  if (ClinicSystemApiService.isRemoteFileRef(path)) {
+    final api = ClinicSystemApiService();
+    return Image.network(api.absoluteFileUrl(path), width: width, height: height, fit: fit, headers: api.fileAuthHeaders);
+  }
+  return Image.file(File(path), width: width, height: height, fit: fit);
+}
 
 class CosmeticVisitSheet extends StatefulWidget {
   final CosmeticSession session;
@@ -123,21 +134,25 @@ class _CosmeticVisitSheetState extends State<CosmeticVisitSheet> {
     }
   }
 
-  Future<List<String>> _persistImages(List<String> paths) async {
+  /// Persists newly-picked images to app storage, then uploads each one to clinic-system under
+  /// the parent session ([kind] `"before"`|`"after"`) so it's visible from other devices too —
+  /// a path already saved locally, or already a server URL from a previous save, is left as-is.
+  Future<List<String>> _persistImages(List<String> paths, String kind) async {
     final appDir = await getApplicationDocumentsDirectory();
     final dir = Directory('${appDir.path}/cosmetic_images');
     if (!await dir.exists()) await dir.create(recursive: true);
 
     final List<String> savedPaths = [];
     for (var path in paths) {
-      if (path.contains('cosmetic_images')) {
-        savedPaths.add(path); // Already persisted
+      if (ClinicSystemApiService.isRemoteFileRef(path) || path.contains('cosmetic_images')) {
+        savedPaths.add(path); // Already persisted/uploaded
         continue;
       }
       final file = File(path);
       final fileName = '${DateTime.now().millisecondsSinceEpoch}_${p.basename(path)}';
       final savedFile = await file.copy('${dir.path}/$fileName');
-      savedPaths.add(savedFile.path);
+      final url = await widget.provider.uploadSessionImage(widget.session.id, kind, savedFile);
+      savedPaths.add(url ?? savedFile.path);
     }
     return savedPaths;
   }
@@ -187,7 +202,7 @@ class _CosmeticVisitSheetState extends State<CosmeticVisitSheet> {
               alignment: Alignment.center,
               children: [
                 InteractiveViewer(
-                  child: Image.file(File(path)),
+                  child: _visitImage(path),
                 ),
                 Positioned(
                   top: 10,
@@ -487,7 +502,7 @@ class _CosmeticVisitSheetState extends State<CosmeticVisitSheet> {
                       children: [
                         ClipRRect(
                           borderRadius: BorderRadius.circular(8),
-                          child: Image.file(File(path), width: 80, height: 80, fit: BoxFit.cover),
+                          child: _visitImage(path, width: 80, height: 80, fit: BoxFit.cover),
                         ),
                         // Add an overlay icon to indicate editability? 
                         // Or just clean view. User asked for "preview image to cropping".
@@ -529,9 +544,10 @@ class _CosmeticVisitSheetState extends State<CosmeticVisitSheet> {
       endTime: _endTime,
       staffName: _staffNameController.text,
       staffId: _selectedStaffId,
-      beforeImagePaths: await _persistImages(_beforeImages),
-      afterImagePaths: await _persistImages(_afterImages),
+      beforeImagePaths: await _persistImages(_beforeImages, 'before'),
+      afterImagePaths: await _persistImages(_afterImages, 'after'),
     );
+    if (!mounted) return;
 
     if (widget.existingVisit != null) {
       widget.provider.removeVisitFromSession(widget.session.id, widget.existingVisit!.id);

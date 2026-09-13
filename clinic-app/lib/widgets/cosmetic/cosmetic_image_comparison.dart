@@ -3,6 +3,17 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../models/drawing_stroke.dart';
 import '../../providers/l10n_provider.dart';
+import '../../services/clinic_system_api_service.dart';
+
+/// Renders a before/after photo whether [path] is still only on local device storage or has
+/// been uploaded to clinic-system — mirrors `_patientFileImage` in patient_details_screen.dart.
+Widget _comparisonImage(String path, {double? width, double? height, BoxFit? fit}) {
+  if (ClinicSystemApiService.isRemoteFileRef(path)) {
+    final api = ClinicSystemApiService();
+    return Image.network(api.absoluteFileUrl(path), width: width, height: height, fit: fit, headers: api.fileAuthHeaders);
+  }
+  return Image.file(File(path), width: width, height: height, fit: fit);
+}
 
 class CosmeticImageComparison extends StatefulWidget {
   final List<String> beforeImages;
@@ -192,8 +203,8 @@ class _CosmeticImageComparisonState extends State<CosmeticImageComparison> {
                 scaleEnabled: !_drawMode,
                 child: Stack(
                   children: [
-                    Image.file(
-                      File(images[index]),
+                    _comparisonImage(
+                      images[index],
                       fit: BoxFit.contain,
                       width: double.infinity,
                       height: double.infinity,
@@ -266,7 +277,7 @@ class _CosmeticImageComparisonState extends State<CosmeticImageComparison> {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(2),
-          child: Image.file(File(path), fit: BoxFit.cover),
+          child: _comparisonImage(path, fit: BoxFit.cover),
         ),
       ),
     );

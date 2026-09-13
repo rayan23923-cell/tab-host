@@ -10,7 +10,18 @@ import 'cosmetic_visit_sheet.dart';
 import 'cosmetic_session_sheet.dart';
 import 'cosmetic_image_comparison.dart';
 import '../../providers/permission_provider.dart';
+import '../../services/clinic_system_api_service.dart';
 import 'package:provider/provider.dart';
+
+/// Renders a before/after photo whether [path] is still only on local device storage or has
+/// been uploaded to clinic-system — mirrors `_patientFileImage` in patient_details_screen.dart.
+Widget _sessionCardImage(String path, {double? width, double? height, BoxFit? fit}) {
+  if (ClinicSystemApiService.isRemoteFileRef(path)) {
+    final api = ClinicSystemApiService();
+    return Image.network(api.absoluteFileUrl(path), width: width, height: height, fit: fit, headers: api.fileAuthHeaders);
+  }
+  return Image.file(File(path), width: width, height: height, fit: fit);
+}
 
 class CosmeticSessionCard extends StatelessWidget {
   final CosmeticSession session;
@@ -478,7 +489,7 @@ class CosmeticSessionCard extends StatelessWidget {
               padding: const EdgeInsets.only(right: 6.0),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(6),
-                child: Image.file(File(paths[index]), width: 48, height: 48, fit: BoxFit.cover),
+                child: _sessionCardImage(paths[index], width: 48, height: 48, fit: BoxFit.cover),
               ),
             ),
           ),

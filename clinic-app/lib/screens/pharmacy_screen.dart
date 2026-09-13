@@ -28,6 +28,7 @@ import '../models/pharmacy_supplier.dart';
 import '../models/pharmacy_transaction.dart';
 import '../models/prescription.dart';
 import '../models/cost.dart';
+import '../services/clinic_system_api_service.dart';
 import '../providers/cost_provider.dart';
 import '../services/ocr_service.dart';
 import '../services/printer_service.dart';
@@ -41,6 +42,27 @@ import 'printer_screen.dart';
 import '../data/pharmacy_data.dart';
 import '../utils/pdf_utils.dart';
 import '../widgets/health_beauty_loading.dart';
+
+/// Resolves a `PharmacyDrug.imagePath` — a clinic-system URL once uploaded, or still a local
+/// device path for a drug whose image hasn't synced yet — into an `ImageProvider`, or null if
+/// there's nothing to show. Mirrors `_patientFileImage` in patient_details_screen.dart.
+ImageProvider? _drugImageProvider(String? path) {
+  if (path == null) return null;
+  if (ClinicSystemApiService.isRemoteFileRef(path)) {
+    final api = ClinicSystemApiService();
+    return NetworkImage(api.absoluteFileUrl(path), headers: api.fileAuthHeaders);
+  }
+  final file = File(path);
+  return file.existsSync() ? FileImage(file) : null;
+}
+
+/// Same resolution as [_drugImageProvider], as a full `Image` widget for spots that use
+/// `Image.file` directly rather than a `DecorationImage`/`backgroundImage`.
+Widget? _drugImageWidget(String? path, {double? width, double? height, BoxFit? fit}) {
+  final provider = _drugImageProvider(path);
+  if (provider == null) return null;
+  return Image(image: provider, width: width, height: height, fit: fit);
+}
 
 class PharmacyScreen extends StatefulWidget {
   const PharmacyScreen({super.key});
@@ -321,10 +343,8 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
                               child: ListTile(
                                 leading: CircleAvatar(
                                   backgroundColor: Colors.blue[50],
-                                  backgroundImage: drug.imagePath != null && File(drug.imagePath!).existsSync()
-                                      ? FileImage(File(drug.imagePath!))
-                                      : null,
-                                  child: drug.imagePath == null || !File(drug.imagePath!).existsSync()
+                                  backgroundImage: _drugImageProvider(drug.imagePath),
+                                  child: _drugImageProvider(drug.imagePath) == null
                                       ? Icon(_getCategoryIcon(drug.formCategory), color: Colors.blue)
                                       : null,
                                 ),
@@ -1014,14 +1034,14 @@ class _DrugEditDialogState extends State<_DrugEditDialog> {
                             color: Colors.grey[200],
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(color: Colors.grey[400]!),
-                            image: _imagePath != null 
+                            image: _drugImageProvider(_imagePath) != null
                               ? DecorationImage(
-                                  image: FileImage(File(_imagePath!)), 
+                                  image: _drugImageProvider(_imagePath)!,
                                   fit: BoxFit.cover,
                                 )
                               : null,
                           ),
-                          child: _imagePath == null 
+                          child: _drugImageProvider(_imagePath) == null
                             ? const Icon(Icons.add_a_photo, size: 40, color: Colors.grey)
                             : null,
                         ),
@@ -1341,7 +1361,14 @@ class _DrugEditDialogState extends State<_DrugEditDialog> {
     } else {
       widget.pharmacy.updateDrug(drug);
     }
-    
+
+    // A freshly-picked photo is still a local device path at this point — upload it so it's
+    // visible from other devices too, same as patient photos. Nothing to do if it's already a
+    // clinic-system URL (unedited) or null.
+    if (_imagePath != null && !ClinicSystemApiService.isRemoteFileRef(_imagePath!)) {
+      widget.pharmacy.uploadDrugImage(drug.id, File(_imagePath!));
+    }
+
     if (_printLabel) {
        final printer = context.read<PrinterProvider>();
        printer.printDrugLabel(drug.name, drug.sellingPrice, drug.id);
@@ -3527,15 +3554,10 @@ class _DrugBrowserModalState extends State<_DrugBrowserModal> {
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: ListTile(
-                          leading: drug.imagePath != null && File(drug.imagePath!).existsSync()
+                          leading: _drugImageWidget(drug.imagePath, width: 50, height: 50, fit: BoxFit.cover) != null
                             ? ClipRRect(
                                 borderRadius: BorderRadius.circular(8),
-                                child: Image.file(
-                                  File(drug.imagePath!),
-                                  width: 50,
-                                  height: 50,
-                                  fit: BoxFit.cover,
-                                ),
+                                child: _drugImageWidget(drug.imagePath, width: 50, height: 50, fit: BoxFit.cover),
                               )
                             : Container(
                                 width: 50,
@@ -3762,15 +3784,10 @@ class _DrugBrowserModalState extends State<_DrugBrowserModal> {
           builder: (context, setState) => Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (drug.imagePath != null && File(drug.imagePath!).existsSync())
+              if (_drugImageWidget(drug.imagePath, width: 100, height: 100, fit: BoxFit.cover) != null)
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: Image.file(
-                    File(drug.imagePath!),
-                    height: 100,
-                    width: 100,
-                    fit: BoxFit.cover,
-                  ),
+                  child: _drugImageWidget(drug.imagePath, width: 100, height: 100, fit: BoxFit.cover),
                 ),
               const SizedBox(height: 16),
               Row(

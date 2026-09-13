@@ -885,7 +885,8 @@ class ClinicSystemApiService {
         'box': drugJson['box'],
         'boxPosition': drugJson['boxPosition'],
         'lowStockThreshold': drugJson['lowStockThreshold'] ?? 10,
-        'imagePath': drugJson['imagePath'],
+        // Not settable here — the server only ever sets this via uploadPharmacyDrugImage,
+        // same as ClinicUser.profileImage.
         'supplierId': drugJson['supplierId'],
         'code': drugJson['code'],
         'strength': drugJson['strength'],
@@ -919,6 +920,28 @@ class ClinicSystemApiService {
   }
 
   static Map<String, dynamic> pharmacyDrugResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  /// Uploads/replaces a drug's photo. Returns the updated `PharmacyDrugResponse` map, whose
+  /// `imagePath` is a path relative to this server, resolved via [absoluteFileUrl] wherever
+  /// it's rendered — same "multipart upload, plain-bytes download" shape as patient files and
+  /// the user profile image above.
+  Future<Map<String, dynamic>> uploadPharmacyDrugImage({required String clinicId, required String drugId, required File file}) {
+    return _authorized(() async {
+      final request = http.MultipartRequest('PUT', _uri('/api/v1/clinics/$clinicId/pharmacy-drugs/$drugId/image'));
+      request.headers.addAll(fileAuthHeaders);
+      request.files.add(await http.MultipartFile.fromPath('file', file.path));
+      final streamedResponse = await request.send();
+      final response = await http.Response.fromStream(streamedResponse);
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deletePharmacyDrugImage({required String clinicId, required String drugId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/pharmacy-drugs/$drugId/image'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
 
   Future<List<Map<String, dynamic>>> listPharmacyTransactions(String clinicId) {
     return _authorized(() async {
@@ -1301,6 +1324,40 @@ class ClinicSystemApiService {
     final details = flat.remove('details');
     if (details is Map) flat.addAll(Map<String, dynamic>.from(details));
     return flat;
+  }
+
+  // --- Cosmetic session before/after photos ---
+  //
+  // Session/visit `beforeImagePaths`/`afterImagePaths` live inside the opaque `details` blob
+  // above and are never queried server-side — but the bytes themselves need an actual home, so
+  // they're uploaded here (keyed by the owning session's id, kind `"before"`/`"after"`) and the
+  // returned `url` replaces the local path in those lists. Same shape as patient files.
+
+  /// [kind] is `"before"` or `"after"`, matching the server's own `CosmeticSessionFile.kind`.
+  Future<Map<String, dynamic>> uploadCosmeticSessionFile({
+    required String clinicId,
+    required String sessionId,
+    required String kind,
+    required File file,
+  }) {
+    return _authorized(() async {
+      final request = http.MultipartRequest(
+        'POST',
+        _uri('/api/v1/clinics/$clinicId/cosmetic-sessions/$sessionId/files?kind=$kind'),
+      );
+      request.headers.addAll(fileAuthHeaders);
+      request.files.add(await http.MultipartFile.fromPath('file', file.path));
+      final streamedResponse = await request.send();
+      final response = await http.Response.fromStream(streamedResponse);
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteCosmeticSessionFile({required String clinicId, required String fileId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/cosmetic-files/$fileId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
   }
 
   Future<List<Map<String, dynamic>>> listCosmeticPackages(String clinicId) {
