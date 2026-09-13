@@ -36,6 +36,7 @@ class ExposedPharmacyDrugRepository(private val database: Database) : PharmacyDr
                 it[boxPosition] = drug.boxPosition
                 it[lowStockThreshold] = drug.lowStockThreshold
                 it[imagePath] = drug.imagePath
+                it[imageContentType] = drug.imageContentType
                 it[supplierId] = drug.supplierId
                 it[code] = drug.code
                 it[strength] = drug.strength
@@ -69,6 +70,7 @@ class ExposedPharmacyDrugRepository(private val database: Database) : PharmacyDr
                 it[boxPosition] = drug.boxPosition
                 it[lowStockThreshold] = drug.lowStockThreshold
                 it[imagePath] = drug.imagePath
+                it[imageContentType] = drug.imageContentType
                 it[supplierId] = drug.supplierId
                 it[code] = drug.code
                 it[strength] = drug.strength
@@ -98,6 +100,7 @@ class ExposedPharmacyDrugRepository(private val database: Database) : PharmacyDr
         boxPosition = row[PharmacyDrugsTable.boxPosition],
         lowStockThreshold = row[PharmacyDrugsTable.lowStockThreshold],
         imagePath = row[PharmacyDrugsTable.imagePath],
+        imageContentType = row[PharmacyDrugsTable.imageContentType],
         supplierId = row[PharmacyDrugsTable.supplierId],
         code = row[PharmacyDrugsTable.code],
         strength = row[PharmacyDrugsTable.strength],

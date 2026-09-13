@@ -9,6 +9,7 @@ object PharmacyMigrations {
     private val entries = listOf(
         MigrationEntry(version = 10, name = "pharmacy", fileName = "V10__pharmacy.sql"),
         MigrationEntry(version = 14, name = "pharmacy_reference_data", fileName = "V14__pharmacy_reference_data.sql"),
+        MigrationEntry(version = 18, name = "pharmacy_drug_image", fileName = "V18__pharmacy_drug_image.sql"),
     )
 
     fun all(): List<Migration> = MigrationLoader.load(entries)

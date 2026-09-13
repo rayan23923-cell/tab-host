@@ -17,7 +17,10 @@ data class PharmacyDrug(
     val box: String?,
     val boxPosition: String?,
     val lowStockThreshold: Int,
+    /** Storage path of an uploaded image (see [PharmacyDrugImageStorage]) — set only by
+     * [PharmacyDrugImageService], never accepted directly from a create/update request. */
     val imagePath: String?,
+    val imageContentType: String?,
     val supplierId: String?,
     val code: String?,
     val strength: String?,

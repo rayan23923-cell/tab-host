@@ -19,6 +19,7 @@ object PharmacyDrugsTable : Table("pharmacy_drugs") {
     val boxPosition = varchar("box_position", 64).nullable()
     val lowStockThreshold = integer("low_stock_threshold").default(10)
     val imagePath = varchar("image_path", 500).nullable()
+    val imageContentType = varchar("image_content_type", 128).nullable()
     val supplierId = varchar("supplier_id", 36).nullable()
     val code = varchar("code", 128).nullable()
     val strength = varchar("strength", 128).nullable()

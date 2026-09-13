@@ -19,7 +19,6 @@ data class PharmacyDrugRequest(
     val box: String? = null,
     val boxPosition: String? = null,
     val lowStockThreshold: Int = 10,
-    val imagePath: String? = null,
     val supplierId: String? = null,
     val code: String? = null,
     val strength: String? = null,

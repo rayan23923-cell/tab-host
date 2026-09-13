@@ -20,7 +20,6 @@ class PharmacyDrugService(private val drugs: PharmacyDrugRepository) {
         box: String?,
         boxPosition: String?,
         lowStockThreshold: Int,
-        imagePath: String?,
         supplierId: String?,
         code: String?,
         strength: String?,
@@ -46,7 +45,9 @@ class PharmacyDrugService(private val drugs: PharmacyDrugRepository) {
             box = box,
             boxPosition = boxPosition,
             lowStockThreshold = lowStockThreshold,
-            imagePath = imagePath,
+            // Never accepted from the create request — set only via PharmacyDrugImageService.
+            imagePath = null,
+            imageContentType = null,
             supplierId = supplierId,
             code = code,
             strength = strength,

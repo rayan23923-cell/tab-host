@@ -216,3 +216,45 @@ class ExposedCosmeticSettingsRepository(private val database: Database) : Cosmet
         detailsJson = row[CosmeticSettingsTable.detailsJson],
     )
 }
+
+class ExposedCosmeticSessionFileRepository(private val database: Database) : CosmeticSessionFileRepository {
+    override suspend fun insert(file: CosmeticSessionFile) {
+        query(database) {
+            CosmeticSessionFilesTable.insert {
+                it[id] = file.id
+                it[clinicId] = file.clinicId
+                it[sessionId] = file.sessionId
+                it[kind] = file.kind
+                it[originalFileName] = file.originalFileName
+                it[contentType] = file.contentType
+                it[sizeBytes] = file.sizeBytes
+                it[storagePath] = file.storagePath
+                it[createdAt] = file.createdAt
+            }
+        }
+    }
+
+    override suspend fun findById(id: String): CosmeticSessionFile? = query(database) {
+        CosmeticSessionFilesTable.selectAll().where { CosmeticSessionFilesTable.id eq id }.map(::toFile).singleOrNull()
+    }
+
+    override suspend fun listForSession(sessionId: String): List<CosmeticSessionFile> = query(database) {
+        CosmeticSessionFilesTable.selectAll().where { CosmeticSessionFilesTable.sessionId eq sessionId }.map(::toFile)
+    }
+
+    override suspend fun delete(id: String) {
+        query(database) { CosmeticSessionFilesTable.deleteWhere { CosmeticSessionFilesTable.id eq id } }
+    }
+
+    private fun toFile(row: ResultRow) = CosmeticSessionFile(
+        id = row[CosmeticSessionFilesTable.id],
+        clinicId = row[CosmeticSessionFilesTable.clinicId],
+        sessionId = row[CosmeticSessionFilesTable.sessionId],
+        kind = row[CosmeticSessionFilesTable.kind],
+        originalFileName = row[CosmeticSessionFilesTable.originalFileName],
+        contentType = row[CosmeticSessionFilesTable.contentType],
+        sizeBytes = row[CosmeticSessionFilesTable.sizeBytes],
+        storagePath = row[CosmeticSessionFilesTable.storagePath],
+        createdAt = row[CosmeticSessionFilesTable.createdAt],
+    )
+}

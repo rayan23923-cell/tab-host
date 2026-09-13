@@ -26,3 +26,10 @@ interface CosmeticSettingsRepository {
     suspend fun find(clinicId: String): CosmeticSettings?
     suspend fun upsert(settings: CosmeticSettings)
 }
+
+interface CosmeticSessionFileRepository {
+    suspend fun insert(file: CosmeticSessionFile)
+    suspend fun findById(id: String): CosmeticSessionFile?
+    suspend fun listForSession(sessionId: String): List<CosmeticSessionFile>
+    suspend fun delete(id: String)
+}

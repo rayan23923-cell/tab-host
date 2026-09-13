@@ -79,7 +79,6 @@ fun Route.pharmacyRoutes(
                 box = request.box,
                 boxPosition = request.boxPosition,
                 lowStockThreshold = request.lowStockThreshold,
-                imagePath = request.imagePath,
                 supplierId = request.supplierId,
                 code = request.code,
                 strength = request.strength,
@@ -109,7 +108,9 @@ fun Route.pharmacyRoutes(
                     box = request.box,
                     boxPosition = request.boxPosition,
                     lowStockThreshold = request.lowStockThreshold,
-                    imagePath = request.imagePath,
+                    // imagePath/imageContentType are deliberately left untouched here — they're
+                    // only ever set via the dedicated pharmacyDrugImageRoutes, same as how a
+                    // ClinicUser's profileImage survives a plain clinicUserRoutes PUT.
                     supplierId = request.supplierId,
                     code = request.code,
                     strength = request.strength,
@@ -315,11 +316,15 @@ private fun ApplicationCall.categoryName(): String =
 private fun ApplicationCall.clinicId(): String =
     parameters["clinicId"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing clinic id")
 
-private fun PharmacyDrug.toResponse() = PharmacyDrugResponse(
+/** Also used by [com.clinicsystem.api.routes.pharmacyDrugImageRoutes] — kept `internal` so both
+ * route files agree on exactly one place that turns a stored [PharmacyDrug.imagePath] into the
+ * URL clients fetch it from (same convention as `ClinicUserRoutes.toResponse`). */
+internal fun PharmacyDrug.toResponse() = PharmacyDrugResponse(
     id = id, clinicId = clinicId, name = name, category = category, formCategory = formCategory,
     batchNumber = batchNumber, expirationDate = expirationDate, quantity = quantity,
     purchasePrice = purchasePrice, sellingPrice = sellingPrice, barcode = barcode, manufacturer = manufacturer,
-    box = box, boxPosition = boxPosition, lowStockThreshold = lowStockThreshold, imagePath = imagePath,
+    box = box, boxPosition = boxPosition, lowStockThreshold = lowStockThreshold,
+    imagePath = if (imagePath != null) "/api/v1/clinics/$clinicId/pharmacy-drugs/$id/image" else null,
     supplierId = supplierId, code = code, strength = strength, usageAr = usageAr,
 )
 

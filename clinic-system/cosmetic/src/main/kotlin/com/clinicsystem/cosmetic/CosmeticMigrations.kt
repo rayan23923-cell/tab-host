@@ -8,6 +8,7 @@ import com.clinicsystem.database.migration.MigrationLoader
 object CosmeticMigrations {
     private val entries = listOf(
         MigrationEntry(version = 13, name = "cosmetic", fileName = "V13__cosmetic.sql"),
+        MigrationEntry(version = 19, name = "cosmetic_session_files", fileName = "V19__cosmetic_session_files.sql"),
     )
 
     fun all(): List<Migration> = MigrationLoader.load(entries)

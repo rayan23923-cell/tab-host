@@ -11,6 +11,8 @@ import com.clinicsystem.api.routes.authRoutes
 import com.clinicsystem.api.routes.clinicRoutes
 import com.clinicsystem.api.routes.clinicUserRoutes
 import com.clinicsystem.api.routes.userProfileImageRoutes
+import com.clinicsystem.api.routes.pharmacyDrugImageRoutes
+import com.clinicsystem.api.routes.cosmeticSessionFileRoutes
 import com.clinicsystem.api.routes.roleRoutes
 import com.clinicsystem.api.routes.healthRoutes
 import com.clinicsystem.api.routes.patientFileRoutes
@@ -60,7 +62,10 @@ import com.clinicsystem.cosmetic.CosmeticSettingsService
 import com.clinicsystem.cosmetic.ExposedCosmeticCatalogServiceRepository
 import com.clinicsystem.cosmetic.ExposedCosmeticPackageRepository
 import com.clinicsystem.cosmetic.ExposedCosmeticSessionRepository
+import com.clinicsystem.cosmetic.ExposedCosmeticSessionFileRepository
 import com.clinicsystem.cosmetic.ExposedCosmeticSettingsRepository
+import com.clinicsystem.cosmetic.CosmeticSessionFileService
+import com.clinicsystem.cosmetic.CosmeticSessionFileStorage
 import com.clinicsystem.pharmacy.ExposedPharmacyBoxRepository
 import com.clinicsystem.pharmacy.ExposedPharmacyCategoryRepository
 import com.clinicsystem.pharmacy.ExposedPharmacyDrugRepository
@@ -68,6 +73,9 @@ import com.clinicsystem.pharmacy.ExposedPharmacySupplierRepository
 import com.clinicsystem.pharmacy.ExposedPharmacyTransactionRepository
 import com.clinicsystem.pharmacy.PharmacyBoxService
 import com.clinicsystem.pharmacy.PharmacyCategoryService
+import com.clinicsystem.pharmacy.PharmacyDrugImageService
+import com.clinicsystem.pharmacy.PharmacyDrugImageStorage
+import com.clinicsystem.pharmacy.PharmacyDrugRepository
 import com.clinicsystem.pharmacy.PharmacyDrugService
 import com.clinicsystem.pharmacy.PharmacyMigrations
 import com.clinicsystem.pharmacy.PharmacySupplierService
@@ -214,7 +222,9 @@ fun Application.module(
     val labRequestService = LabRequestService(ExposedLabRequestRepository(database))
     val xrayTypeService = XRayTypeService(ExposedXRayTypeRepository(database))
     val xrayRequestService = XRayRequestService(ExposedXRayRequestRepository(database))
-    val pharmacyDrugService = PharmacyDrugService(ExposedPharmacyDrugRepository(database))
+    val pharmacyDrugRepository: PharmacyDrugRepository = ExposedPharmacyDrugRepository(database)
+    val pharmacyDrugService = PharmacyDrugService(pharmacyDrugRepository)
+    val pharmacyDrugImageService = PharmacyDrugImageService(pharmacyDrugRepository, PharmacyDrugImageStorage(java.io.File(config.uploadsPath)))
     val pharmacyTransactionService = PharmacyTransactionService(ExposedPharmacyTransactionRepository(database))
     val pharmacySupplierService = PharmacySupplierService(ExposedPharmacySupplierRepository(database))
     val pharmacyCategoryService = PharmacyCategoryService(ExposedPharmacyCategoryRepository(database))
@@ -227,6 +237,7 @@ fun Application.module(
     val cosmeticPackageService = CosmeticPackageService(ExposedCosmeticPackageRepository(database))
     val cosmeticCatalogServiceService = CosmeticCatalogServiceService(ExposedCosmeticCatalogServiceRepository(database))
     val cosmeticSettingsService = CosmeticSettingsService(ExposedCosmeticSettingsRepository(database))
+    val cosmeticSessionFileService = CosmeticSessionFileService(ExposedCosmeticSessionFileRepository(database), CosmeticSessionFileStorage(java.io.File(config.uploadsPath)))
     val roleTemplateService = RoleTemplateService(ExposedRoleTemplateRepository(database))
     val userProfileImageService = UserProfileImageService(clinicUsers, UserProfileImageStorage(java.io.File(config.uploadsPath)))
 
@@ -262,6 +273,7 @@ fun Application.module(
             clinicUsers,
             jwtService,
         )
+        pharmacyDrugImageRoutes(pharmacyDrugImageService, clinicUsers, jwtService)
         conditionsRoutes(medicalConditionService, oralConditionService, clinicUsers, jwtService)
         notesRoutes(noteService, todoItemService, clinicUsers, jwtService)
         cosmeticRoutes(
@@ -272,5 +284,6 @@ fun Application.module(
             clinicUsers,
             jwtService,
         )
+        cosmeticSessionFileRoutes(cosmeticSessionFileService, clinicUsers, jwtService)
     }
 }

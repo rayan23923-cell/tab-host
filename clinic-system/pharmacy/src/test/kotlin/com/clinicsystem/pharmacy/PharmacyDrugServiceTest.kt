@@ -28,7 +28,6 @@ class PharmacyDrugServiceTest {
         box = null,
         boxPosition = null,
         lowStockThreshold = 10,
-        imagePath = null,
         supplierId = null,
         code = null,
         strength = null,
