@@ -1,7 +1,7 @@
 import 'dart:convert';
 import '../data/pharmacy_data.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import '../services/firebase_guard.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/drug.dart';
@@ -114,7 +114,7 @@ class DrugCatalogProvider with ChangeNotifier {
   void _initCloudListener() {
     _cloudSub?.cancel();
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) {
+    if (clinicId == null || safeFirebaseUser == null) {
       debugPrint('DrugCatalogProvider: Skipping cloud listener (No Auth/Clinic context)');
       return;
     }

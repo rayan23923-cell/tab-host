@@ -9,7 +9,8 @@ import 'package:extension_google_sign_in_as_googleapis_auth/extension_google_sig
 import '../models/app_version.dart';
 
 class UpdateService {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  // Getter, not a field initializer — see the same note in FirebaseSyncService.
+  FirebaseFirestore get _firestore => FirebaseFirestore.instance;
   
   /// Get the current platform name
   String get currentPlatform {

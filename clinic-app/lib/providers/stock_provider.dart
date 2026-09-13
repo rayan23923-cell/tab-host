@@ -7,7 +7,7 @@ import '../models/stock_material.dart';
 import '../models/remote_command.dart';
 import '../services/remote_sync_service.dart';
 import '../services/firebase_sync_service.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import '../services/firebase_guard.dart';
 import 'dart:async';
 
 import '../models/clinic_user.dart';
@@ -73,7 +73,7 @@ class StockProvider with ChangeNotifier {
   void _initCloudListener() {
     _cloudSub?.cancel();
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) {
+    if (clinicId == null || safeFirebaseUser == null) {
       debugPrint('StockProvider: Skipping cloud listener (No Auth/Clinic context)');
       return;
     }

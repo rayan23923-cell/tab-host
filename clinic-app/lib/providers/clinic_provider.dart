@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import '../services/firebase_sync_service.dart';
 import '../services/google_drive_service.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import '../services/firebase_guard.dart';
 import '../models/clinic_user.dart';
 
 class ClinicProvider with ChangeNotifier {
@@ -89,7 +89,7 @@ class ClinicProvider with ChangeNotifier {
   void _initCloudListener() {
     _cloudSub?.cancel();
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) {
+    if (clinicId == null || safeFirebaseUser == null) {
       debugPrint('ClinicProvider: Skipping cloud listener (No Auth/Clinic context)');
       return;
     }

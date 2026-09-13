@@ -13,7 +13,8 @@ class AuthService {
   factory AuthService() => _instance;
   AuthService._internal();
 
-  final FirebaseAuth _auth = FirebaseAuth.instance;
+  // Getter, not a field initializer — see the same note in FirebaseSyncService.
+  FirebaseAuth get _auth => FirebaseAuth.instance;
   final ConnectivityHelper _connectivity = ConnectivityHelper();
 
   User? get currentUser => _auth.currentUser;

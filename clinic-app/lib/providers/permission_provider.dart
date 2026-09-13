@@ -10,7 +10,7 @@ import '../models/clinic.dart';
 import '../services/firestore_service.dart';
 import '../services/auth_service.dart';
 import '../services/clinic_system_api_service.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import '../services/firebase_guard.dart';
 import 'dart:async';
 
 enum UserRole { admin, doctor, reception, accountant, pharmacist, laboratory, cosmetic, xrayTechnician, dentist }
@@ -42,7 +42,7 @@ class PermissionProvider with ChangeNotifier {
   bool get isInitialized => _isInitialized;
   String? get authError => _authError;
   
-  bool get isCloudAuthenticated => FirebaseAuth.instance.currentUser != null;
+  bool get isCloudAuthenticated => safeFirebaseUser != null;
 
   final ClinicSystemApiService _api = ClinicSystemApiService();
   StreamSubscription? _cloudSub;
@@ -75,7 +75,7 @@ class PermissionProvider with ChangeNotifier {
       if (_currentUser != null) {
         debugPrint('PermissionProvider: Checking Firebase Auth session...');
         final auth = AuthService();
-        final firebaseUser = FirebaseAuth.instance.currentUser;
+        final firebaseUser = safeFirebaseUser;
         if (firebaseUser == null) {
           debugPrint('PermissionProvider: No Firebase session. Attempting cloudLogin for ${_currentUser!.username}');
           if (await auth.isConnected()) {

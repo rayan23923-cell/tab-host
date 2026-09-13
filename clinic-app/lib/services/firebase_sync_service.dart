@@ -7,7 +7,15 @@ class FirebaseSyncService {
   factory FirebaseSyncService() => _instance;
   FirebaseSyncService._internal();
 
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  // A getter, not a field initializer: `FirebaseFirestore.instance` throws
+  // synchronously ([core/no-app]) if Firebase never initialized on this
+  // platform/run (e.g. no Linux implementation at all). As a field
+  // initializer that throw would fire the instant anything constructs this
+  // singleton — including a provider that just holds a reference and never
+  // ends up calling a sync method — crashing far from any try/catch. As a
+  // getter it's only evaluated inside the methods below, which already
+  // catch failures.
+  FirebaseFirestore get _firestore => FirebaseFirestore.instance;
 
   /// Syncs a single document to Firestore.
   /// Returns true if successful.

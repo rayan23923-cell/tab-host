@@ -8,7 +8,8 @@ class FirestoreService {
   factory FirestoreService() => _instance;
   FirestoreService._internal();
 
-  final FirebaseFirestore _db = FirebaseFirestore.instance;
+  // Getter, not a field initializer — see the same note in FirebaseSyncService.
+  FirebaseFirestore get _db => FirebaseFirestore.instance;
 
   CollectionReference get _usersCollection => _db.collection('users');
 

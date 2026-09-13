@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:async';
 import '../services/firebase_sync_service.dart';
 import '../models/clinic_user.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import '../services/firebase_guard.dart';
 
 class L10nProvider with ChangeNotifier {
   Locale _locale = const Locale('en');
@@ -46,7 +46,7 @@ class L10nProvider with ChangeNotifier {
   void _initCloudListener() {
     _cloudSub?.cancel();
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || FirebaseAuth.instance.currentUser == null) {
+    if (clinicId == null || safeFirebaseUser == null) {
       debugPrint('L10nProvider: Skipping cloud listener (No Auth/Clinic context)');
       return;
     }

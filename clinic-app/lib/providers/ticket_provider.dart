@@ -1,11 +1,11 @@
 import 'dart:async'; // Added for StreamSubscription
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/ticket_element.dart';
 import '../models/ticket_template.dart';
 import '../services/firebase_sync_service.dart';
+import '../services/firebase_guard.dart';
 import '../models/clinic_user.dart';
 
 class TicketProvider with ChangeNotifier {
@@ -49,7 +49,7 @@ class TicketProvider with ChangeNotifier {
   void _initCloudListener() {
     _cloudSub?.cancel();
     final clinicId = _currentUser?.clinicId;
-    final firebaseUser = FirebaseAuth.instance.currentUser;
+    final firebaseUser = safeFirebaseUser;
     
     if (clinicId == null || firebaseUser == null) {
       debugPrint('TicketProvider: Skipping cloud listener (No Auth/Clinic context)');
