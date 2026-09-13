@@ -625,7 +625,6 @@ class QueueProvider with ChangeNotifier {
 
     _queue.add(newItem);
     await _saveHistory();
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     try {
       await _api.createQueueEntry(clinicId: clinicId, queueItemJson: newItem.toJson());
     } catch (e) {
