@@ -21,16 +21,22 @@ object DataSourceFactory {
     fun create(config: AppConfig): DataSource {
         File(config.databasePath).absoluteFile.parentFile?.mkdirs()
 
+        // sqlite-jdbc (and this project's own Android bridge driver) read these query
+        // parameters as PRAGMAs applied to every new physical connection:
+        //  - foreign_keys=on: SQLite disables FK enforcement by default even when the
+        //    schema declares REFERENCES — without this, orphaned rows are silently possible.
+        //  - journal_mode=WAL: readers no longer block behind a writer holding the file
+        //    lock (the default rollback-journal mode locks the whole file on any write).
+        //  - busy_timeout: a lock conflict waits and retries instead of failing immediately.
+        val jdbcUrl = "jdbc:sqlite:${config.databasePath}" +
+            "?foreign_keys=on&journal_mode=WAL&busy_timeout=$BUSY_TIMEOUT_MILLIS"
+
+        if (!config.useConnectionPool) {
+            return SingleConnectionDataSource(config.jdbcDriverClassName, jdbcUrl)
+        }
+
         val hikariConfig = HikariConfig().apply {
-            // sqlite-jdbc reads these query parameters as PRAGMAs applied to every new
-            // physical connection:
-            //  - foreign_keys=on: SQLite disables FK enforcement by default even when the
-            //    schema declares REFERENCES — without this, orphaned rows are silently possible.
-            //  - journal_mode=WAL: readers no longer block behind a writer holding the file
-            //    lock (the default rollback-journal mode locks the whole file on any write).
-            //  - busy_timeout: a lock conflict waits and retries instead of failing immediately.
-            jdbcUrl = "jdbc:sqlite:${config.databasePath}" +
-                "?foreign_keys=on&journal_mode=WAL&busy_timeout=$BUSY_TIMEOUT_MILLIS"
+            this.jdbcUrl = jdbcUrl
             driverClassName = config.jdbcDriverClassName
             // SQLite allows only one writer at a time; a single pooled connection avoids
             // "database is locked" errors under concurrent requests. Raise this when the

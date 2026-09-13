@@ -2,11 +2,14 @@ package com.clinicsystem.api
 
 import com.clinicsystem.api.plugins.AUTH_RATE_LIMIT
 import com.clinicsystem.api.plugins.configureCallLogging
+import com.clinicsystem.api.plugins.configureConnectedClientsTracking
 import com.clinicsystem.api.plugins.configureErrorHandling
 import com.clinicsystem.api.plugins.configureRateLimiting
 import com.clinicsystem.api.plugins.configureRequestLimits
 import com.clinicsystem.api.plugins.configureSerialization
 import com.clinicsystem.api.routes.apiV1Routes
+import com.clinicsystem.api.routes.appointmentRoutes
+import com.clinicsystem.api.routes.auditLogRoutes
 import com.clinicsystem.api.routes.authRoutes
 import com.clinicsystem.api.routes.clinicRoutes
 import com.clinicsystem.api.routes.clinicUserRoutes
@@ -109,6 +112,11 @@ import com.clinicsystem.xray.ExposedXRayTypeRepository
 import com.clinicsystem.xray.XRayMigrations
 import com.clinicsystem.xray.XRayRequestService
 import com.clinicsystem.xray.XRayTypeService
+import com.clinicsystem.appointments.AppointmentMigrations
+import com.clinicsystem.appointments.AppointmentService
+import com.clinicsystem.appointments.ExposedAppointmentRepository
+import com.clinicsystem.database.audit.AuditLogRepository
+import com.clinicsystem.database.audit.ExposedAuditLogRepository
 import io.ktor.server.application.Application
 import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
@@ -170,7 +178,8 @@ fun startServer(config: AppConfig): ServerHandle {
         DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all() +
             PrescriptionMigrations.all() + FinanceMigrations.all() + QueueMigrations.all() +
             LaboratoryMigrations.all() + XRayMigrations.all() + PharmacyMigrations.all() +
-            ConditionsMigrations.all() + NotesMigrations.all() + CosmeticMigrations.all(),
+            ConditionsMigrations.all() + NotesMigrations.all() + CosmeticMigrations.all() +
+            AppointmentMigrations.all(),
     )
     logger.info("DATABASE_CONNECTED")
 
@@ -211,7 +220,8 @@ fun Application.module(
     val refreshTokens = ExposedRefreshTokenRepository(database)
     val jwtService = JwtService(config.jwtSecret)
     val authService = AuthService(clinicUsers, refreshTokens, jwtService, config)
-    val patientService = PatientService(ExposedPatientRepository(database))
+    val auditLogRepository: AuditLogRepository = ExposedAuditLogRepository(database)
+    val patientService = PatientService(ExposedPatientRepository(database), auditLogRepository)
     val patientFileService = PatientFileService(ExposedPatientFileRepository(database), PatientFileStorage(java.io.File(config.uploadsPath)))
     val prescriptionService = PrescriptionService(ExposedPrescriptionRepository(database))
     val costEntryService = CostEntryService(ExposedCostEntryRepository(database))
@@ -240,10 +250,12 @@ fun Application.module(
     val cosmeticSessionFileService = CosmeticSessionFileService(ExposedCosmeticSessionFileRepository(database), CosmeticSessionFileStorage(java.io.File(config.uploadsPath)))
     val roleTemplateService = RoleTemplateService(ExposedRoleTemplateRepository(database))
     val userProfileImageService = UserProfileImageService(clinicUsers, UserProfileImageStorage(java.io.File(config.uploadsPath)))
+    val appointmentService = AppointmentService(ExposedAppointmentRepository(database))
 
     configureSerialization()
     configureErrorHandling()
     configureCallLogging()
+    configureConnectedClientsTracking()
     configureRequestLimits(config.maxRequestBodyBytes, config.maxUploadBytes)
     configureRateLimiting(config.authRateLimitPerMinute)
 
@@ -258,8 +270,10 @@ fun Application.module(
         userProfileImageRoutes(userProfileImageService, clinicUsers, jwtService)
         roleRoutes(roleTemplateService, clinicUsers, jwtService)
         patientRoutes(patientService, clinicUsers, jwtService)
+        auditLogRoutes(auditLogRepository, clinicUsers, jwtService)
         patientFileRoutes(patientFileService, clinicUsers, jwtService)
         prescriptionRoutes(prescriptionService, clinicUsers, jwtService)
+        appointmentRoutes(appointmentService, clinicUsers, jwtService)
         financeRoutes(costEntryService, expenseEntryService, clinicUsers, jwtService)
         queueRoutes(queueEntryService, clinicUsers, jwtService)
         laboratoryRoutes(labTestService, labGroupService, labRequestService, clinicUsers, jwtService)
