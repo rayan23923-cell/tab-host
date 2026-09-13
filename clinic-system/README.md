@@ -454,14 +454,45 @@ Authorization) أو `Image.file` حسب كون المسار مرجع سيرفر 
 الثلاثة تشمل رفع الذات، رفع الأدمن لغيره، ورفض الزميل غير الأدمن)، صفر إخفاقات** —
 تحقّق فعلي عبر `gradle build` كامل.
 
+### صورة دواء الصيدلية وصور قبل/بعد جلسات التجميل
+
+آخر فجوتين مذكورتين أدناه سابقًا في "القادم" — أُغلقتا بنفس بنية "قرص محلي على
+السيرفر" أعلاه، بلا أي جديد معماري:
+
+- **صورة دواء الصيدلية**: `PharmacyDrugsTable.imagePath` كان عمودًا نصيًا عاديًا لا
+  رفع حقيقي وراءه (القيمة تُقبل وتُخزَّن كنص فقط). أضفنا `PharmacyDrugImageService`/
+  `PharmacyDrugImageStorage` (مسار حتمي واحد لكل دواء، بالضبط كصورة البروفايل
+  أعلاه) + عمود `image_content_type` جديد (migration `V18`). `imagePath` لم يعد
+  قابلًا للكتابة من طلب الإنشاء/التعديل — يُضبط فقط عبر
+  `PUT`/`GET`/`DELETE /api/v1/clinics/{clinicId}/pharmacy-drugs/{id}/image`،
+  ويُرجَع كرابط قابل للتنزيل في الاستجابة (نفس تحويل `ClinicUserRoutes.toResponse`).
+- **صور قبل/بعد التجميل**: `beforeImagePaths`/`afterImagePaths` (على الجلسة
+  والزيارة معًا) كانت تُزامَن كنصوص فقط ضمن `detailsJson` المبهم — الصورة نفسها لا
+  تُرفع أبدًا. أضفنا `CosmeticSessionFile`/`CosmeticSessionFileService`/`Storage`
+  (جدول مستقل جديد `cosmetic_session_files`، migration `V19`) بنفس بنية
+  `PatientFile` تمامًا (`kind`: `"before"`|`"after"`)، مفهرَسة بمعرّف **الجلسة** لا
+  الزيارة (الزيارة المتداخلة في `detailsJson` لا معرّف سيرفر مستقل لها). نقاط الـ
+  API: `POST`/`GET /api/v1/clinics/{clinicId}/cosmetic-sessions/{sessionId}/files`
+  و`GET`/`DELETE /api/v1/clinics/{clinicId}/cosmetic-files/{fileId}`.
+
+عميل Flutter مربوط بالكامل: `PharmacyProvider.uploadDrugImage`/`deleteDrugImage`
+(`pharmacy_screen.dart` يرفع فور حفظ الدواء)، و`CosmeticProvider.uploadSessionImage`
+(`cosmetic_session_sheet.dart`/`cosmetic_visit_sheet.dart` يرفعان كل صورة محلية
+جديدة قبل حفظ الجلسة/الزيارة، مع الإبقاء على المسار المحلي إذا فشل الرفع) — كل نقاط
+عرض هذه الصور (البطاقة، شاشة المقارنة، شيتات الجلسة/الزيارة، `pharmacy_screen.dart`)
+تفرّق الآن بين مرجع سيرفر (`Image.network` + ترويسة Authorization) ومسار محلي
+(`Image.file`)، بنفس نمط صور المريض.
+
+**15 اختبارًا جديدًا (وحدة + تكامل HTTP على كلا المسارين)، صفر إخفاقات** — تحقّق فعلي
+عبر `gradle build` كامل، وعبر `flutter build linux --debug` حقيقي على جانب العميل
+(وليس `flutter analyze` فقط — التجربة السابقة أثبتت أن التحليل الساكن يفوّت أخطاء
+تجميع حقيقية).
+
 ## القادم (لم يُبنَ بعد، بانتظار قرار)
 
 - طباعة/تذاكر — لم تُبنَ.
 - Audit logging (مثل `server/`) للتعديلات على كل هذه السجلات — لم يُبنَ في
   هذا التمرير عمدًا، لكنه إضافة طبيعية تالية.
-- **رفع الملفات لبقية الأنواع** — صور قبل/بعد جلسات التجميل، صورة دواء الصيدلية —
-  نفس البنية التحتية (`PatientFileService`/`PatientFileStorage`) قابلة لإعادة
-  الاستخدام لها لاحقًا؛ لم تُبنَ الآن لأن النطاق المطلوب كان صور/أشعة المريض تحديدًا.
 - تقرير PDF المطبوع (`patient_report_screen.dart`) لا يزال يقرأ الصور كملف محلي
   فقط (`File(path).existsSync()`) — صورة رُفعت من جهاز آخر ولا نسخة محلية لها على
   هذا الجهاز ببساطة لا تظهر في التقرير المطبوع (مربع فارغ بصمت، لا خطأ)؛ يحتاج
