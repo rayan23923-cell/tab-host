@@ -4,7 +4,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNotNull
+import org.jetbrains.exposed.v1.core.less
+import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.suspendTransaction
@@ -33,6 +37,14 @@ class ExposedRefreshTokenRepository(private val database: Database) : RefreshTok
         query {
             RefreshTokensTable.update({ RefreshTokensTable.id eq id }) {
                 it[RefreshTokensTable.revokedAt] = revokedAt
+            }
+        }
+    }
+
+    override suspend fun deleteExpiredAndRevoked(now: String) {
+        query {
+            RefreshTokensTable.deleteWhere {
+                (RefreshTokensTable.expiresAt less now) or (RefreshTokensTable.revokedAt.isNotNull())
             }
         }
     }

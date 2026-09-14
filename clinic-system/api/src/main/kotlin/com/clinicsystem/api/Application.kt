@@ -130,13 +130,21 @@ import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.ratelimit.rateLimit
 import io.ktor.server.routing.routing
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.CountDownLatch
 import javax.sql.DataSource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.slf4j.LoggerFactory
 
 private val logger = LoggerFactory.getLogger("Application")
+
+/** Repeated logins otherwise leave the refresh_tokens table growing forever with dead rows. */
+private val REFRESH_TOKEN_CLEANUP_INTERVAL: Duration = Duration.ofHours(24)
 
 /** Everything a caller needs to shut the running server down cleanly. */
 class ServerHandle internal constructor(
@@ -226,6 +234,17 @@ fun Application.module(
     val refreshTokens = ExposedRefreshTokenRepository(database)
     val jwtService = JwtService(config.jwtSecret)
     val authService = AuthService(clinicUsers, refreshTokens, jwtService, config)
+
+    // Runs once immediately (covers startup) and then every REFRESH_TOKEN_CLEANUP_INTERVAL.
+    // Application's coroutineContext is cancelled by Ktor when the engine stops, so this loop
+    // needs no explicit shutdown wiring.
+    launch {
+        while (isActive) {
+            runCatching { refreshTokens.deleteExpiredAndRevoked(Instant.now().toString()) }
+                .onFailure { logger.warn("Refresh token cleanup failed", it) }
+            delay(REFRESH_TOKEN_CLEANUP_INTERVAL.toMillis())
+        }
+    }
     val auditLogRepository: AuditLogRepository = ExposedAuditLogRepository(database)
     val patientService = PatientService(ExposedPatientRepository(database), auditLogRepository)
     val patientFileService = PatientFileService(ExposedPatientFileRepository(database), PatientFileStorage(java.io.File(config.uploadsPath)))
