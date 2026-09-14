@@ -110,28 +110,59 @@ class _MainShellState extends State<MainShell> {
           ),
         ],
       ),
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: Colors.grey.shade200, width: 0.5)),
-        ),
-        child: BottomNavigationBar(
-          currentIndex: _currentIndex,
-          onTap: _onTabTapped,
-          type: BottomNavigationBarType.fixed,
-          showSelectedLabels: true,
-          showUnselectedLabels: true,
-          selectedItemColor: Theme.of(context).primaryColor,
-          unselectedItemColor: Colors.grey,
-          iconSize: 26,
-          selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
-          unselectedLabelStyle: const TextStyle(fontSize: 11),
-          items: availableScreens.map<BottomNavigationBarItem>((s) {
-            return BottomNavigationBarItem(
-              icon: Icon(s['icon'] as IconData),
-              activeIcon: Icon(s['activeIcon'] as IconData),
-              label: s['label'] as String,
-            );
-          }).toList(),
+      bottomNavigationBar: _buildFooter(context, availableScreens),
+    );
+  }
+
+  /// Same permission-driven item list as before (still 2-7 items depending on
+  /// role) — only the visuals changed: the active tab gets a rounded pill
+  /// (icon + label) instead of the stock `BottomNavigationBar`'s
+  /// label-under-icon look for every item.
+  Widget _buildFooter(BuildContext context, List<Map<String, dynamic>> availableScreens) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 16, offset: const Offset(0, -4))],
+      ),
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: List.generate(availableScreens.length, (index) {
+              final item = availableScreens[index];
+              final isSelected = index == _currentIndex;
+              return GestureDetector(
+                onTap: () => _onTabTapped(index),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  padding: EdgeInsets.symmetric(horizontal: isSelected ? 16 : 10, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: isSelected ? Theme.of(context).primaryColor : Colors.transparent,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isSelected ? item['activeIcon'] as IconData : item['icon'] as IconData,
+                        color: isSelected ? Colors.white : Colors.grey,
+                        size: 24,
+                      ),
+                      if (isSelected) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          item['label'] as String,
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ),
         ),
       ),
     );
