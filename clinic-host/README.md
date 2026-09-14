@@ -33,18 +33,26 @@ builds, nothing to keep in sync by hand.
   inside a foreground service, so the server keeps running with the screen off or the app UI
   closed. Publishes its live status (`Stopped` / `Starting` / `Running(port, lanAddresses)` /
   `Failed(message)`) as a `StateFlow` the UI observes.
-- **`ServerSettingsStore`** — port, admin login email, auto-start-on-boot, and two secrets
-  generated once per install and stored in an Android Keystore-backed encrypted file: the JWT
-  signing secret and the admin bootstrap password. Neither is ever the well-known
+- **`ServerSettingsStore`** — port, admin login email/username, hotspot name/password, auto-start-on-boot,
+  and two secrets generated once per install and stored in an Android Keystore-backed encrypted file: the
+  JWT signing secret and the admin bootstrap password. Neither is ever the well-known
   `dev-insecure-secret-change-me` / `admin-change-me` defaults `clinic-system` falls back to —
   a real per-install secret matters here in a way it doesn't for a JVM deployment, since this
   device can be physically picked up in a waiting room.
+- **`AdminAccountClient`** — renames the admin account or changes its password by calling the
+  running server's own HTTP API over loopback. Needed because the bootstrap admin is only ever
+  created once (see `AdminBootstrap.ensureAdminExists`); after that, editing
+  `ServerSettingsStore`'s cached email/password no longer touches the real account, so this goes
+  through the actual `/api/v1/clinics/{clinicId}/users/{id}` and `/api/v1/auth/change-password`
+  endpoints instead, then updates the local cache to match on success.
 - **`BootReceiver`** — restarts the service on device boot if auto-start is enabled.
 - **`MainActivity`** (Jetpack Compose) — start/stop, the LAN address(es) + port to type into
-  `clinic-app`'s settings screen, port/admin-email fields, an auto-start toggle, a
-  reveal-on-demand admin password, and a button to request exemption from battery optimization
-  (recommended — without it, Android can pause the server after the screen's been off a while,
-  disconnecting every other device on the network).
+  `clinic-app`'s settings screen, a port field, an auto-start toggle, an admin account section
+  (rename username/email, change password — both go through `AdminAccountClient`, not just this
+  screen's local settings), an optional custom hotspot name/password (Android 11+; older devices
+  keep Android's auto-generated one), and live status + a fix action for battery optimization and
+  background-activity restriction (recommended — without these, Android can pause the server
+  after the screen's been off a while, disconnecting every other device on the network).
 
 ## ⚠️ The one thing that needs verifying on a real device
 
@@ -87,4 +95,5 @@ project, only a JVM. Before trusting this on a real clinic device:
    `ApiConfig` (`http://<address>:8080` by default).
 4. Reveal the generated admin email/password once and use it to log in from `clinic-app` the
    first time; create real staff accounts from there and stop using the bootstrap admin day to
-   day.
+   day. To rename the bootstrap admin or change its password later, use the **Admin account**
+   section in Advanced mode — it updates the real account on the server, not just this screen.

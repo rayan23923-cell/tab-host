@@ -2,7 +2,9 @@ package com.clinichost.app.service
 
 import android.content.Context
 import android.location.LocationManager
+import android.net.wifi.SoftApConfiguration
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,7 +52,12 @@ object HotspotManager {
         return locationManager.isLocationEnabled
     }
 
-    fun start(context: Context) {
+    /** True only from API 30 (Android 11) onward — [SoftApConfiguration] wasn't accepted by
+     * [WifiManager.startLocalOnlyHotspot] before that, so [start]'s custom name/password is
+     * silently ignored (Android picks its own) on older devices rather than failing outright. */
+    fun supportsCustomCredentials(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+    fun start(context: Context, customSsid: String? = null, customPassword: String? = null) {
         if (status.value is HotspotState.On || status.value is HotspotState.Starting) return
         status.value = HotspotState.Starting
 
@@ -63,42 +70,58 @@ object HotspotManager {
             return
         }
 
-        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        try {
-            wifiManager.startLocalOnlyHotspot(
-                object : WifiManager.LocalOnlyHotspotCallback() {
-                    override fun onStarted(res: WifiManager.LocalOnlyHotspotReservation) {
-                        reservation = res
-                        @Suppress("DEPRECATION")
-                        val config = res.wifiConfiguration
-                        val ssid = config?.SSID ?: res.softApConfiguration?.ssid ?: "(unknown)"
-                        @Suppress("DEPRECATION")
-                        val password = config?.preSharedKey ?: res.softApConfiguration?.passphrase ?: "(unknown)"
-                        status.value = HotspotState.On(ssid = ssid.trim('"'), password = password)
-                    }
-
-                    override fun onStopped() {
-                        reservation = null
-                        status.value = HotspotState.Off
-                    }
-
-                    override fun onFailed(reason: Int) {
-                        reservation = null
-                        status.value = HotspotState.Failed(
-                            when (reason) {
-                                WifiManager.LocalOnlyHotspotCallback.ERROR_NO_CHANNEL -> "No Wi-Fi channel available"
-                                WifiManager.LocalOnlyHotspotCallback.ERROR_GENERIC -> "Generic failure"
-                                WifiManager.LocalOnlyHotspotCallback.ERROR_INCOMPATIBLE_MODE ->
-                                    "Wi-Fi is in a mode that can't host a hotspot right now"
-                                WifiManager.LocalOnlyHotspotCallback.ERROR_TETHERING_DISALLOWED ->
-                                    "Tethering is disallowed on this device (MDM/admin policy)"
-                                else -> "Failed (code $reason)"
-                            },
-                        )
-                    }
-                },
-                Handler(Looper.getMainLooper()),
+        val trimmedSsid = customSsid?.trim()?.takeIf { it.isNotEmpty() }
+        val trimmedPassword = customPassword?.trim()?.takeIf { it.isNotEmpty() }
+        if (trimmedPassword != null && trimmedPassword.length !in 8..63) {
+            status.value = HotspotState.Failed(
+                "Hotspot password must be between 8 and 63 characters (a Wi-Fi WPA2 requirement).",
             )
+            return
+        }
+
+        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val callback = object : WifiManager.LocalOnlyHotspotCallback() {
+            override fun onStarted(res: WifiManager.LocalOnlyHotspotReservation) {
+                reservation = res
+                @Suppress("DEPRECATION")
+                val config = res.wifiConfiguration
+                val ssid = config?.SSID ?: res.softApConfiguration?.ssid ?: "(unknown)"
+                @Suppress("DEPRECATION")
+                val password = config?.preSharedKey ?: res.softApConfiguration?.passphrase ?: "(unknown)"
+                status.value = HotspotState.On(ssid = ssid.trim('"'), password = password)
+            }
+
+            override fun onStopped() {
+                reservation = null
+                status.value = HotspotState.Off
+            }
+
+            override fun onFailed(reason: Int) {
+                reservation = null
+                status.value = HotspotState.Failed(
+                    when (reason) {
+                        WifiManager.LocalOnlyHotspotCallback.ERROR_NO_CHANNEL -> "No Wi-Fi channel available"
+                        WifiManager.LocalOnlyHotspotCallback.ERROR_GENERIC -> "Generic failure"
+                        WifiManager.LocalOnlyHotspotCallback.ERROR_INCOMPATIBLE_MODE ->
+                            "Wi-Fi is in a mode that can't host a hotspot right now"
+                        WifiManager.LocalOnlyHotspotCallback.ERROR_TETHERING_DISALLOWED ->
+                            "Tethering is disallowed on this device (MDM/admin policy)"
+                        else -> "Failed (code $reason)"
+                    },
+                )
+            }
+        }
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (trimmedSsid != null || trimmedPassword != null)) {
+                val config = SoftApConfiguration.Builder().apply {
+                    if (trimmedSsid != null) setSsid(trimmedSsid)
+                    if (trimmedPassword != null) setPassphrase(trimmedPassword, SoftApConfiguration.SECURITY_TYPE_WPA2_PSK)
+                }.build()
+                wifiManager.startLocalOnlyHotspot(config, context.mainExecutor, callback)
+            } else {
+                wifiManager.startLocalOnlyHotspot(callback, Handler(Looper.getMainLooper()))
+            }
         } catch (e: Exception) {
             reservation = null
             status.value = HotspotState.Failed(e.message ?: e.toString())

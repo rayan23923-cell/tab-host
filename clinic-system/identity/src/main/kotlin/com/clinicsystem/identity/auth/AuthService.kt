@@ -79,6 +79,29 @@ class AuthService(
         refreshTokens.revoke(existing.id, Instant.now().toString())
     }
 
+    /**
+     * Self-service password change: requires knowing the current password (a caller with only a
+     * still-valid access token but no password, e.g. a stolen session, can't use this to lock the
+     * real owner out). Does not touch existing refresh tokens — unlike a full "revoke everywhere"
+     * flow, this only defends against a leaked/guessed password, so leaving other already-trusted
+     * devices logged in is an acceptable tradeoff.
+     */
+    suspend fun changePassword(userId: String, currentPassword: String, newPassword: String) {
+        val user = clinicUsers.findById(userId) ?: throw invalidCredentials()
+        if (!PasswordHasher.verify(currentPassword, user.passwordHash)) {
+            throw AppException.Unauthorized(code = "INVALID_CREDENTIALS", message = "Current password is incorrect")
+        }
+        if (newPassword.length < MIN_PASSWORD_LENGTH) {
+            throw AppException.Validation(
+                code = "PASSWORD_TOO_SHORT",
+                message = "New password must be at least $MIN_PASSWORD_LENGTH characters",
+            )
+        }
+        clinicUsers.update(
+            user.copy(passwordHash = PasswordHasher.hash(newPassword), updatedAt = Instant.now().toString()),
+        )
+    }
+
     private suspend fun issueTokens(user: ClinicUser, now: Instant): LoginResult {
         val accessToken = jwtService.createAccessToken(
             userId = user.id,
@@ -125,4 +148,8 @@ class AuthService(
 
     private fun accountDisabled() =
         AppException.Unauthorized(code = "ACCOUNT_DISABLED", message = "This account has been disabled")
+
+    companion object {
+        const val MIN_PASSWORD_LENGTH = 8
+    }
 }

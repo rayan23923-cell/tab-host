@@ -147,6 +147,7 @@ Mikrotik/الراوتر الذي كان من ضمن تلك الـ~30 وقتها 
 | POST | `/api/v1/auth/login` | عام (بريد + كلمة مرور) |
 | POST | `/api/v1/auth/refresh` | عام (يتطلب refresh token صالح) |
 | POST | `/api/v1/auth/logout` | عام (idempotent) |
+| POST | `/api/v1/auth/change-password` | أي حساب مسجّل دخول (لنفسه فقط، يتطلب كلمة المرور الحالية) |
 | GET, POST | `/api/v1/clinics` | super-admin فقط |
 | GET, PUT | `/api/v1/clinics/{id}` | مالك العيادة (admin) أو super-admin |
 | GET, POST | `/api/v1/clinics/{id}/users` | صلاحية `system_users` + نفس العيادة (أو super-admin) |

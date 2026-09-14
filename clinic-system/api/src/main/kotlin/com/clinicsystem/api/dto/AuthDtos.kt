@@ -12,6 +12,9 @@ data class RefreshRequest(val refreshToken: String)
 data class LogoutRequest(val refreshToken: String)
 
 @Serializable
+data class ChangePasswordRequest(val currentPassword: String, val newPassword: String)
+
+@Serializable
 data class TokenResponse(
     val accessToken: String,
     val accessTokenExpiresAt: String,

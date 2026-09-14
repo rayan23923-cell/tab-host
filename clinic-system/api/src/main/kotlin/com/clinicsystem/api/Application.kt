@@ -263,7 +263,7 @@ fun Application.module(
         healthRoutes(dataSource, config)
         apiV1Routes()
         rateLimit(AUTH_RATE_LIMIT) {
-            authRoutes(authService)
+            authRoutes(authService, jwtService)
         }
         clinicRoutes(clinics, clinicUsers, jwtService)
         clinicUserRoutes(clinicUsers, jwtService)

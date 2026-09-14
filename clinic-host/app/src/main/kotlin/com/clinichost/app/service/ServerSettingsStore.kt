@@ -86,6 +86,25 @@ class ServerSettingsStore(context: Context) {
         prefs.edit().putString(KEY_ADMIN_PASSWORD, password).apply()
     }
 
+    /** Local cache of the admin account's username, kept in sync after a successful rename. */
+    var adminUsername: String
+        get() = prefs.getString(KEY_ADMIN_USERNAME, DEFAULT_ADMIN_USERNAME) ?: DEFAULT_ADMIN_USERNAME
+        set(value) = prefs.edit().putString(KEY_ADMIN_USERNAME, value).apply()
+
+    /**
+     * Custom hotspot name/password, set from the Advanced dashboard. Null means "let Android pick
+     * one" — [HotspotManager] only passes a [android.net.wifi.SoftApConfiguration] when both this
+     * and the platform version (API 30+) support it; on older Android these are silently ignored
+     * rather than failing the whole hotspot.
+     */
+    var hotspotSsid: String?
+        get() = prefs.getString(KEY_HOTSPOT_SSID, null)
+        set(value) = prefs.edit().putString(KEY_HOTSPOT_SSID, value).apply()
+
+    var hotspotPassword: String?
+        get() = prefs.getString(KEY_HOTSPOT_PASSWORD, null)
+        set(value) = prefs.edit().putString(KEY_HOTSPOT_PASSWORD, value).apply()
+
     private fun generateSecret(byteLength: Int = 32): String {
         val bytes = ByteArray(byteLength)
         SecureRandom().nextBytes(bytes)
@@ -100,7 +119,11 @@ class ServerSettingsStore(context: Context) {
         private const val KEY_SIMPLE_MODE = "simple_mode"
         private const val KEY_JWT_SECRET = "jwt_secret"
         private const val KEY_ADMIN_PASSWORD = "admin_password"
+        private const val KEY_ADMIN_USERNAME = "admin_username"
+        private const val KEY_HOTSPOT_SSID = "hotspot_ssid"
+        private const val KEY_HOTSPOT_PASSWORD = "hotspot_password"
         const val DEFAULT_PORT = 8080
         const val DEFAULT_ADMIN_EMAIL = "admin@clinic.local"
+        const val DEFAULT_ADMIN_USERNAME = "admin"
     }
 }

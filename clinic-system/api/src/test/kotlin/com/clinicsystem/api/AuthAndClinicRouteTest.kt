@@ -212,6 +212,54 @@ class AuthAndClinicRouteTest {
     }
 
     @Test
+    fun `changing password with the correct current password works and the old one stops working`() = testApplication {
+        installTestApp(dbFile)
+        val token = client.login(TestSupport.ADMIN_EMAIL, TestSupport.ADMIN_PASSWORD)
+
+        val changeResponse = client.post("/api/v1/auth/change-password") {
+            header(HttpHeaders.Authorization, "Bearer ${token.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody("""{"currentPassword":"${TestSupport.ADMIN_PASSWORD}","newPassword":"new-pass-123"}""")
+        }
+        assertEquals(HttpStatusCode.NoContent, changeResponse.status)
+
+        val oldPasswordLogin = client.post("/api/v1/auth/login") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(LoginRequest.serializer(), LoginRequest(TestSupport.ADMIN_EMAIL, TestSupport.ADMIN_PASSWORD)))
+        }
+        assertEquals(HttpStatusCode.Unauthorized, oldPasswordLogin.status)
+
+        val newPasswordLogin = client.login(TestSupport.ADMIN_EMAIL, "new-pass-123")
+        assertEquals(TestSupport.ADMIN_EMAIL, newPasswordLogin.user.email)
+    }
+
+    @Test
+    fun `changing password with the wrong current password is rejected`() = testApplication {
+        installTestApp(dbFile)
+        val token = client.login(TestSupport.ADMIN_EMAIL, TestSupport.ADMIN_PASSWORD)
+
+        val response = client.post("/api/v1/auth/change-password") {
+            header(HttpHeaders.Authorization, "Bearer ${token.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody("""{"currentPassword":"totally-wrong","newPassword":"new-pass-123"}""")
+        }
+        assertEquals(HttpStatusCode.Unauthorized, response.status)
+    }
+
+    @Test
+    fun `changing password to something too short is rejected`() = testApplication {
+        installTestApp(dbFile)
+        val token = client.login(TestSupport.ADMIN_EMAIL, TestSupport.ADMIN_PASSWORD)
+
+        val response = client.post("/api/v1/auth/change-password") {
+            header(HttpHeaders.Authorization, "Bearer ${token.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody("""{"currentPassword":"${TestSupport.ADMIN_PASSWORD}","newPassword":"short"}""")
+        }
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+    }
+
+    @Test
     fun `a clinic admin cannot reach another clinic's users`() = testApplication {
         installTestApp(dbFile)
         val superAdminToken = client.login(TestSupport.ADMIN_EMAIL, TestSupport.ADMIN_PASSWORD)

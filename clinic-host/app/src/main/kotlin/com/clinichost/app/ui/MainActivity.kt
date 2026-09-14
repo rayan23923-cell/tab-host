@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.clinichost.app.service.AdminAccountClient
 import com.clinichost.app.service.BackupManager
 import com.clinichost.app.service.BackupWorker
 import com.clinichost.app.service.ClinicHostForegroundService
@@ -44,6 +45,9 @@ import java.text.DateFormat
 import java.time.Duration
 import java.time.Instant
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -61,7 +65,7 @@ class MainActivity : ComponentActivity() {
         }
 
         val locationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) HotspotManager.start(this)
+            if (granted) HotspotManager.start(this, settings.hotspotSsid, settings.hotspotPassword)
         }
 
         val smsPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -84,7 +88,7 @@ class MainActivity : ComponentActivity() {
                             if (androidx.core.content.ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
                                 android.content.pm.PackageManager.PERMISSION_GRANTED
                             ) {
-                                HotspotManager.start(this)
+                                HotspotManager.start(this, settings.hotspotSsid, settings.hotspotPassword)
                             } else {
                                 locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
                             }
@@ -210,9 +214,7 @@ private fun AdvancedDashboard(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var port by remember { mutableStateOf(settings.port.toString()) }
-    var adminEmail by remember { mutableStateOf(settings.adminEmail) }
     var autoStart by remember { mutableStateOf(settings.autoStartOnBoot) }
-    var showAdminPassword by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -251,6 +253,7 @@ private fun AdvancedDashboard(
                 "devices talk to each other on this one.",
             style = MaterialTheme.typography.bodySmall,
         )
+        HotspotCredentialsSection(settings = settings, enabled = hotspotStatus is HotspotState.Off || hotspotStatus is HotspotState.Failed)
         HotspotSection(hotspotStatus = hotspotStatus, onStart = onStartHotspot, onStop = onStopHotspot)
 
         HorizontalDivider()
@@ -321,13 +324,6 @@ private fun AdvancedDashboard(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        OutlinedTextField(
-            value = adminEmail,
-            onValueChange = { adminEmail = it },
-            label = { Text("Admin login email") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
 
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text("Start automatically on boot", modifier = Modifier.weight(1f))
@@ -335,28 +331,20 @@ private fun AdvancedDashboard(
         }
 
         Button(
-            onClick = {
-                port.toIntOrNull()?.let { settings.port = it }
-                settings.adminEmail = adminEmail
-            },
+            onClick = { port.toIntOrNull()?.let { settings.port = it } },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Save settings") }
 
         HorizontalDivider()
 
-        Text("Admin login", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("Admin account", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(
-            "Generated once for this install — never the clinic-system default password. " +
-                "Use it to sign in from the Flutter app the first time.",
+            "The password below was generated once for this install — never clinic-system's " +
+                "insecure development default. Renaming or changing it here updates the real " +
+                "account other devices log in with, not just what's shown on this screen.",
             style = MaterialTheme.typography.bodySmall,
         )
-        Text("Email: ${settings.adminEmail}")
-        if (showAdminPassword) {
-            Text("Password: ${settings.adminPassword}", fontWeight = FontWeight.Bold)
-        }
-        TextButton(onClick = { showAdminPassword = !showAdminPassword }) {
-            Text(if (showAdminPassword) "Hide password" else "Show password")
-        }
+        AdminAccountSection(settings = settings, serverPort = (status as? ServerStatus.Running)?.port)
 
         HorizontalDivider()
 
@@ -367,6 +355,130 @@ private fun AdvancedDashboard(
             style = MaterialTheme.typography.bodySmall,
         )
         PowerSettingsSection(onRequestBatteryExemption = onRequestBatteryExemption)
+    }
+}
+
+/**
+ * Renames the admin account or changes its password by calling the running server's own HTTP
+ * API (see [AdminAccountClient]) — editing [ServerSettingsStore]'s cached copy alone wouldn't
+ * touch the real account once it's been bootstrapped once. Disabled while the server is stopped,
+ * since there's nothing listening on [serverPort] to call.
+ */
+@Composable
+private fun AdminAccountSection(settings: ServerSettingsStore, serverPort: Int?) {
+    val scope = rememberCoroutineScope()
+    var username by remember { mutableStateOf(settings.adminUsername) }
+    var email by remember { mutableStateOf(settings.adminEmail) }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var isBusy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var messageIsError by remember { mutableStateOf(false) }
+
+    val enabled = serverPort != null && !isBusy
+
+    fun report(outcome: AdminAccountClient.Outcome, successText: String) {
+        isBusy = false
+        when (outcome) {
+            is AdminAccountClient.Outcome.Success -> {
+                message = successText
+                messageIsError = false
+            }
+            is AdminAccountClient.Outcome.Failure -> {
+                message = outcome.message
+                messageIsError = true
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (serverPort == null) {
+            Text("Start the server first to rename the account or change its password.", style = MaterialTheme.typography.bodySmall)
+        }
+
+        OutlinedTextField(
+            value = username,
+            onValueChange = { username = it },
+            label = { Text("Admin username") },
+            singleLine = true,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it },
+            label = { Text("Admin login email") },
+            singleLine = true,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(
+            enabled = enabled && username.isNotBlank() && email.isNotBlank(),
+            onClick = {
+                val port = serverPort ?: return@Button
+                isBusy = true
+                message = null
+                scope.launch {
+                    val outcome = withContext(Dispatchers.IO) {
+                        AdminAccountClient.rename(port, settings.adminEmail, settings.adminPassword, username, email)
+                    }
+                    if (outcome is AdminAccountClient.Outcome.Success) {
+                        settings.adminUsername = username
+                        settings.adminEmail = email
+                    }
+                    report(outcome, "Renamed. Use the new email to log in from now on.")
+                }
+            },
+        ) { Text("Rename account") }
+
+        if (showPassword) {
+            Text("Current password: ${settings.adminPassword}", fontWeight = FontWeight.Bold)
+        }
+        TextButton(onClick = { showPassword = !showPassword }) {
+            Text(if (showPassword) "Hide current password" else "Show current password")
+        }
+
+        OutlinedTextField(
+            value = newPassword,
+            onValueChange = { newPassword = it },
+            label = { Text("New password (min. 8 characters)") },
+            singleLine = true,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = confirmPassword,
+            onValueChange = { confirmPassword = it },
+            label = { Text("Confirm new password") },
+            singleLine = true,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(
+            enabled = enabled && newPassword.length >= 8 && newPassword == confirmPassword,
+            onClick = {
+                val port = serverPort ?: return@Button
+                isBusy = true
+                message = null
+                val passwordToSet = newPassword
+                scope.launch {
+                    val outcome = withContext(Dispatchers.IO) {
+                        AdminAccountClient.changePassword(port, settings.adminEmail, settings.adminPassword, passwordToSet)
+                    }
+                    if (outcome is AdminAccountClient.Outcome.Success) {
+                        settings.setAdminPassword(passwordToSet)
+                        newPassword = ""
+                        confirmPassword = ""
+                    }
+                    report(outcome, "Password changed.")
+                }
+            },
+        ) { Text("Change password") }
+
+        message?.let {
+            Text(it, color = if (messageIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+        }
     }
 }
 
@@ -653,6 +765,60 @@ private fun formatUptime(duration: Duration): String {
     val hours = duration.toHours()
     val minutes = duration.toMinutesPart()
     return if (hours > 0) "$hours س $minutes د" else "$minutes د"
+}
+
+/**
+ * Lets the tablet's owner pick the hotspot's own name/password instead of Android's randomly
+ * generated one — easier for clinic staff to recognize and type on other devices. Only takes
+ * effect on API 30+ ([HotspotManager.supportsCustomCredentials]); older devices keep Android's
+ * auto-generated credentials regardless of what's saved here.
+ */
+@Composable
+private fun HotspotCredentialsSection(settings: ServerSettingsStore, enabled: Boolean) {
+    var ssid by remember { mutableStateOf(settings.hotspotSsid ?: "") }
+    var password by remember { mutableStateOf(settings.hotspotPassword ?: "") }
+
+    if (!HotspotManager.supportsCustomCredentials()) {
+        Text(
+            "This device's Android version doesn't support choosing a custom hotspot name or " +
+                "password — it will keep using one Android generates automatically.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        return
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "Optional — leave blank to let Android generate a name/password automatically.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedTextField(
+            value = ssid,
+            onValueChange = { ssid = it },
+            label = { Text("Hotspot name") },
+            singleLine = true,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("Hotspot password (8-63 characters)") },
+            singleLine = true,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (!enabled) {
+            Text("Stop the hotspot first to change these.", style = MaterialTheme.typography.bodySmall)
+        }
+        Button(
+            enabled = enabled,
+            onClick = {
+                settings.hotspotSsid = ssid.trim().takeIf { it.isNotEmpty() }
+                settings.hotspotPassword = password.trim().takeIf { it.isNotEmpty() }
+            },
+        ) { Text("Save hotspot name/password") }
+    }
 }
 
 @Composable
