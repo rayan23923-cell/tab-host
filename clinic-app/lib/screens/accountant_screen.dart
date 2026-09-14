@@ -221,6 +221,7 @@ Widget _buildFilterSection(BuildContext context, L10nProvider l10n) {
             Expanded(
               child: DropdownButtonFormField<String>(
                 value: _departmentFilter,
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: l10n.translate('select_department') ?? 'Select Department',
                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -242,6 +243,7 @@ Widget _buildFilterSection(BuildContext context, L10nProvider l10n) {
             Expanded(
               child: DropdownButtonFormField<String>(
                 value: _dateFilterType,
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: l10n.translate('filter_by_date') ?? 'Filter by Date',
                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -294,6 +296,7 @@ Widget _buildFilterSection(BuildContext context, L10nProvider l10n) {
               Expanded(
                 child: DropdownButtonFormField<String>(
                   value: _printFormat,
+                  isExpanded: true,
                   decoration: InputDecoration(
                     labelText: l10n.translate('print_format') ?? 'Format',
                     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -483,6 +486,7 @@ Widget _buildFilterSection(BuildContext context, L10nProvider l10n) {
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     value: _printFormat,
+                    isExpanded: true,
                     decoration: InputDecoration(
                       labelText: l10n.translate('print_format') ?? 'Format',
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
