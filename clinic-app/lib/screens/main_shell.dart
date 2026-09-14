@@ -65,7 +65,7 @@ class _MainShellState extends State<MainShell> {
         'activeIcon': Icons.spa,
         'label': l10n.translate('cosmetic'),
       },
-      if (permissions.canAccess('expenses'))
+      if (permissions.canAccess('cost'))
         {
           'screen': const AccountantScreen(),
           'icon': Icons.account_balance_wallet_outlined,
