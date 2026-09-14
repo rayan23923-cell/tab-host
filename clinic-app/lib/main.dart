@@ -49,6 +49,8 @@ import 'providers/note_provider.dart';
 import 'screens/todo_list_screen.dart';
 import 'screens/inventory_todo_screen.dart';
 import 'screens/notes_screen.dart';
+import 'screens/messages_screen.dart';
+import 'providers/message_provider.dart';
 import 'screens/settings_screen.dart';
 import 'providers/permission_provider.dart';
 import 'providers/theme_provider.dart';
@@ -235,6 +237,10 @@ void main() {
           ChangeNotifierProxyProvider<PermissionProvider, PatientProvider>(
             create: (_) => PatientProvider(),
             update: (_, permissionProvider, patientProvider) => patientProvider!..updateCurrentUser(permissionProvider.currentUser),
+          ),
+          ChangeNotifierProxyProvider<PermissionProvider, MessageProvider>(
+            create: (_) => MessageProvider(),
+            update: (_, permissionProvider, messageProvider) => messageProvider!..updateCurrentUser(permissionProvider.currentUser),
           ),
           ChangeNotifierProxyProvider2<LogProvider, PermissionProvider, CostProvider>(
             create: (_) => CostProvider(),
@@ -437,6 +443,9 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
         case 'patient_assigned':
           nav.pushNamed('/patient_list');
           break;
+        case 'message':
+          nav.pushNamed('/messages');
+          break;
         // Add more cases as needed
         default:
           if (payload.startsWith('assign_')) {
@@ -498,6 +507,7 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
         '/services': (context) => const ServicesManagementScreen(),
         '/todo': (context) => const ToDoListScreen(),
         '/notes': (context) => const NotesScreen(),
+        '/messages': (context) => const MessagesScreen(),
         '/settings': (context) => const SettingsScreen(),
         '/expenses': (context) => const ExpensesScreen(),
         '/logs': (context) => const LogsScreen(),

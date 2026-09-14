@@ -174,6 +174,10 @@ Mikrotik/الراوتر الذي كان من ضمن تلك الـ~30 وقتها 
 | GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/oral-conditions[/​{id}]` | نفس ما سبق (لا صلاحية منفصلة للفم في التطبيق) |
 | GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/notes[/​{id}]` | صلاحية `notes` |
 | GET, POST, PUT, DELETE | `/api/v1/clinics/{id}/todos[/​{id}]` | صلاحية `dashboard_todo` |
+| GET, POST | `/api/v1/clinics/{id}/messages` | صلاحية `messages` — رسائل بين الموظفين (broadcast لكل العيادة أو رسالة مباشرة) |
+| PUT | `/api/v1/clinics/{id}/messages/{id}/read` | نفس ما سبق، ولمُستلِم الرسالة المباشرة فقط |
+| GET | `/api/v1/clinics/{id}/staff-directory` | صلاحية `messages` — أسماء الموظفين لاختيار مُستلِم |
+| WS | `/api/v1/clinics/{id}/realtime` | نفس مصادقة REST (Bearer JWT كـ header عند فتح الاتصال) — يدفع الرسائل الجديدة فور وصولها لكل جهاز متصل حاليًا، بديل محلي (LAN) لأي push يعتمد إنترنت حقيقي كـ FCM لأن هذا السيرفر يعمل على شبكة Wi-Fi محلية بلا ضمان اتصال إنترنت |
 
 ## التحقق الذي تم فعليًا
 

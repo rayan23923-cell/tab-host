@@ -176,6 +176,11 @@ const List<PermissionGroup> kPermissionGroups = [
     icon: Icons.note,
   ),
   PermissionGroup(
+    id: 'messages',
+    label: 'Staff Messages',
+    icon: Icons.forum_outlined,
+  ),
+  PermissionGroup(
     id: 'dashboard_todo',
     label: 'Dashboard To-Do List',
     icon: Icons.checklist,

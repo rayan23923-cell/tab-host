@@ -1,0 +1,73 @@
+package com.clinicsystem.messaging
+
+import com.clinicsystem.core.error.AppException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
+
+class MessageServiceTest {
+
+    private fun newService(): MessageService {
+        val db = MessagingTestSupport.freshDatabase()
+        return MessageService(ExposedMessageRepository(db))
+    }
+
+    @Test
+    fun `sending a broadcast stores a null recipient`() = runTest {
+        val service = newService()
+        val message = service.sendMessage(clinicId = "c1", senderId = "u1", senderName = "Reception", recipientId = null, body = "Staff meeting at 5pm")
+        assertNull(message.recipientId)
+        assertEquals(message, service.getMessage(message.id))
+    }
+
+    @Test
+    fun `an empty message body is rejected`() = runTest {
+        val service = newService()
+        assertFailsWith<AppException.Validation> {
+            service.sendMessage(clinicId = "c1", senderId = "u1", senderName = "Reception", recipientId = null, body = "   ")
+        }
+    }
+
+    @Test
+    fun `listVisibleTo includes broadcasts and this account's own direct messages only`() = runTest {
+        val service = newService()
+        val broadcast = service.sendMessage(clinicId = "c1", senderId = "u1", senderName = "Reception", recipientId = null, body = "Broadcast")
+        val toDoctor = service.sendMessage(clinicId = "c1", senderId = "u1", senderName = "Reception", recipientId = "doctor1", body = "Patient waiting")
+        val toSomeoneElse = service.sendMessage(clinicId = "c1", senderId = "u1", senderName = "Reception", recipientId = "doctor2", body = "Not for doctor1")
+
+        val visibleToDoctor1 = service.listVisibleTo("c1", "doctor1").map { it.id }
+        assertTrue(broadcast.id in visibleToDoctor1)
+        assertTrue(toDoctor.id in visibleToDoctor1)
+        assertTrue(toSomeoneElse.id !in visibleToDoctor1)
+    }
+
+    @Test
+    fun `listVisibleTo is scoped to the given clinic`() = runTest {
+        val service = newService()
+        service.sendMessage(clinicId = "c1", senderId = "u1", senderName = "Reception", recipientId = null, body = "For c1")
+        service.sendMessage(clinicId = "c2", senderId = "u1", senderName = "Reception", recipientId = null, body = "For c2")
+        assertEquals(1, service.listVisibleTo("c1", "anyone").size)
+    }
+
+    @Test
+    fun `markRead sets readAt only for the actual recipient`() = runTest {
+        val service = newService()
+        val message = service.sendMessage(clinicId = "c1", senderId = "u1", senderName = "Reception", recipientId = "doctor1", body = "Patient waiting")
+
+        assertFailsWith<AppException.Forbidden> { service.markRead(message.id, "doctor2") }
+
+        val read = service.markRead(message.id, "doctor1")
+        assertNotNull(read.readAt)
+    }
+
+    @Test
+    fun `markRead on a broadcast is rejected since it has no single recipient`() = runTest {
+        val service = newService()
+        val broadcast = service.sendMessage(clinicId = "c1", senderId = "u1", senderName = "Reception", recipientId = null, body = "Broadcast")
+        assertFailsWith<AppException.Forbidden> { service.markRead(broadcast.id, "anyone") }
+    }
+}

@@ -20,6 +20,7 @@ import '../providers/prescription_history_provider.dart';
 import '../providers/cost_provider.dart';
 import '../providers/printer_provider.dart';
 import '../providers/permission_provider.dart';
+import '../providers/message_provider.dart';
 import '../providers/clinic_provider.dart';
 import '../providers/todo_provider.dart';
 import '../providers/expense_provider.dart';
@@ -631,6 +632,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _actionData(l10n.translate('accountant'), Icons.account_balance_wallet, Colors.brown.shade700, () => Navigator.pushNamed(context, '/accountant')),
     ];
 
+    final messages = context.watch<MessageProvider>();
     final opsActions = [
       if (permissions.canAccess('stock'))
         _actionData(l10n.translate('inventory'), Icons.inventory, Colors.brown.shade700, () => Navigator.pushNamed(context, '/stock')),
@@ -638,6 +640,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _actionData('Inventory To-Do', Icons.fact_check_outlined, Colors.teal.shade700, () => Navigator.pushNamed(context, '/inventory_todo')),
       if (permissions.canAccess('dashboard_todo'))
         _actionData(l10n.translate('todo_list'), Icons.check_circle_outline, Colors.orange.shade800, () => Navigator.pushNamed(context, '/todo')),
+      if (permissions.canAccess('messages'))
+        _actionData(
+          l10n.translate('messages'),
+          Icons.forum_outlined,
+          Colors.cyan.shade700,
+          () => Navigator.pushNamed(context, '/messages'),
+          badgeCount: messages.unreadCount,
+        ),
       if (permissions.currentUser?.defaultRole == UserRole.doctor)
         _actionData(l10n.translate('doctor_dashboard'), Icons.dashboard_customize, Colors.indigo.shade600, () => Navigator.pushNamed(context, '/doctor_dashboard')),
     ];
@@ -682,13 +692,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
           icon: action['icon'],
           color: action['color'],
           onTap: action['onTap'],
+          badgeCount: action['badgeCount'] as int?,
         );
       },
     );
   }
 
-  Map<String, dynamic> _actionData(String title, IconData icon, Color color, VoidCallback onTap) {
-    return {'title': title, 'icon': icon, 'color': color, 'onTap': onTap};
+  Map<String, dynamic> _actionData(String title, IconData icon, Color color, VoidCallback onTap, {int? badgeCount}) {
+    return {'title': title, 'icon': icon, 'color': color, 'onTap': onTap, 'badgeCount': badgeCount};
   }
 
   void _showSettings(BuildContext context) {

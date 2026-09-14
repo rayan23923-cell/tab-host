@@ -219,6 +219,34 @@ class NotificationService {
     return true;
   }
 
+  /// A new staff message (see `MessageProvider`) — its own channel, separate from
+  /// [showLocalNotification]'s `alert_channel`, so a future settings screen could let staff mute
+  /// one without the other. `Importance.max` on Android plays the channel's default sound and
+  /// shows a heads-up banner automatically; this is this app's only notification path that isn't
+  /// gated on real internet access (no FCM involved — see `RealtimeService`), since it fires from
+  /// a message the LAN WebSocket already delivered.
+  static Future<void> showMessageNotification({
+    required int id,
+    required String title,
+    required String body,
+    String? payload,
+  }) async {
+    if (!_initialized) await initialize();
+
+    const androidDetails = AndroidNotificationDetails(
+      'messages_channel',
+      'Staff Messages',
+      channelDescription: 'New messages from other staff members',
+      importance: Importance.max,
+      priority: Priority.high,
+      showWhen: true,
+    );
+
+    const notificationDetails = NotificationDetails(android: androidDetails);
+
+    await _notifications.show(id, title, body, notificationDetails, payload: payload);
+  }
+
   /// Show a simple local notification immediately
   static Future<void> showLocalNotification({
     required int id,

@@ -1688,4 +1688,52 @@ class ClinicSystemApiService {
   /// reference (`uploadPatientFile`'s returned `url`) rather than a path on local device
   /// storage — callers use this to pick `Image.network` vs `Image.file`.
   static bool isRemoteFileRef(String path) => path.startsWith('/api/v1/') || path.startsWith('http://') || path.startsWith('https://');
+
+  // --- Messaging ---
+  //
+  // See clinic-system/README.md's realtime WebSocket entry: this is a LAN-only push channel
+  // (no Firebase/FCM involved, since this server has no guaranteed real internet access), so
+  // `RealtimeService` opens its own `ws://` connection directly rather than going through this
+  // class's `http`-based `_authorized` helper — [currentAccessToken] below is what it uses to
+  // authenticate that connection the same way every REST call here does.
+
+  Future<List<Map<String, dynamic>>> fetchMessages(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/messages'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> sendMessage({required String clinicId, String? recipientId, required String body}) {
+    return _authorized(() async {
+      final response = await http.post(
+        _uri('/api/v1/clinics/$clinicId/messages'),
+        headers: _authHeaders,
+        body: jsonEncode({'recipientId': recipientId, 'body': body}),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> markMessageRead({required String clinicId, required String messageId}) {
+    return _authorized(() async {
+      final response = await http.put(_uri('/api/v1/clinics/$clinicId/messages/$messageId/read'), headers: _authHeaders);
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> fetchStaffDirectory(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/staff-directory'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  /// The access token to authenticate the realtime WebSocket handshake with (see
+  /// [RealtimeService]) — loads it from storage first if this is the first call this session,
+  /// same as every other method here via [_authorized].
+  Future<String?> currentAccessToken() async {
+    await _loadTokens();
+    return _accessToken;
+  }
 }

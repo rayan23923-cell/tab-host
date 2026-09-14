@@ -7,7 +7,10 @@ import com.clinicsystem.api.plugins.configureErrorHandling
 import com.clinicsystem.api.plugins.configureRateLimiting
 import com.clinicsystem.api.plugins.configureRequestLimits
 import com.clinicsystem.api.plugins.configureSerialization
+import com.clinicsystem.api.plugins.configureWebSockets
 import com.clinicsystem.api.routes.apiV1Routes
+import com.clinicsystem.api.routes.messagingRoutes
+import com.clinicsystem.api.routes.realtimeRoutes
 import com.clinicsystem.api.routes.appointmentRoutes
 import com.clinicsystem.api.routes.auditLogRoutes
 import com.clinicsystem.api.routes.authRoutes
@@ -57,6 +60,9 @@ import com.clinicsystem.notes.ExposedTodoItemRepository
 import com.clinicsystem.notes.NoteService
 import com.clinicsystem.notes.NotesMigrations
 import com.clinicsystem.notes.TodoItemService
+import com.clinicsystem.messaging.ExposedMessageRepository
+import com.clinicsystem.messaging.MessageService
+import com.clinicsystem.messaging.MessagingMigrations
 import com.clinicsystem.cosmetic.CosmeticCatalogServiceService
 import com.clinicsystem.cosmetic.CosmeticMigrations
 import com.clinicsystem.cosmetic.CosmeticPackageService
@@ -179,7 +185,7 @@ fun startServer(config: AppConfig): ServerHandle {
             PrescriptionMigrations.all() + FinanceMigrations.all() + QueueMigrations.all() +
             LaboratoryMigrations.all() + XRayMigrations.all() + PharmacyMigrations.all() +
             ConditionsMigrations.all() + NotesMigrations.all() + CosmeticMigrations.all() +
-            AppointmentMigrations.all(),
+            AppointmentMigrations.all() + MessagingMigrations.all(),
     )
     logger.info("DATABASE_CONNECTED")
 
@@ -251,6 +257,7 @@ fun Application.module(
     val roleTemplateService = RoleTemplateService(ExposedRoleTemplateRepository(database))
     val userProfileImageService = UserProfileImageService(clinicUsers, UserProfileImageStorage(java.io.File(config.uploadsPath)))
     val appointmentService = AppointmentService(ExposedAppointmentRepository(database))
+    val messageService = MessageService(ExposedMessageRepository(database))
 
     configureSerialization()
     configureErrorHandling()
@@ -258,6 +265,7 @@ fun Application.module(
     configureConnectedClientsTracking()
     configureRequestLimits(config.maxRequestBodyBytes, config.maxUploadBytes)
     configureRateLimiting(config.authRateLimitPerMinute)
+    configureWebSockets()
 
     routing {
         healthRoutes(dataSource, config)
@@ -299,5 +307,7 @@ fun Application.module(
             jwtService,
         )
         cosmeticSessionFileRoutes(cosmeticSessionFileService, clinicUsers, jwtService)
+        messagingRoutes(messageService, clinicUsers, jwtService)
+        realtimeRoutes(clinicUsers, jwtService)
     }
 }

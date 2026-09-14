@@ -188,6 +188,8 @@ class DashboardActionTile extends StatefulWidget {
   final IconData icon;
   final Color color;
   final VoidCallback onTap;
+  /// Small red count badge in the top-right corner (e.g. unread messages) — hidden when null or 0.
+  final int? badgeCount;
 
   const DashboardActionTile({
     super.key,
@@ -195,6 +197,7 @@ class DashboardActionTile extends StatefulWidget {
     required this.icon,
     required this.color,
     required this.onTap,
+    this.badgeCount,
   });
 
   @override
@@ -211,37 +214,57 @@ class _DashboardActionTileState extends State<DashboardActionTile> {
       onExit: (_) => setState(() => _isHovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            boxShadow: [
-              BoxShadow(
-                color: _isHovered ? widget.color.withOpacity(0.18) : Colors.black.withOpacity(0.04),
-                blurRadius: _isHovered ? 14 : 10,
-                offset: const Offset(0, 4),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(
+                    color: _isHovered ? widget.color.withOpacity(0.18) : Colors.black.withOpacity(0.04),
+                    blurRadius: _isHovered ? 14 : 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
               ),
-            ],
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: widget.color.withOpacity(0.12), shape: BoxShape.circle),
-                child: Icon(widget.icon, color: widget.color, size: 24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(color: widget.color.withOpacity(0.12), shape: BoxShape.circle),
+                    child: Icon(widget.icon, color: widget.color, size: 24),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    widget.title,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: DashTheme.textDark),
+                  ),
+                ],
               ),
-              const SizedBox(height: 10),
-              Text(
-                widget.title,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: DashTheme.textDark),
+            ),
+            if ((widget.badgeCount ?? 0) > 0)
+              Positioned(
+                top: -6,
+                right: -6,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  constraints: const BoxConstraints(minWidth: 20),
+                  decoration: BoxDecoration(color: Colors.red.shade600, borderRadius: BorderRadius.circular(12)),
+                  child: Text(
+                    widget.badgeCount! > 99 ? '99+' : '${widget.badgeCount}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                ),
               ),
-            ],
-          ),
+          ],
         ),
       ),
     );
