@@ -511,6 +511,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _actionData(l10n.translate('queue'), Icons.queue, Colors.teal, () => Navigator.pushNamed(context, '/queue')),
       if (permissions.canAccess('prescription'))
         _actionData(l10n.translate('prescription'), Icons.assignment, Colors.purple, () => Navigator.pushNamed(context, '/prescription')),
+      // Moved off the bottom nav bar (used to permanently occupy a tab each, crowding it for
+      // any role holding several of these permissions at once) and into this grid instead.
+      if (permissions.canAccess('x_ray'))
+        _actionData(l10n.translate('x_ray'), Icons.document_scanner, Colors.blueGrey.shade700, () => Navigator.pushNamed(context, '/xray')),
+      if (permissions.canAccess('pharmacy'))
+        _actionData(l10n.translate('pharmacy'), Icons.local_pharmacy, Colors.pink.shade600, () => Navigator.pushNamed(context, '/pharmacy')),
+      if (permissions.canAccess('laboratory'))
+        _actionData(l10n.translate('laboratory'), Icons.biotech, Colors.deepPurple.shade400, () => Navigator.pushNamed(context, '/laboratory')),
+      if (permissions.canAccess('cosmetic'))
+        _actionData(l10n.translate('cosmetic'), Icons.spa, Colors.purple.shade300, () => Navigator.pushNamed(context, '/cosmetic')),
     ];
 
     final financialActions = [
@@ -520,6 +530,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _actionData(l10n.translate('expenses'), Icons.money_off, Colors.red.shade800, () => Navigator.pushNamed(context, '/expenses')),
       if (permissions.canAccess('cost'))
         _actionData(l10n.translate('dept_finance'), Icons.pie_chart, Colors.indigo, () => Navigator.pushNamed(context, '/departmental_finance')),
+      // Also moved off the bottom nav bar, same reasoning as the clinical modules above.
+      if (permissions.canAccess('cost'))
+        _actionData(l10n.translate('accountant'), Icons.account_balance_wallet, Colors.brown.shade700, () => Navigator.pushNamed(context, '/accountant')),
     ];
 
     final opsActions = [

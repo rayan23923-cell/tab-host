@@ -1,17 +1,10 @@
 import 'package:flutter/material.dart';
 import 'dashboard_screen.dart';
-import 'appointments_screen.dart';
-import 'profile_screen.dart';
 import 'settings_screen.dart';
-import 'pharmacy_screen.dart';
-import 'laboratory_screen.dart';
-import 'xray_screen.dart';
-import 'cosmetic_screen.dart';
 import 'package:provider/provider.dart';
 import '../providers/permission_provider.dart';
 import '../providers/l10n_provider.dart';
 import '../widgets/clinic_archive_banner.dart';
-import 'accountant_screen.dart';
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -29,6 +22,10 @@ class _MainShellState extends State<MainShell> {
     debugPrint('AZO: MainShell initState');
   }
 
+  // X-Ray, Pharmacy, Laboratory, Cosmetic and Accountant used to each claim a permanent bottom
+  // nav slot, which crowded the bar (5+ tabs, truncated labels) for any role holding several of
+  // those permissions. They're reached from the Dashboard's "Clinical Services"/"Financial
+  // Management" grids instead now — this bar stays fixed at Dashboard + Settings.
   List<Map<String, dynamic>> _getAvailableScreens(PermissionProvider permissions, L10nProvider l10n) {
     return [
       {
@@ -37,41 +34,6 @@ class _MainShellState extends State<MainShell> {
         'activeIcon': Icons.home,
         'label': l10n.translate('dashboard'),
       },
-      if (permissions.canAccess('x_ray'))
-        {
-          'screen': const XRayScreen(),
-          'icon': Icons.document_scanner_outlined,
-          'activeIcon': Icons.document_scanner,
-          'label': l10n.translate('x_ray'),
-        },
-      if (permissions.canAccess('pharmacy'))
-        {
-          'screen': const PharmacyScreen(),
-          'icon': Icons.local_pharmacy_outlined,
-          'activeIcon': Icons.local_pharmacy,
-          'label': l10n.translate('pharmacy'),
-        },
-      if (permissions.canAccess('laboratory'))
-        {
-          'screen': const LaboratoryScreen(),
-          'icon': Icons.biotech_outlined,
-          'activeIcon': Icons.biotech,
-          'label': l10n.translate('laboratory'),
-        },
-      if (permissions.canAccess('cosmetic'))
-      {
-        'screen': const CosmeticScreen(),
-        'icon': Icons.spa_outlined,
-        'activeIcon': Icons.spa,
-        'label': l10n.translate('cosmetic'),
-      },
-      if (permissions.canAccess('cost'))
-        {
-          'screen': const AccountantScreen(),
-          'icon': Icons.account_balance_wallet_outlined,
-          'activeIcon': Icons.account_balance_wallet,
-          'label': l10n.translate('accountant') ?? 'Accountant',
-        },
       {
         'screen': const SettingsScreen(),
         'icon': Icons.settings_outlined,

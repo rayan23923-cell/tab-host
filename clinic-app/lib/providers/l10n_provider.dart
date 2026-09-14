@@ -1267,7 +1267,11 @@ class L10nProvider with ChangeNotifier {
         'preset_prices': 'مبالغ جاهزة',
         'adjust_price': 'تعديل المبلغ',
         'payment_required_error': 'يجب إكمال الدفع قبل الإرسال للطبيب',
-        
+        'select_source': 'اختر المصدر',
+        'camera': 'الكاميرا',
+        'gallery': 'المعرض',
+        'subscription_and_printing': 'الاشتراك والطباعة',
+
         // --- Permission Descriptions (Arabic) ---
         'patients_desc': 'الوصول إلى قائمة المرضى وعرض ملفاتهم',
         'patients_create_desc': 'إضافة مرضى جدد إلى النظام',
@@ -2074,7 +2078,11 @@ class L10nProvider with ChangeNotifier {
         'already_paid': 'Already Paid',
         'payment_completed': 'Payment completed',
         'payment_required_error': 'Payment must be completed before sending to doctor',
-        
+        'select_source': 'Select Source',
+        'camera': 'Camera',
+        'gallery': 'Gallery',
+        'subscription_and_printing': 'Subscription & Printing',
+
         // --- Permission Descriptions (English) ---
         'patients_desc': 'Access to patient list and viewing profiles',
         'patients_create_desc': 'Add new patients to the system',
