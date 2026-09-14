@@ -525,8 +525,10 @@ class PermissionProvider with ChangeNotifier {
   Future<bool> updateProfileImage(String userId, File imageFile) async {
     final index = _users.indexWhere((u) => u.id == userId);
     if (index == -1) return false;
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    if (clinicId == 'main_clinic') return false;
+    final clinicId = _currentUser?.clinicId;
+    // 'main_clinic' is clinic-system's real, working clinic id for this on-prem deployment —
+    // not the legacy Firebase placeholder it looks like — so it must not be excluded here.
+    if (clinicId == null) return false;
     try {
       final response = await _api.uploadUserProfileImage(clinicId: clinicId, userId: userId, file: imageFile);
       final imagePath = response['profileImage'] as String?;

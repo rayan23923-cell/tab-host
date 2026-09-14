@@ -156,7 +156,9 @@ class CosmeticProvider with ChangeNotifier {
   /// `CosmeticSessionFile.kind`. Mirrors `PatientProvider._uploadToServer`.
   Future<String?> uploadSessionImage(String sessionId, String kind, File file) async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic') return null;
+    // 'main_clinic' is clinic-system's real, working clinic id for this on-prem deployment —
+    // not the legacy Firebase placeholder it looks like — so it must not be excluded here.
+    if (clinicId == null) return null;
     try {
       final response = await _api.uploadCosmeticSessionFile(clinicId: clinicId, sessionId: sessionId, kind: kind, file: file);
       return response['url'] as String?;

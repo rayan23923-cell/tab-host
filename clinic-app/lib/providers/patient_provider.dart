@@ -556,7 +556,9 @@ class PatientProvider with ChangeNotifier {
   /// the upload failed (offline, no clinic yet, ...); callers keep showing the local copy then.
   Future<String?> _uploadToServer(String patientId, String kind, File file) async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic') return null;
+    // 'main_clinic' is clinic-system's real, working clinic id for this on-prem deployment —
+    // not the legacy Firebase placeholder it looks like — so it must not be excluded here.
+    if (clinicId == null) return null;
     try {
       final response = await _api.uploadPatientFile(clinicId: clinicId, patientId: patientId, kind: kind, file: file);
       return response['url'] as String?;
@@ -679,7 +681,7 @@ class PatientProvider with ChangeNotifier {
   Future<void> _deleteFileReference(String path) async {
     if (ClinicSystemApiService.isRemoteFileRef(path)) {
       final clinicId = _currentUser?.clinicId;
-      if (clinicId == null || clinicId == 'main_clinic') return;
+      if (clinicId == null) return;
       final fileId = path.split('/').last;
       try {
         await _api.deletePatientFile(clinicId: clinicId, fileId: fileId);

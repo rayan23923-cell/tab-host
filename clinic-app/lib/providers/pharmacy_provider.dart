@@ -732,7 +732,9 @@ class PharmacyProvider with ChangeNotifier {
   /// `imagePath` the drug already had) on failure — offline, no clinic yet, etc.
   Future<void> uploadDrugImage(String drugId, File file) async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic') return;
+    // 'main_clinic' is clinic-system's real, working clinic id for this on-prem deployment —
+    // not the legacy Firebase placeholder it looks like — so it must not be excluded here.
+    if (clinicId == null) return;
     try {
       final response = await _api.uploadPharmacyDrugImage(clinicId: clinicId, drugId: drugId, file: file);
       final updated = PharmacyDrug.fromMap(ClinicSystemApiService.pharmacyDrugResponseToJson(response));
@@ -749,7 +751,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> deleteDrugImage(String drugId) async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic') return;
+    if (clinicId == null) return;
     try {
       await _api.deletePharmacyDrugImage(clinicId: clinicId, drugId: drugId);
       final index = _drugs.indexWhere((d) => d.id == drugId);
