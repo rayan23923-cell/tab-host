@@ -22,7 +22,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => context.read<MessageProvider>().refresh());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final provider = context.read<MessageProvider>();
+      provider.refresh();
+      // Opening this screen means the user has seen every pending message — clear their
+      // notifications (and so the launcher icon's unread badge) the same as tapping one would.
+      provider.clearNotifications();
+    });
   }
 
   @override

@@ -225,6 +225,15 @@ class NotificationService {
   /// shows a heads-up banner automatically; this is this app's only notification path that isn't
   /// gated on real internet access (no FCM involved — see `RealtimeService`), since it fires from
   /// a message the LAN WebSocket already delivered.
+  ///
+  /// `channelShowBadge`/`number` are what put the small unread-count badge on the launcher icon
+  /// (Android draws this itself from active notifications — no extra plugin needed): each
+  /// message posts as its own notification with `number: 1`, so a launcher that sums those
+  /// (Samsung, Xiaomi, ...) shows the true count of *still-active* (unread) message
+  /// notifications, and a launcher that only shows a dot (stock/Pixel) still shows one. That
+  /// only stays accurate if something cancels the notification once the message is actually
+  /// read — see [cancelNotification], called from `MessageProvider` on read/on opening the
+  /// Messages screen.
   static Future<void> showMessageNotification({
     required int id,
     required String title,
@@ -240,11 +249,22 @@ class NotificationService {
       importance: Importance.max,
       priority: Priority.high,
       showWhen: true,
+      channelShowBadge: true,
+      autoCancel: true,
+      number: 1,
     );
 
     const notificationDetails = NotificationDetails(android: androidDetails);
 
     await _notifications.show(id, title, body, notificationDetails, payload: payload);
+  }
+
+  /// Dismisses one still-showing notification — removes it from the notification panel and,
+  /// since it's no longer "active", drops it out of whatever badge count the launcher is summing
+  /// (see [showMessageNotification]'s doc comment). Safe to call for an id that was already
+  /// dismissed (by the user, or by tapping it) — `cancel` on an unknown id is a no-op.
+  static Future<void> cancelNotification(int id) async {
+    await _notifications.cancel(id);
   }
 
   /// Show a simple local notification immediately

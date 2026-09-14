@@ -19,6 +19,12 @@ class MessageProvider with ChangeNotifier {
   List<StaffDirectoryEntry> _staff = [];
   bool _isLoading = false;
 
+  /// Ids of notifications currently showing (and so still contributing to the launcher's unread
+  /// badge — see `NotificationService.showMessageNotification`'s doc comment) that haven't been
+  /// cancelled yet. Cleared message-by-message via [markRead], or all at once via
+  /// [clearNotifications] when the user opens the Messages screen.
+  final Set<int> _activeNotificationIds = {};
+
   List<ChatMessage> get messages => List.unmodifiable(_messages);
   List<StaffDirectoryEntry> get staff => List.unmodifiable(_staff);
   bool get isLoading => _isLoading;
@@ -35,6 +41,7 @@ class MessageProvider with ChangeNotifier {
     _realtime.disconnect();
     _messages = [];
     _staff = [];
+    clearNotifications();
 
     if (user != null && _api.isLoggedIn) {
       _realtimeSub = _realtime.events.listen(_onRealtimeEvent);
@@ -82,9 +89,27 @@ class MessageProvider with ChangeNotifier {
     try {
       final raw = await _api.markMessageRead(clinicId: user.clinicId, messageId: messageId);
       _messages[index] = ChatMessage.fromJson(raw);
+      _dismissNotification(messageId);
       notifyListeners();
     } catch (e) {
       debugPrint('MessageProvider: markRead failed: $e');
+    }
+  }
+
+  /// Call when the user opens the Messages screen — they've now seen every message on screen,
+  /// broadcasts included (which have no per-user [ChatMessage.readAt] to mark), so every
+  /// still-active message notification should stop contributing to the launcher's unread badge.
+  void clearNotifications() {
+    for (final id in _activeNotificationIds) {
+      NotificationService.cancelNotification(id);
+    }
+    _activeNotificationIds.clear();
+  }
+
+  void _dismissNotification(String messageId) {
+    final id = messageId.hashCode;
+    if (_activeNotificationIds.remove(id)) {
+      NotificationService.cancelNotification(id);
     }
   }
 
@@ -99,8 +124,10 @@ class MessageProvider with ChangeNotifier {
     notifyListeners();
 
     if (message.senderId != _currentUser?.id) {
+      final id = message.id.hashCode;
+      _activeNotificationIds.add(id);
       NotificationService.showMessageNotification(
-        id: message.id.hashCode,
+        id: id,
         title: message.senderName,
         body: message.body,
         payload: 'message',
