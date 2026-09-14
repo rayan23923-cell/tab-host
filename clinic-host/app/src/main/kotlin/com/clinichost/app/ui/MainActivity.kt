@@ -117,6 +117,29 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** True once the user has exempted this app from Doze/App Standby battery optimization. */
+private fun isIgnoringBatteryOptimizations(context: android.content.Context): Boolean {
+    val powerManager = context.getSystemService(PowerManager::class.java) ?: return false
+    return powerManager.isIgnoringBatteryOptimizations(context.packageName)
+}
+
+/**
+ * True if Android (or an OEM battery manager surfaced through the standard Settings screen) has
+ * restricted this app's background activity — a separate switch from the Doze exemption above,
+ * found under Settings → Apps → this app → Battery → Restricted.
+ */
+private fun isBackgroundRestricted(context: android.content.Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+    val activityManager = context.getSystemService(android.app.ActivityManager::class.java) ?: return false
+    return activityManager.isBackgroundRestricted
+}
+
+private fun openAppSettings(context: android.content.Context) {
+    context.startActivity(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+    )
+}
+
 @Composable
 private fun ClinicHostScreen(
     settings: ServerSettingsStore,
@@ -151,7 +174,11 @@ private fun ClinicHostScreen(
         }
         if (simpleMode) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                SimpleDashboard(status = status, settings = settings)
+                SimpleDashboard(
+                    status = status,
+                    settings = settings,
+                    onRequestBatteryExemption = onRequestBatteryExemption,
+                )
             }
         } else {
             AdvancedDashboard(
@@ -333,14 +360,62 @@ private fun AdvancedDashboard(
 
         HorizontalDivider()
 
-        OutlinedButton(onClick = onRequestBatteryExemption, modifier = Modifier.fillMaxWidth()) {
-            Text("Disable battery optimization for this app")
-        }
+        Text("Power settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(
-            "Recommended: without this, Android may pause the server after the screen has been " +
-                "off for a while, disconnecting every device on the network.",
+            "Checked live from Android — these can be silently reset by a system update, so it's " +
+                "worth confirming again after one.",
             style = MaterialTheme.typography.bodySmall,
         )
+        PowerSettingsSection(onRequestBatteryExemption = onRequestBatteryExemption)
+    }
+}
+
+@Composable
+private fun PowerSettingsSection(onRequestBatteryExemption: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var batteryUnrestricted by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    var backgroundRestricted by remember { mutableStateOf(isBackgroundRestricted(context)) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            batteryUnrestricted = isIgnoringBatteryOptimizations(context)
+            backgroundRestricted = isBackgroundRestricted(context)
+            kotlinx.coroutines.delay(3_000)
+        }
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Battery optimization", fontWeight = FontWeight.Bold)
+            Text(
+                if (batteryUnrestricted) {
+                    "✓ Disabled for this app — the server can keep running with the screen off"
+                } else {
+                    "⚠ Still enabled — Android may pause the server after the screen has been off " +
+                        "for a while, disconnecting every device on the network"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (batteryUnrestricted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            )
+        }
+        if (!batteryUnrestricted) {
+            Button(onClick = onRequestBatteryExemption) { Text("Fix") }
+        }
+    }
+
+    if (backgroundRestricted) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Background activity", fontWeight = FontWeight.Bold)
+                Text(
+                    "⚠ Restricted by Android — open this app's Settings → Battery and set it to " +
+                        "\"Unrestricted\" or the server may stop while the app isn't on screen",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            OutlinedButton(onClick = { openAppSettings(context) }) { Text("Open settings") }
+        }
     }
 }
 
@@ -352,7 +427,11 @@ private fun AdvancedDashboard(
  * way to know if a client is a phone or a tablet, only that some IP made a request recently.
  */
 @Composable
-private fun SimpleDashboard(status: ServerStatus, settings: ServerSettingsStore) {
+private fun SimpleDashboard(
+    status: ServerStatus,
+    settings: ServerSettingsStore,
+    onRequestBatteryExemption: () -> Unit,
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var storage by remember { mutableStateOf(DeviceStatus.storage()) }
     var battery by remember { mutableStateOf(DeviceStatus.battery(context)) }
@@ -361,6 +440,8 @@ private fun SimpleDashboard(status: ServerStatus, settings: ServerSettingsStore)
     var backups by remember { mutableStateOf(BackupManager.listBackups(context)) }
     var autoBackup by remember { mutableStateOf(settings.autoBackupEnabled) }
     var autoStart by remember { mutableStateOf(settings.autoStartOnBoot) }
+    var batteryUnrestricted by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    var backgroundRestricted by remember { mutableStateOf(isBackgroundRestricted(context)) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -369,6 +450,8 @@ private fun SimpleDashboard(status: ServerStatus, settings: ServerSettingsStore)
             connectedDevices = ConnectedClientsTracker.countSeenWithin(Duration.ofMinutes(10))
             now = Instant.now()
             backups = BackupManager.listBackups(context)
+            batteryUnrestricted = isIgnoringBatteryOptimizations(context)
+            backgroundRestricted = isBackgroundRestricted(context)
             kotlinx.coroutines.delay(5_000)
         }
     }
@@ -439,6 +522,46 @@ private fun SimpleDashboard(status: ServerStatus, settings: ServerSettingsStore)
                     "${storage.freeGbText()} متاحة من ${storage.totalGbText()}",
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
+        }
+
+        if (!batteryUnrestricted || backgroundRestricted) {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("إعدادات الطاقة", fontWeight = FontWeight.Bold)
+                    if (!batteryUnrestricted) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "⚠ غير محمي من إيقاف البطارية",
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                Text(
+                                    "قد يوقف النظام الخادم بعد مدة من إغلاق الشاشة، فينقطع الاتصال عن كل الأجهزة",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            Button(onClick = onRequestBatteryExemption) { Text("إصلاح") }
+                        }
+                    }
+                    if (backgroundRestricted) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "⚠ النشاط في الخلفية مقيّد",
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                Text(
+                                    "افتح إعدادات التطبيق ثم البطارية واختر \"غير مقيّد\"",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            OutlinedButton(onClick = { openAppSettings(context) }) { Text("فتح") }
+                        }
+                    }
+                }
             }
         }
 
