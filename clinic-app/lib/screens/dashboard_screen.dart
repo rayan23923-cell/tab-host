@@ -21,6 +21,7 @@ import '../providers/cost_provider.dart';
 import '../providers/printer_provider.dart';
 import '../providers/permission_provider.dart';
 import '../providers/message_provider.dart';
+import '../models/chat_message.dart';
 import '../providers/clinic_provider.dart';
 import '../providers/todo_provider.dart';
 import '../providers/expense_provider.dart';
@@ -143,7 +144,110 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
       drawer: const MainDrawer(),
+      floatingActionButton: context.watch<PermissionProvider>().canAccess('messages')
+          ? FloatingActionButton.extended(
+              onPressed: () => _showQuickCallSheet(context),
+              backgroundColor: Colors.red.shade600,
+              icon: const Icon(Icons.campaign_rounded, color: Colors.white),
+              label: Text(
+                context.watch<L10nProvider>().translate('quick_call'),
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+            )
+          : null,
     );
+  }
+
+  /// One-tap alert for staff who can't step away to type a message — reuses the same messaging
+  /// backend (direct message to every RECEPTION-role account, or a broadcast) that Messages
+  /// already sends over, so it shows up there too and still fires a push notification.
+  void _showQuickCallSheet(BuildContext context) {
+    final l10n = context.read<L10nProvider>();
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(l10n.translate('quick_call'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 16),
+              _quickCallButton(
+                sheetContext: sheetContext,
+                icon: Icons.support_agent,
+                color: Colors.blue.shade700,
+                label: l10n.translate('call_reception'),
+                onTap: () => _sendQuickCall(context, role: 'RECEPTION', bodyKey: 'quick_call_reception_body'),
+              ),
+              const SizedBox(height: 12),
+              _quickCallButton(
+                sheetContext: sheetContext,
+                icon: Icons.emergency_share,
+                color: Colors.red.shade700,
+                label: l10n.translate('request_assistance'),
+                onTap: () => _sendQuickCall(context, role: null, bodyKey: 'quick_call_assistance_body'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _quickCallButton({
+    required BuildContext sheetContext,
+    required IconData icon,
+    required Color color,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      child: ElevatedButton.icon(
+        onPressed: () {
+          Navigator.pop(sheetContext);
+          onTap();
+        },
+        icon: Icon(icon, color: Colors.white),
+        label: Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: color,
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        ),
+      ),
+    );
+  }
+
+  /// [role] targets every staff account with that server role (falling back to a broadcast if
+  /// none are registered, so the call still reaches someone instead of silently going nowhere);
+  /// null broadcasts to the whole clinic directly.
+  Future<void> _sendQuickCall(BuildContext context, {required String? role, required String bodyKey}) async {
+    final l10n = context.read<L10nProvider>();
+    final messageProvider = context.read<MessageProvider>();
+    final currentUser = context.read<PermissionProvider>().currentUser;
+    final body = '🔔 ${l10n.translate(bodyKey)} — ${currentUser?.username ?? ''}';
+
+    try {
+      final targets = role == null ? const <StaffDirectoryEntry>[] : messageProvider.staff.where((s) => s.defaultRole == role).toList();
+      if (role != null && targets.isNotEmpty) {
+        for (final target in targets) {
+          await messageProvider.send(recipientId: target.id, body: body);
+        }
+      } else {
+        await messageProvider.send(recipientId: null, body: body);
+      }
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.translate('quick_call_sent'))));
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 
   Widget _buildHeader(BuildContext context) {
@@ -682,7 +786,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         maxCrossAxisExtent: 180,
         crossAxisSpacing: 10,
         mainAxisSpacing: 10,
-        childAspectRatio: 1.1,
+        childAspectRatio: 1.0,
       ),
       itemCount: actions.length,
       itemBuilder: (context, index) {

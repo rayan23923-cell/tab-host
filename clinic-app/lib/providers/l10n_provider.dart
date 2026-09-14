@@ -1280,6 +1280,12 @@ class L10nProvider with ChangeNotifier {
         'camera': 'الكاميرا',
         'gallery': 'المعرض',
         'subscription_and_printing': 'الاشتراك والطباعة',
+        'quick_call': 'نداء سريع',
+        'call_reception': 'استدعاء الاستقبال',
+        'request_assistance': 'طلب مساعدة عاجلة',
+        'quick_call_sent': 'تم إرسال النداء',
+        'quick_call_reception_body': 'نداء عاجل: مطلوب حضور الاستقبال فوراً',
+        'quick_call_assistance_body': 'نداء عاجل: مطلوب مساعدة فورية',
 
         // --- Permission Descriptions (Arabic) ---
         'patients_desc': 'الوصول إلى قائمة المرضى وعرض ملفاتهم',
@@ -2100,6 +2106,12 @@ class L10nProvider with ChangeNotifier {
         'camera': 'Camera',
         'gallery': 'Gallery',
         'subscription_and_printing': 'Subscription & Printing',
+        'quick_call': 'Quick Call',
+        'call_reception': 'Call Reception',
+        'request_assistance': 'Request Urgent Assistance',
+        'quick_call_sent': 'Call sent',
+        'quick_call_reception_body': 'Urgent call: reception needed immediately',
+        'quick_call_assistance_body': 'Urgent call: immediate assistance needed',
 
         // --- Permission Descriptions (English) ---
         'patients_desc': 'Access to patient list and viewing profiles',
