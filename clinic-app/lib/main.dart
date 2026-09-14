@@ -82,6 +82,7 @@ import 'screens/medical_assessment_screen.dart';
 import 'providers/clinic_management_provider.dart';
 import 'screens/super_admin_dashboard.dart';
 import 'screens/accountant_screen.dart';
+import 'widgets/clinic_sidebar.dart';
 
 
 
@@ -502,6 +503,7 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
         '/logs': (context) => const LogsScreen(),
         '/archived_patients': (context) => const ArchivedPatientsScreen(),
         '/profile': (context) => const ProfileScreen(),
+        '/clinic_info': (context) => const ClinicSidebar(),
         '/doctor_dashboard': (context) => const DoctorDashboardScreen(),
         '/pharmacy': (context) => const PharmacyScreen(),
         '/tv_setup': (context) => const TvSetupScreen(),

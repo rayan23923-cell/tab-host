@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'settings_dialog.dart';
-import '../widgets/clinic_sidebar.dart';
+import '../widgets/main_drawer.dart';
 import '../providers/l10n_provider.dart';
 import '../providers/patient_provider.dart';
 import '../providers/service_provider.dart';
@@ -135,9 +135,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ),
       ),
-      endDrawer: context.watch<PermissionProvider>().canAccess('clinic_info')
-          ? const ClinicSidebar()
-          : null,
+      drawer: const MainDrawer(),
     );
   }
 
@@ -152,6 +150,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         children: [
           Row(
             children: [
+              // Opens MainDrawer — profile/photo, language and clinic info (the old
+              // clinic-info-only endDrawer) all live there now instead of as separate header
+              // icons, so this row stays to just the essentials.
+              Builder(
+                builder: (context) => IconButton(
+                  icon: const Icon(Icons.menu, color: DashTheme.textDark),
+                  onPressed: () => Scaffold.of(context).openDrawer(),
+                ),
+              ),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -190,28 +197,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   );
                 },
-              ),
-              if (context.watch<PermissionProvider>().canAccess('clinic_info'))
-                IconButton(
-                  icon: const Icon(Icons.business_center_outlined, color: DashTheme.textDark),
-                  tooltip: l10n.translate('clinic_info'),
-                  onPressed: () => Scaffold.of(context).openEndDrawer(),
-                ),
-              DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: l10n.locale.languageCode,
-                  icon: const Icon(Icons.language, color: DashTheme.textDark, size: 20),
-                  style: const TextStyle(color: DashTheme.textDark, fontSize: 12),
-                  onChanged: (String? newValue) {
-                    if (newValue != null) {
-                      l10n.setLocale(Locale(newValue));
-                    }
-                  },
-                  items: const [
-                    DropdownMenuItem(value: 'en', child: Text('EN')),
-                    DropdownMenuItem(value: 'ar', child: Text('AR')),
-                  ],
-                ),
               ),
             ],
           ),
