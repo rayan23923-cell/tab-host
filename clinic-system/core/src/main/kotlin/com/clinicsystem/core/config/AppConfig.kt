@@ -24,6 +24,18 @@ data class AppConfig(
      * must override this to an Android-compatible SQLite JDBC driver instead.
      */
     val jdbcDriverClassName: String,
+    /**
+     * When false, [com.clinicsystem.database.DataSourceFactory] hands out a single directly-
+     * instantiated JDBC connection instead of pooling through HikariCP. Exists for JDBC drivers
+     * that only implement a subset of `java.sql.Connection` (e.g. one bridging Android's native
+     * SQLite, whose runtime `java.sql.Connection` interface itself omits JDBC 4.1 additions like
+     * `getNetworkTimeout()`): HikariCP's own connection setup calls such optional methods
+     * unconditionally and does not catch the resulting `NoSuchMethodError` — confirmed on a real
+     * device, not assumed — so pooling such a driver through Hikari fails every time before a
+     * single connection is ever handed out. `:database` already runs SQLite with a
+     * `maximumPoolSize` of 1 regardless, so a real pool buys nothing here anyway.
+     */
+    val useConnectionPool: Boolean,
     val jwtSecret: String,
     val tokenExpirationMinutes: Long,
     val refreshTokenValidityDays: Long,
@@ -81,6 +93,7 @@ data class AppConfig(
                 timezone = timezone,
                 databasePath = env("DATABASE_PATH") ?: DEFAULT_DATABASE_PATH,
                 jdbcDriverClassName = env("JDBC_DRIVER_CLASS_NAME") ?: DEFAULT_JDBC_DRIVER_CLASS_NAME,
+                useConnectionPool = env("JDBC_USE_CONNECTION_POOL")?.toBooleanStrictOrNull() ?: true,
                 jwtSecret = env("JWT_SECRET") ?: DEFAULT_DEV_JWT_SECRET,
                 tokenExpirationMinutes = tokenExpiration,
                 refreshTokenValidityDays = refreshTokenDays,

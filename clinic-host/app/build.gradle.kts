@@ -25,8 +25,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    // logback-classic/logback-core (pulled in transitively from clinic-system's :api, a desktop
+    // JVM logging backend) both ship META-INF/INDEX.LIST, which collides when merged into an APK.
+    packaging {
+        resources.excludes.add("META-INF/INDEX.LIST")
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
@@ -35,21 +43,23 @@ dependencies {
     // settings.gradle.kts — startServer(config)/ServerHandle from :api, transitively pulling
     // in :core, :database, :identity, :patients, :prescriptions and Ktor/Exposed/Hikari.
     implementation("com.clinicsystem:api:1.0.0")
+    // :api depends on :core via `implementation`, so it isn't exposed transitively — this app
+    // calls AppConfig.load(...) directly (see ClinicHostForegroundService), so it needs :core
+    // on its own compile classpath too.
+    implementation("com.clinicsystem:core:1.0.0")
+    // Same story for :database — AndroidSqliteConnection implements its RealCloseable so
+    // SingleConnectionDataSource can tell a real shutdown apart from Exposed's per-transaction
+    // close() (see RealCloseable's doc comment).
+    implementation("com.clinicsystem:database:1.0.0")
 
     // clinic-system's :database module hardcodes org.xerial:sqlite-jdbc's driver class name as
     // AppConfig's default, but that driver's native binaries target desktop OSes and do not
-    // load on Android's ART runtime. SQLDroid wraps Android's built-in native SQLite behind the
-    // same java.sql.Driver interface, so ClinicHostForegroundService overrides
-    // JDBC_DRIVER_CLASS_NAME to point at it instead (see AppConfig.jdbcDriverClassName).
-    //
-    // UNVERIFIED: there is no Android SDK/emulator in the environment that wrote this project,
-    // so this pairing (Exposed's JDBC access patterns + HikariCP's single-connection pool +
-    // SQLDroid) has not been run once. Validate this on a real device before relying on it; if
-    // SQLDroid doesn't work out, the fallback is a small Room/androidx.sqlite-backed
-    // `PatientRepository`/`PrescriptionRepository`... implementation swapped in per-module, or
-    // driving clinic-system as a plain JVM child process via Termux-style packaging instead of
-    // in-process.
-    implementation("org.sqldroid:sqldroid:1.0.3")
+    // load on Android's ART runtime. This app's own com.clinichost.app.jdbc.AndroidSqliteDriver
+    // (see that package) bridges Exposed/HikariCP to Android's native SQLite instead —
+    // ClinicHostForegroundService overrides JDBC_DRIVER_CLASS_NAME to point at it (see
+    // AppConfig.jdbcDriverClassName). SQLDroid was tried first here but its connect() hung
+    // indefinitely on a real device — confirmed by testing, not assumed — so it was replaced
+    // rather than debugged further; see AndroidSqliteDriver's doc comment for the full story.
 
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.1")
@@ -60,4 +70,12 @@ dependencies {
     implementation("androidx.compose.material3:material3")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+
+    // Renders the "scan to connect" QR code on the status screen — just the encoder (no camera/
+    // scanning UI needed here, that lives in clinic-app).
+    implementation("com.google.zxing:core:3.5.3")
+
+    // Schedules the periodic automatic backup (see BackupWorker) — survives reboots and respects
+    // Doze/battery constraints better than a hand-rolled AlarmManager + coroutine loop would.
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 }

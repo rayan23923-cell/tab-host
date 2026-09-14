@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.clinichost.app.R
@@ -16,9 +15,17 @@ import com.clinicsystem.api.ServerHandle
 import com.clinicsystem.api.startServer
 import com.clinicsystem.core.config.AppConfig
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Runs clinic-system's Ktor server for as long as this app is meant to be "the clinic station".
@@ -29,6 +36,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class ClinicHostForegroundService : Service() {
 
     private var handle: ServerHandle? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -38,14 +46,37 @@ class ClinicHostForegroundService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification(contentText = getString(R.string.notification_channel_description)))
         status.value = ServerStatus.Starting
 
+        // logback.xml resolves ${LOG_DIR:-./logs} via System.getProperty/getenv directly — it
+        // never goes through AppConfig's env lookup lambda below, so setting "LOG_DIR" there
+        // (as every other setting here does) silently does nothing. "./logs" resolves relative
+        // to a working directory Android doesn't give this process write access to, so every
+        // rotation attempt failed with ENOENT and no log file was ever written — confirmed by
+        // reading the server's own logcat output. Must be set before Application.kt's top-level
+        // `logger` property is first touched (by startServer() below), since that's what
+        // triggers logback's one-time static init.
+        System.setProperty("LOG_DIR", File(applicationContext.filesDir, "logs").absolutePath)
+
         val settings = ServerSettingsStore(applicationContext)
         val config = AppConfig.load { key ->
             when (key) {
                 "SERVER_PORT" -> settings.port.toString()
                 "DATABASE_PATH" -> File(applicationContext.filesDir, "clinicsystem.db").absolutePath
-                // See app/build.gradle.kts's comment on the SQLDroid dependency: xerial's
-                // desktop-only sqlite-jdbc driver (clinic-system's own default) cannot load here.
-                "JDBC_DRIVER_CLASS_NAME" -> "org.sqldroid.SQLDroidDriver"
+                // Same relative-path problem as LOG_DIR above: the default "./data/uploads"
+                // resolves against a working directory this process can't write to. Unlike
+                // LOG_DIR this one *is* read through AppConfig's own env lookup (not a separate
+                // system property), so overriding it here is enough on its own.
+                "UPLOADS_PATH" -> File(applicationContext.filesDir, "uploads").absolutePath
+                // xerial's desktop-only sqlite-jdbc driver (clinic-system's own default) cannot
+                // load on Android; SQLDroid was tried first but its connect() hung indefinitely
+                // on a real device (see AndroidSqliteDriver's doc comment for the full story).
+                "JDBC_DRIVER_CLASS_NAME" -> "com.clinichost.app.jdbc.AndroidSqliteDriver"
+                // Confirmed on a real device: HikariCP's own connection setup calls
+                // Connection.getNetworkTimeout() unconditionally, which doesn't exist on
+                // Android's runtime java.sql.Connection interface at all (a JDBC 4.1 addition
+                // Android's core libraries never picked up) — an unrecoverable NoSuchMethodError
+                // at the interface-dispatch level, regardless of what this app's own Connection
+                // class implements. See AppConfig.useConnectionPool's doc comment.
+                "JDBC_USE_CONNECTION_POOL" -> "false"
                 "JWT_SECRET" -> settings.jwtSecret
                 "ADMIN_BOOTSTRAP_EMAIL" -> settings.adminEmail
                 "ADMIN_BOOTSTRAP_PASSWORD" -> settings.adminPassword
@@ -58,26 +89,95 @@ class ClinicHostForegroundService : Service() {
             }
         }
 
-        try {
-            handle = startServer(config)
-            val addresses = NetworkUtils.currentLanAddresses()
-            status.value = ServerStatus.Running(port = config.serverPort, lanAddresses = addresses)
-            updateNotification(
-                if (addresses.isEmpty()) getString(R.string.notification_channel_description)
-                else "http://${addresses.first()}:${config.serverPort}",
-            )
-        } catch (e: Exception) {
-            status.value = ServerStatus.Failed(e.message ?: e.toString())
-            stopSelf()
+        // startServer() blocks on HikariCP acquiring its first connection (SQLDroid's SQLite
+        // access needs the calling thread's Looper free to complete a round trip) — calling it
+        // directly on this Service's main-thread onStartCommand deadlocks the process instantly
+        // (the main thread waits on itself). Run it on a background dispatcher instead.
+        scope.launch {
+            if (startServerOnce(config)) {
+                watchdogLoop(config)
+            }
         }
 
         return START_STICKY
     }
 
+    /** Starts the server once and updates [statusFlow]; returns whether it succeeded. */
+    private suspend fun startServerOnce(config: AppConfig): Boolean {
+        status.value = ServerStatus.Starting
+        return try {
+            handle = startServer(config)
+            val addresses = NetworkUtils.currentLanAddresses()
+            status.value = ServerStatus.Running(port = config.serverPort, lanAddresses = addresses, startedAt = java.time.Instant.now())
+            DiscoveryResponder.start(applicationContext, config.serverPort)
+            updateNotification(
+                if (addresses.isEmpty()) getString(R.string.notification_channel_description)
+                else "http://${addresses.first()}:${config.serverPort}",
+            )
+            true
+        } catch (e: Throwable) {
+            // Throwable, not Exception: a driver mismatch with Android's partial JDBC surface
+            // can surface as an Error (e.g. NoSuchMethodError), not an Exception — confirmed
+            // while diagnosing the HikariCP incompatibility documented on
+            // AppConfig.useConnectionPool.
+            android.util.Log.e(TAG, "startServer failed", e)
+            status.value = ServerStatus.Failed(e.message ?: e.toString())
+            handle = null
+            false
+        }
+    }
+
+    /**
+     * Periodically confirms the server is actually still answering `/health` — not just that
+     * the coroutine that started it never threw. A silent internal hang (this project has hit
+     * exactly that once already, with SQLDroid's `connect()` never returning) leaves the
+     * foreground service "running" from Android's perspective while the server behind it is
+     * dead to every real client. On a failed check, restarts in place; gives up (surfacing
+     * [ServerStatus.Failed] and stopping the service) after too many consecutive failures rather
+     * than retrying forever against something that keeps failing.
+     */
+    private suspend fun watchdogLoop(config: AppConfig) {
+        var consecutiveFailures = 0
+        while (true) {
+            delay(HEALTH_CHECK_INTERVAL_MS)
+            if (isHealthy(config.serverPort)) {
+                consecutiveFailures = 0
+                continue
+            }
+            consecutiveFailures++
+            android.util.Log.w(TAG, "Watchdog: health check failed ($consecutiveFailures/$MAX_CONSECUTIVE_FAILURES)")
+            if (consecutiveFailures > MAX_CONSECUTIVE_FAILURES) {
+                status.value = ServerStatus.Failed("Server stopped responding to health checks")
+                runCatching { handle?.stop() }
+                handle = null
+                stopSelf()
+                return
+            }
+            runCatching { handle?.stop() }
+            handle = null
+            if (!startServerOnce(config)) return // startServerOnce already set Failed + logged
+        }
+    }
+
+    private fun isHealthy(port: Int): Boolean = try {
+        (URL("http://127.0.0.1:$port/health").openConnection() as HttpURLConnection).run {
+            connectTimeout = HEALTH_CHECK_TIMEOUT_MS
+            readTimeout = HEALTH_CHECK_TIMEOUT_MS
+            requestMethod = "GET"
+            val ok = responseCode in 200..299
+            disconnect()
+            ok
+        }
+    } catch (e: Exception) {
+        false
+    }
+
     override fun onDestroy() {
+        DiscoveryResponder.stop()
         handle?.stop()
         handle = null
         status.value = ServerStatus.Stopped
+        scope.cancel()
         super.onDestroy()
     }
 
@@ -111,8 +211,12 @@ class ClinicHostForegroundService : Service() {
     }
 
     companion object {
+        private const val TAG = "ClinicHostForegroundService"
         private const val CHANNEL_ID = "clinic_server"
         private const val NOTIFICATION_ID = 1
+        private const val HEALTH_CHECK_INTERVAL_MS = 60_000L
+        private const val HEALTH_CHECK_TIMEOUT_MS = 5_000
+        private const val MAX_CONSECUTIVE_FAILURES = 3
 
         private val status = MutableStateFlow<ServerStatus>(ServerStatus.Stopped)
         val statusFlow: StateFlow<ServerStatus> = status.asStateFlow()
@@ -123,6 +227,19 @@ class ClinicHostForegroundService : Service() {
 
         fun stop(context: Context) {
             context.stopService(Intent(context, ClinicHostForegroundService::class.java))
+        }
+
+        /**
+         * Re-reads the device's current LAN addresses and updates [statusFlow] if the server is
+         * already running — e.g. after [HotspotManager] brings up a new interface, so the status
+         * screen's address list (and QR code) picks up the hotspot's own IP without needing a
+         * server restart.
+         */
+        fun refreshLanAddresses() {
+            val current = status.value
+            if (current is ServerStatus.Running) {
+                status.value = current.copy(lanAddresses = NetworkUtils.currentLanAddresses())
+            }
         }
     }
 }

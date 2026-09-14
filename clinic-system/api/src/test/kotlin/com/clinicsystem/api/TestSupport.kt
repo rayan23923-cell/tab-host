@@ -19,6 +19,7 @@ import com.clinicsystem.pharmacy.PharmacyMigrations
 import com.clinicsystem.queue.QueueMigrations
 import com.clinicsystem.xray.XRayMigrations
 import com.clinicsystem.prescriptions.PrescriptionMigrations
+import com.clinicsystem.appointments.AppointmentMigrations
 import io.ktor.server.testing.ApplicationTestBuilder
 import java.io.File
 import java.nio.file.Files
@@ -55,7 +56,8 @@ object TestSupport {
             DatabaseMigrations.all() + IdentityMigrations.all() + PatientMigrations.all() +
                 PrescriptionMigrations.all() + FinanceMigrations.all() + QueueMigrations.all() +
                 LaboratoryMigrations.all() + XRayMigrations.all() + PharmacyMigrations.all() +
-                ConditionsMigrations.all() + NotesMigrations.all() + CosmeticMigrations.all(),
+                ConditionsMigrations.all() + NotesMigrations.all() + CosmeticMigrations.all() +
+                AppointmentMigrations.all(),
         )
 
         val database = DatabaseFactory.connect(dataSource)

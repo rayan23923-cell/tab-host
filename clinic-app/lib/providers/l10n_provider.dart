@@ -871,12 +871,9 @@ class L10nProvider with ChangeNotifier {
         'daily_revenue_metric': 'إيرادات اليوم',
         'search_hint_dashboard': 'بحث عن مرضى، أدوات، أو جلسات...',
         'see_all': 'عرض الكل',
-        'next_in_queue': 'التالي في الدور',
-        'no_patients_waiting': 'لا يوجد مرضى بالانتظار حاليًا',
         'recent_patients': 'أحدث المرضى',
         'no_recent_patients': 'لا يوجد مرضى مضافون بعد',
         'view': 'عرض',
-        'account_menu': 'الحساب والإعدادات',
         'clinical_services': 'الخدمات السريرية',
         'financial_management_header': 'الإدارة المالية',
         'operations_header': 'العمليات',
@@ -1274,7 +1271,11 @@ class L10nProvider with ChangeNotifier {
         'preset_prices': 'مبالغ جاهزة',
         'adjust_price': 'تعديل المبلغ',
         'payment_required_error': 'يجب إكمال الدفع قبل الإرسال للطبيب',
-        
+        'select_source': 'اختر المصدر',
+        'camera': 'الكاميرا',
+        'gallery': 'المعرض',
+        'subscription_and_printing': 'الاشتراك والطباعة',
+
         // --- Permission Descriptions (Arabic) ---
         'patients_desc': 'الوصول إلى قائمة المرضى وعرض ملفاتهم',
         'patients_create_desc': 'إضافة مرضى جدد إلى النظام',
@@ -1380,6 +1381,19 @@ class L10nProvider with ChangeNotifier {
         'or_divider': 'أو',
         'username_email': 'اسم المستخدم أو البريد الإلكتروني',
         'remove_session': 'إزالة من هذا الجهاز',
+        'find_server': 'البحث عن الخادم',
+        'searching_for_server': 'جاري البحث عن الخادم على الشبكة...',
+        'servers_found': 'الأجهزة الموجودة',
+        'no_servers_found': 'لم يتم العثور على خادم على هذه الشبكة',
+        'no_servers_found_hint': 'تأكد أن هذا الجهاز متصل بنفس شبكة واي فاي التي يعمل عليها خادم العيادة',
+        'scan_qr_instead': 'مسح رمز QR بدلاً من ذلك',
+        'enter_address_manually': 'إدخال العنوان يدويًا',
+        'server_address': 'عنوان الخادم',
+        'server_address_hint': 'مثال: 192.168.1.10:8080',
+        'current_server': 'الخادم الحالي',
+        'rescan': 'إعادة البحث',
+        'use_this_server': 'استخدام هذا الخادم',
+        'invalid_server_address': 'عنوان الخادم غير صالح',
       };
 
     } else {
@@ -1873,12 +1887,9 @@ class L10nProvider with ChangeNotifier {
         'ph_no_gudea_results': 'No results from Gudea',
         'search_hint_dashboard': 'Search patients, tools, or sessions...',
         'see_all': 'See All',
-        'next_in_queue': 'Next in Queue',
-        'no_patients_waiting': 'No patients waiting right now',
         'recent_patients': 'Recent Patients',
         'no_recent_patients': 'No patients added yet',
         'view': 'View',
-        'account_menu': 'Account & Settings',
         'clinical_services': 'Clinical Services',
         'financial_management_header': 'Financial Management',
         'operations_header': 'Operations',
@@ -2075,7 +2086,11 @@ class L10nProvider with ChangeNotifier {
         'already_paid': 'Already Paid',
         'payment_completed': 'Payment completed',
         'payment_required_error': 'Payment must be completed before sending to doctor',
-        
+        'select_source': 'Select Source',
+        'camera': 'Camera',
+        'gallery': 'Gallery',
+        'subscription_and_printing': 'Subscription & Printing',
+
         // --- Permission Descriptions (English) ---
         'patients_desc': 'Access to patient list and viewing profiles',
         'patients_create_desc': 'Add new patients to the system',
@@ -2181,6 +2196,19 @@ class L10nProvider with ChangeNotifier {
         'or_divider': 'OR',
         'username_email': 'Username or Email',
         'remove_session': 'Remove from this device',
+        'find_server': 'Find server',
+        'searching_for_server': 'Searching for a server on the network...',
+        'servers_found': 'Servers found',
+        'no_servers_found': 'No server found on this network',
+        'no_servers_found_hint': 'Make sure this device is on the same Wi-Fi network as the clinic server',
+        'scan_qr_instead': 'Scan QR code instead',
+        'enter_address_manually': 'Enter address manually',
+        'server_address': 'Server address',
+        'server_address_hint': 'e.g. 192.168.1.10:8080',
+        'current_server': 'Current server',
+        'rescan': 'Rescan',
+        'use_this_server': 'Use this server',
+        'invalid_server_address': 'Invalid server address',
       };
     }
   }

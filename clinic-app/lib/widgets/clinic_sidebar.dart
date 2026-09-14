@@ -64,30 +64,14 @@ class _ClinicSidebarState extends State<ClinicSidebar> {
     final clinic = context.watch<ClinicProvider>();
     final l10n = context.watch<L10nProvider>();
 
-    return Drawer(
-      width: MediaQuery.of(context).size.width * 0.85,
-      child: SafeArea(
+    return Scaffold(
+      appBar: AppBar(title: Text(l10n.translate('clinic_info')), elevation: 0),
+      body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                   Text(
-                    l10n.translate('clinic_info'),
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              const Divider(),
-              const SizedBox(height: 20),
-              
               // Clinic Logo Section
               const Text(
                 'Clinic Logo',

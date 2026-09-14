@@ -2,13 +2,19 @@ package com.clinicsystem.patients
 
 import com.clinicsystem.core.error.AppException
 import com.clinicsystem.core.id.Ids
+import com.clinicsystem.database.audit.AuditLog
+import com.clinicsystem.database.audit.AuditLogRepository
 import java.time.Instant
 
 /**
  * Patient CRUD, scoped to one clinic at a time. Framework-agnostic on purpose — `:api`
- * translates HTTP into these calls.
+ * translates HTTP into these calls. Every mutation writes an audit entry: [actorUserId] and
+ * [ipAddress] identify who did it, straight from the caller's authenticated request.
  */
-class PatientService(private val patients: PatientRepository) {
+class PatientService(
+    private val patients: PatientRepository,
+    private val auditLog: AuditLogRepository,
+) {
 
     /**
      * @param id lets an offline-first client (e.g. one that already generated a UUID and
@@ -24,6 +30,8 @@ class PatientService(private val patients: PatientRepository) {
         createdById: String?,
         clinicalDataJson: String = "{}",
         id: String? = null,
+        actorUserId: String,
+        ipAddress: String,
     ): Patient {
         if (id != null && patients.findById(id) != null) {
             throw AppException.Conflict(code = "PATIENT_ID_TAKEN", message = "A patient with this id already exists")
@@ -63,6 +71,7 @@ class PatientService(private val patients: PatientRepository) {
             updatedAt = now,
         )
         patients.insert(patient)
+        audit(patient.clinicId, actorUserId, ipAddress, "PATIENT_CREATED", patient.id, null, "name=$name")
         return patient
     }
 
@@ -72,7 +81,12 @@ class PatientService(private val patients: PatientRepository) {
     suspend fun listPatients(clinicId: String, includeArchived: Boolean = false): List<Patient> =
         patients.listForClinic(clinicId, includeArchived)
 
-    suspend fun updatePatient(id: String, mutate: (Patient) -> Patient): Patient {
+    suspend fun updatePatient(
+        id: String,
+        actorUserId: String,
+        ipAddress: String,
+        mutate: (Patient) -> Patient,
+    ): Patient {
         val existing = getPatient(id)
         val updated = mutate(existing).copy(
             id = existing.id,
@@ -81,6 +95,32 @@ class PatientService(private val patients: PatientRepository) {
             updatedAt = Instant.now().toString(),
         )
         patients.update(updated)
+        audit(existing.clinicId, actorUserId, ipAddress, "PATIENT_UPDATED", id, "name=${existing.name}", "name=${updated.name}")
         return updated
+    }
+
+    private suspend fun audit(
+        clinicId: String,
+        actorUserId: String,
+        ipAddress: String,
+        action: String,
+        entityId: String,
+        oldValue: String?,
+        newValue: String?,
+    ) {
+        auditLog.record(
+            AuditLog(
+                id = Ids.newId(),
+                clinicId = clinicId,
+                userId = actorUserId,
+                action = action,
+                entityType = "patient",
+                entityId = entityId,
+                occurredAt = Instant.now().toString(),
+                oldValue = oldValue,
+                newValue = newValue,
+                ipAddress = ipAddress,
+            ),
+        )
     }
 }

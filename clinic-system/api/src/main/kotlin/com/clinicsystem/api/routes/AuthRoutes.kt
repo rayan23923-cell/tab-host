@@ -36,6 +36,11 @@ fun Route.authRoutes(authService: AuthService) {
     }
 }
 
+/**
+ * [profileImage] on [LoginResult] is the raw stored path (identity is framework-agnostic and
+ * doesn't know about API URL shapes) — turn it into the same `/api/v1/...` URL clients fetch it
+ * from, matching [com.clinicsystem.api.routes.toResponse] on [com.clinicsystem.identity.user.ClinicUser].
+ */
 private fun LoginResult.toResponse() = TokenResponse(
     accessToken = accessToken,
     accessTokenExpiresAt = accessTokenExpiresAt,
@@ -49,5 +54,6 @@ private fun LoginResult.toResponse() = TokenResponse(
         defaultRole = defaultRole.name,
         permissions = permissions,
         isSuperAdmin = isSuperAdmin,
+        profileImage = if (profileImage != null) "/api/v1/clinics/$clinicId/users/$userId/profile-image" else null,
     ),
 )

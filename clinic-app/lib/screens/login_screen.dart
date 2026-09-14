@@ -13,6 +13,7 @@ import '../services/google_drive_service.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../widgets/health_beauty_loading.dart';
+import '../widgets/server_discovery_dialog.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -21,10 +22,27 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
+/// Instagram's own brand gradient (as seen on the app icon and the story ring) — kept here only
+/// as a small accent (the logo frame, the saved-account rings), matching how sparingly Instagram
+/// itself actually uses it: their real login screen is plain white, and only the icon is
+/// colorful. Instagram blue is the plain, solid color used everywhere else (the button, links).
+const _igGradient = LinearGradient(
+  begin: Alignment.topLeft,
+  end: Alignment.bottomRight,
+  colors: [
+    Color(0xFFFEDA75),
+    Color(0xFFFA7E1E),
+    Color(0xFFD62976),
+    Color(0xFF962FBF),
+    Color(0xFF4F5BD5),
+  ],
+);
+const _igBlue = Color(0xFF0095F6);
+
 class _LoginScreenState extends State<LoginScreen> {
   final _userController = TextEditingController();
   final _passController = TextEditingController();
-  
+
   bool _isLoggingIn = false;
 
   @override
@@ -299,79 +317,70 @@ class _LoginScreenState extends State<LoginScreen> {
           padding: const EdgeInsets.symmetric(vertical: 16.0),
           child: Text(
             l10n.translate('recently_logged_in'),
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: AppTheme.primaryColor.withOpacity(0.8),
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: Colors.black87,
             ),
           ),
         ),
         SizedBox(
-          height: 120,
+          height: 110,
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             itemCount: permissions.savedUsers.length,
             itemBuilder: (context, index) {
               final user = permissions.savedUsers[index];
               return Padding(
-                padding: const EdgeInsets.only(right: 16.0),
+                padding: const EdgeInsets.only(right: 18.0),
                 child: InkWell(
                   onTap: () => _quickLogin(user),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    width: 100,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.05),
-                          blurRadius: 8,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Stack(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.all(12.0),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              CircleAvatar(
-                                radius: 25,
-                                backgroundColor: AppTheme.primaryColor.withOpacity(0.1),
-                                child: ClipOval(child: _quickLoginAvatar(user)),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                user.username,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
+                  borderRadius: BorderRadius.circular(40),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 64,
+                        height: 64,
+                        padding: const EdgeInsets.all(2),
+                        decoration: const BoxDecoration(gradient: _igGradient, shape: BoxShape.circle),
+                        child: Container(
+                          padding: const EdgeInsets.all(2),
+                          decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                          child: CircleAvatar(
+                            radius: 26,
+                            backgroundColor: Colors.grey.shade100,
+                            child: ClipOval(child: _quickLoginAvatar(user)),
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 6),
+                      SizedBox(
+                        width: 72,
+                        child: Text(
+                          user.username,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               );
             },
           ),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
         Row(
           children: [
-            Expanded(child: Divider()),
+            const Expanded(child: Divider(color: Color(0xFFE0E0E0))),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16.0),
               child: Text(l10n.translate('or_divider'), style: const TextStyle(color: Colors.grey, fontSize: 12)),
             ),
-            Expanded(child: Divider()),
+            const Expanded(child: Divider(color: Color(0xFFE0E0E0))),
           ],
         ),
         const SizedBox(height: 16),
@@ -379,132 +388,182 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  Widget _igLoginButton({required String label, required VoidCallback? onPressed, required bool isBusy}) {
+    final disabled = onPressed == null;
+    return SizedBox(
+      width: double.infinity,
+      height: 48,
+      child: Material(
+        color: disabled ? const Color(0xFFB2DFFC) : _igBlue,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onPressed,
+          child: Center(
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Opacity(
+                  opacity: isBusy ? 0 : 1,
+                  child: Text(
+                    label,
+                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                if (isBusy)
+                  const SizedBox(height: 18, width: 18, child: ThemedLoadingIndicator(color: Colors.white)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  InputDecoration _igFieldDecoration({required String label}) => InputDecoration(
+        hintText: label,
+        hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 14),
+        filled: true,
+        fillColor: Colors.white,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: Colors.grey.shade300)),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide(color: Colors.grey.shade300)),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: BorderSide(color: Colors.grey.shade500),
+        ),
+        contentPadding: const EdgeInsets.symmetric(vertical: 16, horizontal: 14),
+      );
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
+    final isArabic = l10n.locale.languageCode == 'ar';
     return Stack(
       children: [
         Scaffold(
-          body: Container(
-        // Removed gradient background
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Language Dropdown
-                    Align(
-                      alignment: Alignment.topRight,
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: l10n.locale.languageCode,
-                          icon: const Icon(Icons.language, color: AppTheme.primaryColor),
-                          onChanged: (String? newValue) {
-                            if (newValue != null) {
-                              l10n.setLocale(Locale(newValue));
-                            }
-                          },
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'en',
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text('🇺🇸 English'),
-                                ],
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: 'ar',
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text('🇮🇶 العربية'),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    Image.asset(
-                      'assets/images/app_icon_new.png', 
-                      height: 120,
-                      errorBuilder: (context, error, stackTrace) {
-                        debugPrint('Logo load error: $error');
-                        return Icon(
-                          Icons.medication,
-                          size: 120,
-                          color: AppTheme.primaryColor,
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 24),
-                    Consumer<ClinicProvider>(
-                      builder: (context, clinic, child) {
-                        return Text(
-                          clinic.name,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: AppTheme.primaryColor,
+          backgroundColor: Colors.white,
+          body: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Top bar: a plain-text language switcher, centered — same understated
+                  // placement Instagram's own login uses — with the (non-Instagram) find-server
+                  // shortcut tucked in a corner so it doesn't compete for attention.
+                  SizedBox(
+                    height: 40,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            value: l10n.locale.languageCode,
+                            icon: Icon(Icons.keyboard_arrow_down, color: Colors.grey.shade700, size: 18),
+                            style: TextStyle(color: Colors.grey.shade800, fontSize: 14),
+                            onChanged: (String? newValue) {
+                              if (newValue != null) {
+                                l10n.setLocale(Locale(newValue));
+                              }
+                            },
+                            items: [
+                              DropdownMenuItem(value: 'en', child: Text('English')),
+                              DropdownMenuItem(value: 'ar', child: Text('العربية')),
+                            ],
                           ),
-                        );
-                      },
+                        ),
+                        Align(
+                          alignment: isArabic ? Alignment.centerLeft : Alignment.centerRight,
+                          child: IconButton(
+                            icon: Icon(Icons.wifi_find, color: Colors.grey.shade600),
+                            tooltip: l10n.translate('find_server'),
+                            onPressed: () => showDialog(
+                              context: context,
+                              builder: (context) => const ServerDiscoveryDialog(),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 32),
-                    Consumer<PermissionProvider>(
-                      builder: (context, permissions, child) {
-                        return _buildSavedAccounts(permissions);
-                      },
-                    ),
-                    TextField(
-                      controller: _userController,
-                      decoration: InputDecoration(
-                        labelText: l10n.translate('username_email'),
-                        prefixIcon: const Icon(Icons.person),
+                  ),
+                  const SizedBox(height: 40),
+                  // Logo in a thin gradient-outlined frame — the one deliberate splash of
+                  // Instagram's brand color, exactly as sparing as their own real icon.
+                  Center(
+                    child: Container(
+                      width: 88,
+                      height: 88,
+                      padding: const EdgeInsets.all(2.5),
+                      decoration: BoxDecoration(gradient: _igGradient, borderRadius: BorderRadius.circular(22)),
+                      child: Container(
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+                        padding: const EdgeInsets.all(3),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(17),
+                          child: Image.asset(
+                            'assets/images/app_icon_new.png',
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, error, stackTrace) {
+                              debugPrint('Logo load error: $error');
+                              return const Icon(Icons.medication, size: 40, color: Color(0xFF962FBF));
+                            },
+                          ),
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _passController,
-                      obscureText: true,
-                      decoration: InputDecoration(
-                        labelText: l10n.translate('password'),
-                        prefixIcon: const Icon(Icons.lock),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextButton(
-                      onPressed: () => _showForgotPasswordDialog(context),
-                      child: Text(l10n.translate('forgot_password')),
-                    ),
-                    const SizedBox(height: 32),
+                  ),
+                  const SizedBox(height: 12),
+                  Consumer<ClinicProvider>(
+                    builder: (context, clinic, child) {
+                      return Text(
+                        clinic.name,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.grey.shade800),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 40),
+                  Consumer<PermissionProvider>(
+                    builder: (context, permissions, child) {
+                      return _buildSavedAccounts(permissions);
+                    },
+                  ),
+                  TextField(
+                    controller: _userController,
+                    textAlign: isArabic ? TextAlign.right : TextAlign.left,
+                    decoration: _igFieldDecoration(label: l10n.translate('username_email')),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _passController,
+                    obscureText: true,
+                    textAlign: isArabic ? TextAlign.right : TextAlign.left,
+                    decoration: _igFieldDecoration(label: l10n.translate('password')),
+                  ),
+                  const SizedBox(height: 20),
 
-                    if (kIsWeb)
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        margin: const EdgeInsets.only(bottom: 16),
-                        decoration: BoxDecoration(
-                          color: Colors.red.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Text(
-                          'Windows is required for API access. Web is not supported.',
-                          style: TextStyle(color: Colors.red, fontSize: 12),
-                          textAlign: TextAlign.center,
-                        ),
+                  if (kIsWeb)
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      margin: const EdgeInsets.only(bottom: 16),
+                      decoration: BoxDecoration(
+                        color: Colors.red.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(8),
                       ),
-                    Builder(
-                      builder: (context) {
-                        return SizedBox(
-                          width: double.infinity,
-                          child: ElevatedButton(
-                            onPressed: (_isLoggingIn || kIsWeb)
-                                ? null
-                                : () async {
+                      child: const Text(
+                        'Windows is required for API access. Web is not supported.',
+                        style: TextStyle(color: Colors.red, fontSize: 12),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  Builder(
+                    builder: (context) {
+                      return _igLoginButton(
+                        label: l10n.translate('connect'),
+                        isBusy: _isLoggingIn,
+                        onPressed: (_isLoggingIn || kIsWeb)
+                            ? null
+                            : () async {
                                     setState(() => _isLoggingIn = true);
                                     try {
                                       final navigator = Navigator.of(context);
@@ -573,28 +632,20 @@ class _LoginScreenState extends State<LoginScreen> {
                                       if (mounted) setState(() => _isLoggingIn = false);
                                     }
                                   },
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                Opacity(
-                                  opacity: _isLoggingIn ? 0 : 1,
-                                  child: Text(l10n.translate('connect')),
-                                ),
-                                if (_isLoggingIn)
-                                  const SizedBox(
-                                    height: 20,
-                                    width: 20,
-                                    child: ThemedLoadingIndicator(color: Colors.white),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  Center(
+                    child: TextButton(
+                      onPressed: () => _showForgotPasswordDialog(context),
+                      child: Text(
+                        l10n.translate('forgot_password'),
+                        style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
+                      ),
                     ),
-
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),

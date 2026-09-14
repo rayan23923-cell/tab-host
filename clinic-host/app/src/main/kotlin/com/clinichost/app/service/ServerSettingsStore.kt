@@ -50,6 +50,21 @@ class ServerSettingsStore(context: Context) {
         get() = prefs.getString(KEY_ADMIN_EMAIL, DEFAULT_ADMIN_EMAIL) ?: DEFAULT_ADMIN_EMAIL
         set(value) = prefs.edit().putString(KEY_ADMIN_EMAIL, value).apply()
 
+    /** See [BackupWorker] — off by default since it briefly stops the server while it runs. */
+    var autoBackupEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_BACKUP, false)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_BACKUP, value).apply()
+
+    /**
+     * Which dashboard this device's owner sees: the doctor-facing simple view (status, storage,
+     * backups, connecting a device — no jargon) or the full technical view (port, hotspot, SMS
+     * test, raw settings). Defaults to simple since most installs are run by clinic staff, not
+     * whoever set the tablet up.
+     */
+    var simpleMode: Boolean
+        get() = prefs.getBoolean(KEY_SIMPLE_MODE, true)
+        set(value) = prefs.edit().putBoolean(KEY_SIMPLE_MODE, value).apply()
+
     /** Generated once on first access and reused for the life of the install. */
     val jwtSecret: String
         get() = prefs.getString(KEY_JWT_SECRET, null) ?: generateSecret().also {
@@ -81,6 +96,8 @@ class ServerSettingsStore(context: Context) {
         private const val KEY_PORT = "port"
         private const val KEY_AUTO_START = "auto_start_on_boot"
         private const val KEY_ADMIN_EMAIL = "admin_email"
+        private const val KEY_AUTO_BACKUP = "auto_backup_enabled"
+        private const val KEY_SIMPLE_MODE = "simple_mode"
         private const val KEY_JWT_SECRET = "jwt_secret"
         private const val KEY_ADMIN_PASSWORD = "admin_password"
         const val DEFAULT_PORT = 8080

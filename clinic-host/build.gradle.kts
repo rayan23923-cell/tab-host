@@ -1,7 +1,7 @@
 plugins {
-    id("com.android.application") version "8.3.2" apply false
-    kotlin("android") version "1.9.24" apply false
-    kotlin("plugin.compose") version "1.9.24" apply false
+    id("com.android.application") version "8.7.3" apply false
+    kotlin("android") version "2.4.20" apply false
+    kotlin("plugin.compose") version "2.4.20" apply false
 }
 
 tasks.register("clean", Delete::class) {

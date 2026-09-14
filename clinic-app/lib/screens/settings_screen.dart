@@ -15,6 +15,7 @@ import '../services/system_service.dart';
 import '../services/clinic_system_api_service.dart';
 import 'profile_screen.dart';
 import 'notification_settings_screen.dart';
+import '../widgets/main_drawer.dart';
 import '../providers/update_provider.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -38,6 +39,7 @@ class SettingsScreen extends StatelessWidget {
         backgroundColor: Colors.white,
         foregroundColor: Colors.black,
       ),
+      drawer: const MainDrawer(),
       body: ListView(
         children: [
           const SizedBox(height: 12),

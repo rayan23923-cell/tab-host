@@ -1,14 +1,11 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import '../theme/app_theme.dart';
-import '../models/clinic_user.dart';
 import '../models/patient.dart';
 import '../services/clinic_system_api_service.dart';
 import 'patient_details_screen.dart';
 import 'settings_dialog.dart';
-import '../widgets/clinic_sidebar.dart';
+import '../widgets/main_drawer.dart';
 import '../providers/l10n_provider.dart';
 import '../providers/patient_provider.dart';
 import '../providers/service_provider.dart';
@@ -20,7 +17,6 @@ import '../providers/note_provider.dart';
 import '../providers/queue_provider.dart';
 import '../providers/drug_catalog_provider.dart';
 import '../providers/prescription_history_provider.dart';
-import '../providers/ticket_provider.dart';
 import '../providers/cost_provider.dart';
 import '../providers/printer_provider.dart';
 import '../providers/permission_provider.dart';
@@ -102,477 +98,198 @@ class _DashboardScreenState extends State<DashboardScreen> {
     await printerProvider.autoConnect();
   }
 
+  Future<void> _handleRefresh() async {
+    await Future.wait([
+      context.read<PatientProvider>().fetchInitialPatients(),
+      context.read<QueueProvider>().fetchInitialQueue(),
+      context.read<CostProvider>().fetchInitialCosts(),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
-      body: Builder(
-        builder: (innerContext) => SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildGreetingHeader(innerContext),
-                const SizedBox(height: 18),
-                _buildStatsChips(innerContext),
-                const SizedBox(height: 20),
-                _buildSearchBar(innerContext),
-                const SizedBox(height: 22),
-                _buildQuickCategories(innerContext),
-                const SizedBox(height: 26),
-                _buildUpcomingSection(innerContext),
-                const SizedBox(height: 28),
-                _buildRecentPatientsSection(innerContext),
-                const SizedBox(height: 32),
-                _buildCategorizedActions(innerContext),
-              ],
-            ),
-          ),
-        ),
-      ),
-      endDrawer: context.watch<PermissionProvider>().canAccess('clinic_info')
-          ? const ClinicSidebar()
-          : null,
-    );
-  }
-
-  /// "Hello, {name}!" greeting + notification bell (badge when an update is
-  /// pending or cloud sync is off) + avatar — both open [_showAccountSheet],
-  /// which folds in everything the old gradient header used to show inline
-  /// (cloud status/repair, clinic info, language switch, exit-clinic-control,
-  /// update banner) so none of that functionality is lost, just decluttered.
-  Widget _buildGreetingHeader(BuildContext context) {
-    final l10n = context.watch<L10nProvider>();
-    final permissions = context.watch<PermissionProvider>();
-    final user = permissions.currentUser;
-    final needsAttention = context.watch<UpdateProvider>().hasUpdate || !permissions.isCloudAuthenticated;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                l10n.translate('welcome_back'),
-                style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                '${user?.username ?? 'Guest'}!',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Color(0xFF1E1E2D)),
+      backgroundColor: const Color(0xFFF3FAF8),
+      body: SafeArea(
+        child: RefreshIndicator(
+          color: DashTheme.primary,
+          onRefresh: _handleRefresh,
+          child: CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(child: _buildHeader(context)),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildSearchBar(context),
+                      const SizedBox(height: 16),
+                      _buildNextAppointmentCard(context),
+                      const SizedBox(height: 16),
+                      _buildMetricsRow(context),
+                      const SizedBox(height: 16),
+                      _buildRecentPatientsSection(context),
+                      const SizedBox(height: 8),
+                      _buildCategorizedActions(context),
+                      const SizedBox(height: 40),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
         ),
-        const SizedBox(width: 12),
-        _headerIconButton(
-          icon: Icons.notifications_none_rounded,
-          showBadge: needsAttention,
-          onTap: () => _showAccountSheet(context),
-        ),
-        const SizedBox(width: 10),
-        GestureDetector(
-          onTap: () => _showAccountSheet(context),
-          child: CircleAvatar(
-            radius: 24,
-            backgroundColor: AppTheme.primaryColor.withOpacity(0.1),
-            backgroundImage: _profileImageProvider(user),
-            child: _profileImageProvider(user) == null
-                ? Icon(Icons.person, color: AppTheme.primaryColor)
-                : null,
-          ),
-        ),
-      ],
+      ),
+      drawer: const MainDrawer(),
     );
   }
 
-  Widget _headerIconButton({required IconData icon, required bool showBadge, required VoidCallback onTap}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          shape: BoxShape.circle,
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10, offset: const Offset(0, 4))],
-        ),
-        child: Stack(
-          children: [
-            Center(child: Icon(icon, color: const Color(0xFF1E1E2D))),
-            if (showBadge)
-              Positioned(
-                right: 10,
-                top: 10,
-                child: Container(
-                  width: 8,
-                  height: 8,
-                  decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
+  Widget _buildHeader(BuildContext context) {
+    final l10n = context.watch<L10nProvider>();
+    final user = context.watch<PermissionProvider>().currentUser;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              // Opens MainDrawer — profile/photo, language and clinic info (the old
+              // clinic-info-only endDrawer) all live there now instead of as separate header
+              // icons, so this row stays to just the essentials.
+              Builder(
+                builder: (context) => IconButton(
+                  icon: const Icon(Icons.menu, color: DashTheme.textDark),
+                  onPressed: () => Scaffold.of(context).openDrawer(),
                 ),
               ),
-          ],
-        ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      l10n.translate('welcome_back'),
+                      style: const TextStyle(color: DashTheme.textMuted, fontSize: 13),
+                    ),
+                    Text(
+                      user?.username ?? 'Guest',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: DashTheme.textDark, fontSize: 22, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+              ),
+              _buildCloudStatus(context),
+              Consumer<UpdateProvider>(
+                builder: (context, updateProvider, child) {
+                  if (!updateProvider.hasUpdate) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 8.0),
+                    child: InkWell(
+                      onTap: () => Navigator.pushNamed(context, '/settings'),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.red,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Text(
+                          'UPDATE',
+                          style: TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+          if (context.watch<PermissionProvider>().controlledClinic != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8.0),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => context.read<PermissionProvider>().exitClinic(),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: DashTheme.primary.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.exit_to_app, color: DashTheme.primary, size: 14),
+                        SizedBox(width: 4),
+                        Text('Exit Control', style: TextStyle(color: DashTheme.primary, fontSize: 12, fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
 
-  /// Same `Image.network` + auth-header resolution as `ProfileScreen._avatarImage`
-  /// — null falls back to the person icon.
-  ImageProvider? _profileImageProvider(ClinicUser? user) {
-    final path = user?.profileImage;
-    if (path == null || !ClinicSystemApiService.isRemoteFileRef(path)) return null;
-    final api = ClinicSystemApiService();
-    return NetworkImage(api.absoluteFileUrl(path), headers: api.fileAuthHeaders);
-  }
+  /// Real data only — the soonest upcoming visit among patients with a scheduled `nextVisit`,
+  /// or an honest empty state (see [NextAppointmentCard]) when nothing is scheduled.
+  Widget _buildNextAppointmentCard(BuildContext context) {
+    final l10n = context.watch<L10nProvider>();
+    final patientProvider = context.watch<PatientProvider>();
+    final now = DateTime.now();
+    final upcoming = patientProvider.appointments.where((p) => p.nextVisit != null && p.nextVisit!.isAfter(now)).toList()
+      ..sort((a, b) => a.nextVisit!.compareTo(b.nextVisit!));
 
-  void _showAccountSheet(BuildContext context) {
-    final l10n = context.read<L10nProvider>();
-    final permissions = context.read<PermissionProvider>();
-    final updateProvider = context.read<UpdateProvider>();
-    final isOnline = permissions.isCloudAuthenticated;
-
-    showModalBottomSheet(
-      context: context,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(4)),
-                ),
-                const SizedBox(height: 12),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: Text(l10n.translate('account_menu'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                  ),
-                ),
-                ListTile(
-                  leading: Icon(isOnline ? Icons.cloud_done : Icons.cloud_off, color: isOnline ? Colors.green : Colors.red),
-                  title: Text(isOnline ? 'Cloud OK' : 'Cloud Sync Off'),
-                  subtitle: permissions.authError != null ? Text(permissions.authError!) : null,
-                  trailing: !isOnline ? const Icon(Icons.build) : null,
-                  onTap: !isOnline
-                      ? () {
-                          Navigator.pop(sheetContext);
-                          _handleRepairCloud(context);
-                        }
-                      : null,
-                ),
-                if (updateProvider.hasUpdate)
-                  ListTile(
-                    leading: const Icon(Icons.system_update, color: Colors.red),
-                    title: const Text('Update available'),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      Navigator.pushNamed(context, '/settings');
-                    },
-                  ),
-                if (permissions.canAccess('clinic_info'))
-                  ListTile(
-                    leading: const Icon(Icons.business_center),
-                    title: Text(l10n.translate('clinic_info')),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      Scaffold.of(context).openEndDrawer();
-                    },
-                  ),
-                if (permissions.controlledClinic != null)
-                  ListTile(
-                    leading: const Icon(Icons.exit_to_app),
-                    title: const Text('Exit Control'),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      permissions.exitClinic();
-                    },
-                  ),
-                ListTile(
-                  leading: const Icon(Icons.language),
-                  title: Text(l10n.translate('language')),
-                  trailing: DropdownButton<String>(
-                    value: l10n.locale.languageCode,
-                    underline: const SizedBox.shrink(),
-                    items: const [
-                      DropdownMenuItem(value: 'en', child: Text('EN')),
-                      DropdownMenuItem(value: 'ar', child: Text('AR')),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) l10n.setLocale(Locale(value));
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+    return NextAppointmentCard(
+      appointment: upcoming.isNotEmpty ? upcoming.first : null,
+      onTap: () => Navigator.pushNamed(context, '/appointments'),
+      titleLabel: l10n.translate('next_visit'),
+      emptyLabel: l10n.translate('no_appointments'),
+      viewLabel: l10n.translate('my_appointments'),
     );
   }
 
-  Future<void> _handleRepairCloud(BuildContext context) async {
-    final permissions = context.read<PermissionProvider>();
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Attempting to repair cloud session...')),
-    );
-
-    final success = await permissions.reAuthenticate();
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(success ? 'Cloud session repaired!' : 'Repair failed: ${permissions.authError ?? "Unknown error"}'),
-          backgroundColor: success ? Colors.green : Colors.red,
-        ),
-      );
-      if (success) _initFirebaseSync();
-    }
-  }
-
-  /// The three metrics the old gradient header showed as big cards — kept, just
-  /// as a slim scrollable chip row so they fit the flatter, whiter layout below.
-  Widget _buildStatsChips(BuildContext context) {
+  Widget _buildMetricsRow(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
     final patientProvider = context.watch<PatientProvider>();
     final queueProvider = context.watch<QueueProvider>();
-    final costProvider = context.watch<CostProvider>();
-
-    final chips = [
-      (l10n.translate('today_patients_metric'), '${patientProvider.getTodayPatientsCount()}', Icons.people_alt_rounded, Colors.teal),
-      (l10n.translate('active_queue_metric'), '${queueProvider.queue.length}', Icons.access_time_filled_rounded, Colors.orange),
-      (l10n.translate('daily_revenue_metric'), '\$${costProvider.getTodayRevenue()}', Icons.payments_rounded, Colors.green),
-    ];
 
     return SizedBox(
-      height: 62,
-      child: ListView.separated(
+      height: 118,
+      child: ListView(
         scrollDirection: Axis.horizontal,
-        itemCount: chips.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 10),
-        itemBuilder: (context, index) {
-          final (title, value, icon, color) = chips[index];
-          return Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 3))],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(color: color.withOpacity(0.12), borderRadius: BorderRadius.circular(10)),
-                  child: Icon(icon, color: color, size: 18),
-                ),
-                const SizedBox(width: 8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(value, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF1E1E2D))),
-                    Text(title, style: TextStyle(fontSize: 10, color: Colors.grey.shade600)),
-                  ],
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildSearchBar(BuildContext context) {
-    final l10n = context.watch<L10nProvider>();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(28),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: TextField(
-        controller: _searchController,
-        decoration: InputDecoration(
-          hintText: l10n.translate('search_hint_dashboard'),
-          border: InputBorder.none,
-          icon: const Icon(Icons.search, color: Colors.grey),
-          suffixIcon: IconButton(
-            icon: const Icon(Icons.qr_code_scanner, color: AppTheme.primaryColor),
-            onPressed: () => _showBarcodeScanner(context),
-          ),
-          fillColor: Colors.transparent,
-        ),
-        onChanged: (val) {
-          // Implement global search if needed
-        },
-      ),
-    );
-  }
-
-  /// Same 4 modules `main_shell.dart` puts in the bottom nav (permission-gated
-  /// the same way) — replaces the image's Medicines/Health Care/Vitamins/Baby
-  /// Care quick-access row with this app's own top modules.
-  Widget _buildQuickCategories(BuildContext context) {
-    final l10n = context.watch<L10nProvider>();
-    final permissions = context.watch<PermissionProvider>();
-
-    final items = <_QuickCategory>[
-      if (permissions.canAccess('patients') || permissions.canAccess('patients_list'))
-        _QuickCategory(l10n.translate('patients'), Icons.people_alt_rounded, Colors.teal, () => Navigator.pushNamed(context, '/patient_list')),
-      if (permissions.canAccess('pharmacy'))
-        _QuickCategory(l10n.translate('pharmacy'), Icons.local_pharmacy_rounded, Colors.indigo, () => Navigator.pushNamed(context, '/pharmacy')),
-      if (permissions.canAccess('laboratory'))
-        _QuickCategory(l10n.translate('laboratory'), Icons.biotech_rounded, Colors.purple, () => Navigator.pushNamed(context, '/laboratory')),
-      if (permissions.canAccess('x_ray'))
-        _QuickCategory(l10n.translate('x_ray'), Icons.document_scanner_rounded, Colors.blueGrey, () => Navigator.pushNamed(context, '/xray')),
-    ];
-
-    if (items.isEmpty) return const SizedBox.shrink();
-
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: items.map(_quickCategoryTile).toList(),
-    );
-  }
-
-  Widget _quickCategoryTile(_QuickCategory item) {
-    return GestureDetector(
-      onTap: item.onTap,
-      child: Column(
         children: [
-          Container(
-            width: 56,
-            height: 56,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: item.color.withOpacity(0.15)),
-              boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.03), blurRadius: 6, offset: const Offset(0, 2))],
-            ),
-            child: Icon(item.icon, color: item.color, size: 26),
+          DashboardMetricCard(
+            title: l10n.translate('today_patients_metric'),
+            value: '${patientProvider.getTodayPatientsCount()}',
+            icon: Icons.people_alt_rounded,
+            color: DashTheme.primary,
           ),
-          const SizedBox(height: 6),
-          Text(item.label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF1E1E2D))),
+          DashboardMetricCard(
+            title: l10n.translate('active_queue_metric'),
+            value: '${queueProvider.queue.length}',
+            icon: Icons.access_time_filled_rounded,
+            color: Colors.orange.shade700,
+          ),
+          DashboardMetricCard(
+            title: l10n.translate('daily_revenue_metric'),
+            value: '\$${context.watch<CostProvider>().getTodayRevenue()}',
+            icon: Icons.payments_rounded,
+            color: Colors.green.shade700,
+          ),
         ],
       ),
     );
   }
 
-  /// Replaces the image's "Upcoming Order" card with the next not-yet-called
-  /// entry in today's queue.
-  Widget _buildUpcomingSection(BuildContext context) {
-    final l10n = context.watch<L10nProvider>();
-    final queue = context.watch<QueueProvider>().queue;
-    final next = queue.isEmpty ? null : queue.firstWhere((q) => !q.isCalled, orElse: () => queue.first);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(l10n.translate('next_in_queue'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF1E1E2D))),
-        const SizedBox(height: 12),
-        GestureDetector(
-          onTap: () => Navigator.pushNamed(context, '/queue'),
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [AppTheme.primaryColor, AppTheme.primaryColor.withBlue(200)],
-              ),
-              borderRadius: BorderRadius.circular(22),
-              boxShadow: [BoxShadow(color: AppTheme.primaryColor.withOpacity(0.3), blurRadius: 16, offset: const Offset(0, 8))],
-            ),
-            child: next == null
-                ? Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(color: Colors.white.withOpacity(0.15), shape: BoxShape.circle),
-                        child: const Icon(Icons.event_available_rounded, color: Colors.white, size: 26),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Text(
-                          l10n.translate('no_patients_waiting'),
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 15),
-                        ),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(color: Colors.white.withOpacity(0.15), shape: BoxShape.circle),
-                            child: const Icon(Icons.confirmation_number_rounded, color: Colors.white, size: 24),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  next.patientName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
-                                ),
-                                Text(next.serviceType, style: TextStyle(color: Colors.white.withOpacity(0.85), fontSize: 13)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Icon(Icons.tag, color: Colors.white.withOpacity(0.85), size: 16),
-                          const SizedBox(width: 6),
-                          Text('#${next.sequenceNumber}', style: TextStyle(color: Colors.white.withOpacity(0.9), fontSize: 12, fontWeight: FontWeight.w600)),
-                          const SizedBox(width: 18),
-                          Icon(Icons.access_time_rounded, color: Colors.white.withOpacity(0.85), size: 16),
-                          const SizedBox(width: 6),
-                          Text(
-                            DateFormat('hh:mm a').format(next.timestamp),
-                            style: TextStyle(color: Colors.white.withOpacity(0.9), fontSize: 12, fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// Replaces the image's "My Recent Orders" list with the most recently
-  /// registered patients.
+  /// Most recently registered patients — a quick way back into a record that isn't necessarily
+  /// today's queue or an upcoming appointment.
   Widget _buildRecentPatientsSection(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
     final permissions = context.watch<PermissionProvider>();
@@ -590,19 +307,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(l10n.translate('recent_patients'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF1E1E2D))),
+            Text(l10n.translate('recent_patients'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: DashTheme.textDark)),
             GestureDetector(
               onTap: () => Navigator.pushNamed(context, '/patient_list'),
-              child: Text(l10n.translate('see_all'), style: TextStyle(color: AppTheme.primaryColor, fontWeight: FontWeight.w600, fontSize: 13)),
+              child: Text(l10n.translate('see_all'), style: const TextStyle(color: DashTheme.primary, fontWeight: FontWeight.w600, fontSize: 13)),
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         if (shown.isEmpty)
           Text(l10n.translate('no_recent_patients'), style: TextStyle(color: Colors.grey.shade500))
         else
           SizedBox(
-            height: 108,
+            height: 100,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: shown.length,
@@ -619,12 +336,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return GestureDetector(
       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PatientDetailsScreen(patientId: patient.id))),
       child: Container(
-        width: 168,
+        width: 160,
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 8, offset: const Offset(0, 3))],
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4))],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -632,11 +349,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             Row(
               children: [
                 CircleAvatar(
-                  radius: 18,
-                  backgroundColor: AppTheme.primaryColor.withOpacity(0.1),
+                  radius: 16,
+                  backgroundColor: DashTheme.primaryLight,
                   backgroundImage: _patientAvatarProvider(patient),
                   child: _patientAvatarProvider(patient) == null
-                      ? Icon(Icons.person, color: AppTheme.primaryColor, size: 18)
+                      ? const Icon(Icons.person, color: DashTheme.primary, size: 16)
                       : null,
                 ),
                 const SizedBox(width: 8),
@@ -645,17 +362,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     patient.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E1E2D)),
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: DashTheme.textDark),
                   ),
                 ),
               ],
             ),
             const Spacer(),
-            Text('${patient.age} • ${patient.sex}', style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+            Text('${patient.age} • ${patient.sex}', style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600)),
             const SizedBox(height: 6),
             Align(
               alignment: AlignmentDirectional.centerEnd,
-              child: Text(l10n.translate('view'), style: TextStyle(color: AppTheme.primaryColor, fontWeight: FontWeight.w600, fontSize: 12)),
+              child: Text(l10n.translate('view'), style: const TextStyle(color: DashTheme.primary, fontWeight: FontWeight.w600, fontSize: 11)),
             ),
           ],
         ),
@@ -663,8 +380,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  /// Same local-vs-remote resolution as `_patientFileImage` in
-  /// patient_details_screen.dart — a patient's first photo, or null.
+  /// Same local-vs-remote resolution as `_patientFileImage` in patient_details_screen.dart —
+  /// a patient's first photo, or null.
   ImageProvider? _patientAvatarProvider(Patient patient) {
     if (patient.imagePaths.isEmpty) return null;
     final path = patient.imagePaths.first;
@@ -674,6 +391,97 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     final file = File(path);
     return file.existsSync() ? FileImage(file) : null;
+  }
+
+  Widget _buildCloudStatus(BuildContext context) {
+    final permissions = context.watch<PermissionProvider>();
+    final isOnline = permissions.isCloudAuthenticated;
+    final error = permissions.authError;
+
+    if (permissions.currentUser == null) return const SizedBox.shrink();
+
+    final tint = isOnline ? Colors.green.shade700 : Colors.orange.shade800;
+    return Container(
+      margin: const EdgeInsetsDirectional.only(end: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: tint.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tint.withOpacity(0.25)),
+      ),
+      child: InkWell(
+        onTap: error != null || !isOnline ? () => _handleRepairCloud(context) : null,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(isOnline ? Icons.cloud_done : Icons.cloud_off, color: tint, size: 14),
+            const SizedBox(width: 4),
+            Text(
+              isOnline ? 'Cloud OK' : 'Cloud Sync Off',
+              style: TextStyle(color: tint, fontSize: 10, fontWeight: FontWeight.bold),
+            ),
+            if (!isOnline) ...[
+              const SizedBox(width: 4),
+              Icon(Icons.build, color: tint, size: 10),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleRepairCloud(BuildContext context) async {
+    final permissions = context.read<PermissionProvider>();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Attempting to repair cloud session...')),
+    );
+    
+    final success = await permissions.reAuthenticate();
+    
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(success ? 'Cloud session repaired!' : 'Repair failed: ${permissions.authError ?? "Unknown error"}'),
+          backgroundColor: success ? Colors.green : Colors.red,
+        ),
+      );
+      if (success) _initFirebaseSync();
+    }
+  }
+
+  Widget _buildSearchBar(BuildContext context) {
+    final l10n = context.watch<L10nProvider>();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.05),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: TextField(
+        controller: _searchController,
+        decoration: InputDecoration(
+          hintText: l10n.translate('search_hint_dashboard'),
+          border: InputBorder.none,
+          icon: const Icon(Icons.search, color: Colors.grey),
+          suffixIcon: IconButton(
+            icon: const Icon(Icons.qr_code_scanner, color: DashTheme.primary),
+            onPressed: () => _showBarcodeScanner(context),
+          ),
+          fillColor: Colors.transparent,
+        ),
+        onChanged: (val) {
+          // Implement global search if needed
+        },
+      ),
+    );
   }
 
   void _showBarcodeScanner(BuildContext context) async {
@@ -799,6 +607,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _actionData(l10n.translate('queue'), Icons.queue, Colors.teal, () => Navigator.pushNamed(context, '/queue')),
       if (permissions.canAccess('prescription'))
         _actionData(l10n.translate('prescription'), Icons.assignment, Colors.purple, () => Navigator.pushNamed(context, '/prescription')),
+      // Moved off the bottom nav bar (used to permanently occupy a tab each, crowding it for
+      // any role holding several of these permissions at once) and into this grid instead.
+      if (permissions.canAccess('x_ray'))
+        _actionData(l10n.translate('x_ray'), Icons.document_scanner, Colors.blueGrey.shade700, () => Navigator.pushNamed(context, '/xray')),
+      if (permissions.canAccess('pharmacy'))
+        _actionData(l10n.translate('pharmacy'), Icons.local_pharmacy, Colors.pink.shade600, () => Navigator.pushNamed(context, '/pharmacy')),
+      if (permissions.canAccess('laboratory'))
+        _actionData(l10n.translate('laboratory'), Icons.biotech, Colors.deepPurple.shade400, () => Navigator.pushNamed(context, '/laboratory')),
+      if (permissions.canAccess('cosmetic'))
+        _actionData(l10n.translate('cosmetic'), Icons.spa, Colors.purple.shade300, () => Navigator.pushNamed(context, '/cosmetic')),
     ];
 
     final financialActions = [
@@ -808,6 +626,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _actionData(l10n.translate('expenses'), Icons.money_off, Colors.red.shade800, () => Navigator.pushNamed(context, '/expenses')),
       if (permissions.canAccess('cost'))
         _actionData(l10n.translate('dept_finance'), Icons.pie_chart, Colors.indigo, () => Navigator.pushNamed(context, '/departmental_finance')),
+      // Also moved off the bottom nav bar, same reasoning as the clinical modules above.
+      if (permissions.canAccess('cost'))
+        _actionData(l10n.translate('accountant'), Icons.account_balance_wallet, Colors.brown.shade700, () => Navigator.pushNamed(context, '/accountant')),
     ];
 
     final opsActions = [
@@ -979,13 +800,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
   }
-}
 
-class _QuickCategory {
-  final String label;
-  final IconData icon;
-  final Color color;
-  final VoidCallback onTap;
 
-  _QuickCategory(this.label, this.icon, this.color, this.onTap);
+
 }

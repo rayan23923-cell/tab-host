@@ -52,6 +52,8 @@ fun Route.patientRoutes(patients: PatientService, clinicUsers: ClinicUserReposit
                 sex = request.sex,
                 createdById = caller.id,
                 id = request.id,
+                actorUserId = caller.id,
+                ipAddress = call.remoteAddress(),
             )
             call.respond(HttpStatusCode.Created, patient.toResponse())
         }
@@ -70,7 +72,7 @@ fun Route.patientRoutes(patients: PatientService, clinicUsers: ClinicUserReposit
             val existing = call.findPatientInClinic(patients, clinicId)
             val request = call.receive<UpdatePatientRequest>()
 
-            val updated = patients.updatePatient(existing.id) {
+            val updated = patients.updatePatient(existing.id, actorUserId = caller.id, ipAddress = call.remoteAddress()) {
                 it.copy(
                     name = request.name,
                     age = request.age,
@@ -116,6 +118,8 @@ private suspend fun ApplicationCall.findPatientInClinic(patients: PatientService
 
 private fun ApplicationCall.clinicId(): String =
     parameters["clinicId"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing clinic id")
+
+private fun ApplicationCall.remoteAddress(): String = request.local.remoteHost
 
 private fun Patient.toResponse() = PatientResponse(
     id = id,

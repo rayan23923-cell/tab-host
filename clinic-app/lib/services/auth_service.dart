@@ -140,6 +140,7 @@ class AuthService {
         permissions: List<String>.from(user['permissions'] as List? ?? []),
         clinicId: user['clinicId'] as String,
         isSuperAdmin: user['isSuperAdmin'] as bool? ?? false,
+        profileImage: user['profileImage'] as String?,
       );
     } catch (e) {
       debugPrint('AuthService: apiLogin failed: $e');

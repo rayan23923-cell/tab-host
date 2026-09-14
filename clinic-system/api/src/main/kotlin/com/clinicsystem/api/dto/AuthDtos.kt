@@ -29,4 +29,5 @@ data class AuthenticatedUserResponse(
     val defaultRole: String,
     val permissions: List<String>,
     val isSuperAdmin: Boolean,
+    val profileImage: String?,
 )

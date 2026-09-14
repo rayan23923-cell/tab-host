@@ -10,6 +10,7 @@ package com.clinicsystem.database.migration
 object DatabaseMigrations {
     private val entries = listOf(
         MigrationEntry(version = 1, name = "init_schema_info", fileName = "V1__init_schema_info.sql"),
+        MigrationEntry(version = 21, name = "audit", fileName = "V21__audit.sql"),
     )
 
     fun all(): List<Migration> = MigrationLoader.load(entries)

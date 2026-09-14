@@ -82,6 +82,7 @@ import 'screens/medical_assessment_screen.dart';
 import 'providers/clinic_management_provider.dart';
 import 'screens/super_admin_dashboard.dart';
 import 'screens/accountant_screen.dart';
+import 'widgets/clinic_sidebar.dart';
 
 
 
@@ -138,10 +139,15 @@ void main() {
 
     try {
       debugPrint('AZO: Initializing Firebase...');
+      // A device on clinic-host's local-only hotspot (or any Wi-Fi with no real internet route)
+      // has no path to Firebase's servers at all. Without this timeout, Firebase's own SDK can
+      // sit retrying for a long time before it ever throws — and since this whole block runs
+      // before runApp() below, that hang was the app's "white screen, no response" on that
+      // network: nothing had failed, the very first frame just hadn't been reached yet.
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
-      );
-      
+      ).timeout(const Duration(seconds: 8));
+
       // Enable offline persistence for Windows
       if (!kIsWeb && Platform.isWindows) {
         FirebaseFirestore.instance.settings = const Settings(
@@ -150,15 +156,18 @@ void main() {
         );
         debugPrint('AZO: Firestore offline persistence enabled (Windows)');
       }
-      
+
       debugPrint('AZO: Firebase initialized');
     } catch (e) {
       debugPrint('Firebase init suppressed: $e');
     }
-    
+
     try {
       debugPrint('AZO: Initializing Notifications...');
-      await NotificationService.initialize();
+      // Same reasoning as the Firebase timeout above — FCM topic subscription inside this call
+      // reaches out to Firebase's servers too, and must not be allowed to block first paint
+      // indefinitely on a no-internet network.
+      await NotificationService.initialize().timeout(const Duration(seconds: 8));
       debugPrint('AZO: Notifications initialized');
     } catch (e) {
       debugPrint('Notifications init suppressed: $e');
@@ -494,6 +503,7 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
         '/logs': (context) => const LogsScreen(),
         '/archived_patients': (context) => const ArchivedPatientsScreen(),
         '/profile': (context) => const ProfileScreen(),
+        '/clinic_info': (context) => const ClinicSidebar(),
         '/doctor_dashboard': (context) => const DoctorDashboardScreen(),
         '/pharmacy': (context) => const PharmacyScreen(),
         '/tv_setup': (context) => const TvSetupScreen(),
