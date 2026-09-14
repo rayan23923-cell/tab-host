@@ -762,8 +762,11 @@ private fun StorageGauge(usedPercent: Int, sizeDp: Int = 120) {
 }
 
 private fun formatUptime(duration: Duration): String {
+    // toMinutesPart() (Java 9+) isn't in every device's java.time backport — this Q2i's
+    // core-oj.jar throws NoSuchMethodError on it despite exposing Duration itself. toHours()/
+    // toMinutes() have been available since Duration was introduced, so stick to those.
     val hours = duration.toHours()
-    val minutes = duration.toMinutesPart()
+    val minutes = duration.toMinutes() % 60
     return if (hours > 0) "$hours س $minutes د" else "$minutes د"
 }
 

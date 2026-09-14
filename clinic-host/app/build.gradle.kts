@@ -6,7 +6,11 @@ plugins {
 
 android {
     namespace = "com.clinichost.app"
-    compileSdk = 34
+    // SoftApConfiguration.Builder (used by HotspotManager for custom hotspot SSID/password on
+    // API 30+) is missing from this SDK's android-34/33/31/30 stub jars — only android-36's
+    // stub actually declares it here. targetSdk stays at 34; this only changes which stub the
+    // compiler resolves symbols against.
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.clinichost.app"

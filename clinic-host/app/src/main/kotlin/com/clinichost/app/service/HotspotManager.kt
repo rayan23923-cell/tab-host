@@ -114,11 +114,7 @@ object HotspotManager {
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (trimmedSsid != null || trimmedPassword != null)) {
-                val config = SoftApConfiguration.Builder().apply {
-                    if (trimmedSsid != null) setSsid(trimmedSsid)
-                    if (trimmedPassword != null) setPassphrase(trimmedPassword, SoftApConfiguration.SECURITY_TYPE_WPA2_PSK)
-                }.build()
-                wifiManager.startLocalOnlyHotspot(config, context.mainExecutor, callback)
+                startWithCustomCredentials(context, wifiManager, callback, trimmedSsid, trimmedPassword)
             } else {
                 wifiManager.startLocalOnlyHotspot(callback, Handler(Looper.getMainLooper()))
             }
@@ -126,6 +122,43 @@ object HotspotManager {
             reservation = null
             status.value = HotspotState.Failed(e.message ?: e.toString())
         }
+    }
+
+    /**
+     * [SoftApConfiguration.Builder.setSsid]/[SoftApConfiguration.Builder.setPassphrase] and
+     * [WifiManager]'s 3-arg `startLocalOnlyHotspot(SoftApConfiguration, Executor, Callback)`
+     * overload aren't resolvable against this project's local SDK stub jars (every locally
+     * installed platform here — 30 through 35 — ships a `SoftApConfiguration.Builder` missing
+     * both setters, and even android-36's names the 3-arg overload differently) even though real
+     * API 30+ devices have all of it. Reflection sidesteps the broken stub at compile time and
+     * resolves against whatever the real device actually exposes at runtime.
+     */
+    private fun startWithCustomCredentials(
+        context: Context,
+        wifiManager: WifiManager,
+        callback: WifiManager.LocalOnlyHotspotCallback,
+        ssid: String?,
+        password: String?,
+    ) {
+        val builder = SoftApConfiguration.Builder()
+        val builderClass = builder.javaClass
+        if (ssid != null) {
+            builderClass.getMethod("setSsid", CharSequence::class.java).invoke(builder, ssid)
+        }
+        if (password != null) {
+            builderClass
+                .getMethod("setPassphrase", CharSequence::class.java, Int::class.javaPrimitiveType)
+                .invoke(builder, password, SoftApConfiguration.SECURITY_TYPE_WPA2_PSK)
+        }
+        val config = builder.build()
+
+        val method = WifiManager::class.java.methods.firstOrNull { m ->
+            m.parameterTypes.size == 3 &&
+                m.parameterTypes[0] == SoftApConfiguration::class.java &&
+                m.parameterTypes[1] == java.util.concurrent.Executor::class.java &&
+                WifiManager.LocalOnlyHotspotCallback::class.java.isAssignableFrom(m.parameterTypes[2])
+        } ?: throw NoSuchMethodException("No 3-arg SoftApConfiguration startLocalOnlyHotspot overload on this device")
+        method.invoke(wifiManager, config, context.mainExecutor, callback)
     }
 
     fun stop() {
