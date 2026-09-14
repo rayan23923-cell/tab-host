@@ -4,6 +4,7 @@ import com.clinicsystem.api.dto.CreateQueueEntryRequest
 import com.clinicsystem.api.dto.QueueEntryResponse
 import com.clinicsystem.api.plugins.requireClinicAccess
 import com.clinicsystem.api.plugins.requirePermission
+import com.clinicsystem.api.realtime.broadcastRefresh
 import com.clinicsystem.core.error.AppException
 import com.clinicsystem.identity.auth.JwtService
 import com.clinicsystem.identity.user.ClinicUserRepository
@@ -51,6 +52,7 @@ fun Route.queueRoutes(queue: QueueEntryService, clinicUsers: ClinicUserRepositor
                 base64Audio = request.base64Audio,
                 id = request.id,
             )
+            broadcastRefresh(clinicId, "queue_updated")
             call.respond(HttpStatusCode.Created, entry.toResponse())
         }
 
@@ -59,7 +61,9 @@ fun Route.queueRoutes(queue: QueueEntryService, clinicUsers: ClinicUserRepositor
             val clinicId = call.clinicId()
             call.requireClinicAccess(caller, clinicId)
             val existing = call.findQueueEntryInClinic(queue, clinicId)
-            call.respond(queue.markAsCalled(existing.id).toResponse())
+            val updated = queue.markAsCalled(existing.id)
+            broadcastRefresh(clinicId, "queue_updated")
+            call.respond(updated.toResponse())
         }
 
         delete("/{id}") {
@@ -68,6 +72,7 @@ fun Route.queueRoutes(queue: QueueEntryService, clinicUsers: ClinicUserRepositor
             call.requireClinicAccess(caller, clinicId)
             val existing = call.findQueueEntryInClinic(queue, clinicId)
             queue.deleteEntry(existing.id)
+            broadcastRefresh(clinicId, "queue_updated")
             call.respond(HttpStatusCode.NoContent)
         }
     }

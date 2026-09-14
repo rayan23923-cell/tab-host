@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/queue_item.dart';
 import '../services/remote_sync_service.dart';
+import '../services/realtime_service.dart';
 import '../services/clinic_system_api_service.dart';
 import '../models/clinic_user.dart';
 import '../models/remote_command.dart';
@@ -81,6 +82,9 @@ class QueueProvider with ChangeNotifier {
   
   final ClinicSystemApiService _api = ClinicSystemApiService();
   final LocalDbService _dbService = LocalDbService();
+  // The socket itself is opened/closed by MessageProvider (present for every logged-in session,
+  // see main.dart) — this just adds another listener on the same shared connection.
+  final RealtimeService _realtime = RealtimeService();
   
   // Callback for UI to trigger TTS
   void Function(String id, String name, int number, int repeatCount)? onRemoteAnnounce;
@@ -142,15 +146,17 @@ class QueueProvider with ChangeNotifier {
     }
   }
 
-  /// clinic-system has no realtime push yet (unlike Firestore's live query
-  /// streams) — `fetchInitialQueue`/`_fetchQueue` re-pulling the full list is
-  /// the only way this app's queue stays current with other devices for now,
-  /// same known gap already documented for patients/prescriptions. The LAN
-  /// `RemoteSyncService` broadcast (`RemoteCommandType.syncQueue`, used for
-  /// the TV/receiver announcement flow) is unrelated to Firestore and still
-  /// provides near-instant updates between devices on the same network.
+  /// clinic-system's `/realtime` WebSocket (see `RealtimeService`) pushes a bare
+  /// `{"type": "queue_updated"}` signal whenever any device creates, calls, or deletes a queue
+  /// entry — `GET /clinics/{id}/queue` has no pagination and always returns the whole clinic's
+  /// list anyway, so a full re-fetch on that signal is simplest and keeps this in sync with other
+  /// devices without polling. Unrelated to the LAN `RemoteSyncService` broadcast
+  /// (`RemoteCommandType.syncQueue`), which is only for the TV/receiver announcement flow.
   void _initCloudListener() {
     _cloudSub?.cancel();
+    _cloudSub = _realtime.events.listen((event) {
+      if (event['type'] == 'queue_updated') _fetchQueue();
+    });
   }
 
   Future<void> fetchInitialQueue() async {

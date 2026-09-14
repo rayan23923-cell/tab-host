@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'permission_provider.dart';
 import '../services/clinic_system_api_service.dart';
+import '../services/realtime_service.dart';
 import '../models/patient.dart';
 import '../models/treatment_plan.dart';
 import '../models/service_rating.dart';
@@ -19,6 +20,9 @@ class PatientProvider with ChangeNotifier {
   bool _hasMorePatients = true;
   final ClinicSystemApiService _api = ClinicSystemApiService();
   final LocalDbService _localDb = LocalDbService();
+  // The socket itself is opened/closed by MessageProvider (present for every logged-in session,
+  // see main.dart) — this just adds another listener on the same shared connection.
+  final RealtimeService _realtime = RealtimeService();
   DateTime? _currentDateFilter;
   ClinicUser? _currentUser;
   StreamSubscription? _connectivitySub;
@@ -127,14 +131,16 @@ class PatientProvider with ChangeNotifier {
     await _fetchPatients();
   }
 
-  /// clinic-system has no realtime push yet (unlike Firestore's live query
-  /// streams) — `fetchInitialPatients`/`_fetchPatients` re-pulling the full
-  /// list is the only way this app's patient list stays current with other
-  /// devices for now. This is a known, documented gap (see
-  /// clinic-system/README.md's "القادم" section), not an oversight; a
-  /// WebSocket or SSE endpoint would restore live updates when it exists.
+  /// clinic-system's `/realtime` WebSocket (see `RealtimeService`) pushes a
+  /// `{"type": "patient_updated", "patientId": "..."}` signal whenever any device creates or
+  /// updates a patient. `GET /clinics/{id}/patients` has no pagination and always returns the
+  /// whole clinic's list anyway (see `_fetchPatients`'s own doc comment), so a full re-fetch on
+  /// that signal is simplest and keeps this list current with other devices without polling.
   void _initPatientCloudListener() {
     _patientCloudSub?.cancel();
+    _patientCloudSub = _realtime.events.listen((event) {
+      if (event['type'] == 'patient_updated') _fetchPatients();
+    });
   }
 
   Future<void> _loadFromLocalDb() async {

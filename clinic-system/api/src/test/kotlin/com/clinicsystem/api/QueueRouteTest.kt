@@ -6,6 +6,8 @@ import com.clinicsystem.api.dto.LoginRequest
 import com.clinicsystem.api.dto.QueueEntryResponse
 import com.clinicsystem.api.dto.TokenResponse
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -19,12 +21,15 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
 import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
 
@@ -113,5 +118,39 @@ class QueueRouteTest {
             header(HttpHeaders.Authorization, "Bearer ${receptionToken.accessToken}")
         }
         assertEquals(HttpStatusCode.Forbidden, response.status)
+    }
+
+    @Test
+    fun `creating a queue entry pushes a queue_updated event to a connected client`() = testApplication {
+        installTestApp(dbFile)
+        val token = client.loginAsAdmin()
+        val clinicId = token.user.clinicId
+        val wsClient = createClient { install(WebSockets) }
+
+        wsClient.webSocket(
+            "/api/v1/clinics/$clinicId/realtime",
+            request = { header(HttpHeaders.Authorization, "Bearer ${token.accessToken}") },
+        ) {
+            withTimeout(2_000) {
+                while (com.clinicsystem.api.realtime.RealtimeHub.countConnected(clinicId) == 0) {
+                    kotlinx.coroutines.delay(10)
+                }
+            }
+
+            client.post("/api/v1/clinics/$clinicId/queue") {
+                header(HttpHeaders.Authorization, "Bearer ${token.accessToken}")
+                contentType(ContentType.Application.Json)
+                setBody(
+                    json.encodeToString(
+                        CreateQueueEntryRequest.serializer(),
+                        CreateQueueEntryRequest(patientName = "Test Patient", serviceType = "general", timestamp = "now", sequenceNumber = 1),
+                    ),
+                )
+            }
+
+            val frame = withTimeout(5_000) { incoming.receive() }
+            val text = (frame as Frame.Text).readText()
+            assertTrue(text.contains("queue_updated"))
+        }
     }
 }

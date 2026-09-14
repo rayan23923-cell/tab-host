@@ -5,6 +5,7 @@ import com.clinicsystem.api.dto.PatientResponse
 import com.clinicsystem.api.dto.UpdatePatientRequest
 import com.clinicsystem.api.plugins.requireClinicAccess
 import com.clinicsystem.api.plugins.requirePermission
+import com.clinicsystem.api.realtime.broadcastRefresh
 import com.clinicsystem.core.error.AppException
 import com.clinicsystem.identity.auth.JwtService
 import com.clinicsystem.identity.user.ClinicUserRepository
@@ -55,6 +56,7 @@ fun Route.patientRoutes(patients: PatientService, clinicUsers: ClinicUserReposit
                 actorUserId = caller.id,
                 ipAddress = call.remoteAddress(),
             )
+            broadcastRefresh(clinicId, "patient_updated", patientId = patient.id)
             call.respond(HttpStatusCode.Created, patient.toResponse())
         }
 
@@ -102,6 +104,7 @@ fun Route.patientRoutes(patients: PatientService, clinicUsers: ClinicUserReposit
                     clinicalDataJson = Json.encodeToString(JsonElement.serializer(), request.clinicalData),
                 )
             }
+            broadcastRefresh(clinicId, "patient_updated", patientId = updated.id)
             call.respond(updated.toResponse())
         }
     }
