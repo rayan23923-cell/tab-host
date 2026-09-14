@@ -628,6 +628,20 @@ class _LoginScreenState extends State<LoginScreen> {
                                             SnackBar(content: Text(l10n.translate('invalid_credentials'))),
                                           );
                                       }
+                                    } catch (e) {
+                                      // Unguarded before this fix: a connectivity check or login
+                                      // call throwing here (e.g. no D-Bus/NetworkManager on some
+                                      // Linux setups, or any other platform error) had no `catch`
+                                      // at all — `finally` still reset `_isLoggingIn`, but the
+                                      // exception then propagated silently with no feedback shown,
+                                      // leaving the user looking at a login screen that just did
+                                      // nothing with no indication of what went wrong.
+                                      debugPrint('LoginScreen: login failed: $e');
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(content: Text('${l10n.translate('error')}: $e')),
+                                        );
+                                      }
                                     } finally {
                                       if (mounted) setState(() => _isLoggingIn = false);
                                     }
