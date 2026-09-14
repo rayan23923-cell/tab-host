@@ -48,4 +48,26 @@ class MessageService(private val messages: MessageRepository) {
         messages.markRead(id, readAt)
         return existing.copy(readAt = readAt)
     }
+
+    /** Only the original sender may edit their own message. */
+    suspend fun editMessage(id: String, editorId: String, newBody: String): Message {
+        val existing = getMessage(id)
+        if (existing.senderId != editorId) {
+            throw AppException.Forbidden(message = "Only the sender can edit this message")
+        }
+        if (newBody.isBlank()) {
+            throw AppException.Validation(code = "EMPTY_MESSAGE", message = "Message body must not be blank")
+        }
+        messages.updateBody(id, newBody)
+        return existing.copy(body = newBody)
+    }
+
+    /** Only the original sender may delete their own message. */
+    suspend fun deleteMessage(id: String, requesterId: String) {
+        val existing = getMessage(id)
+        if (existing.senderId != requesterId) {
+            throw AppException.Forbidden(message = "Only the sender can delete this message")
+        }
+        messages.delete(id)
+    }
 }

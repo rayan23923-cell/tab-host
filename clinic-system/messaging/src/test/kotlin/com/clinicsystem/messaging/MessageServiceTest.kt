@@ -70,4 +70,34 @@ class MessageServiceTest {
         val broadcast = service.sendMessage(clinicId = "c1", senderId = "u1", senderName = "Reception", recipientId = null, body = "Broadcast")
         assertFailsWith<AppException.Forbidden> { service.markRead(broadcast.id, "anyone") }
     }
+
+    @Test
+    fun `only the sender can edit their message`() = runTest {
+        val service = newService()
+        val message = service.sendMessage(clinicId = "c1", senderId = "u1", senderName = "Reception", recipientId = null, body = "Original")
+
+        assertFailsWith<AppException.Forbidden> { service.editMessage(message.id, "u2", "Hijacked") }
+
+        val edited = service.editMessage(message.id, "u1", "Edited")
+        assertEquals("Edited", edited.body)
+        assertEquals("Edited", service.getMessage(message.id).body)
+    }
+
+    @Test
+    fun `editing to a blank body is rejected`() = runTest {
+        val service = newService()
+        val message = service.sendMessage(clinicId = "c1", senderId = "u1", senderName = "Reception", recipientId = null, body = "Original")
+        assertFailsWith<AppException.Validation> { service.editMessage(message.id, "u1", "   ") }
+    }
+
+    @Test
+    fun `only the sender can delete their message`() = runTest {
+        val service = newService()
+        val message = service.sendMessage(clinicId = "c1", senderId = "u1", senderName = "Reception", recipientId = null, body = "Original")
+
+        assertFailsWith<AppException.Forbidden> { service.deleteMessage(message.id, "u2") }
+
+        service.deleteMessage(message.id, "u1")
+        assertFailsWith<AppException.NotFound> { service.getMessage(message.id) }
+    }
 }

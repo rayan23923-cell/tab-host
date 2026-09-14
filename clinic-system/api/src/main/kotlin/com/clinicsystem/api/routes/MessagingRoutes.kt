@@ -1,5 +1,6 @@
 package com.clinicsystem.api.routes
 
+import com.clinicsystem.api.dto.EditMessageRequest
 import com.clinicsystem.api.dto.MessageResponse
 import com.clinicsystem.api.dto.SendMessageRequest
 import com.clinicsystem.api.dto.StaffDirectoryEntryResponse
@@ -18,6 +19,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
@@ -59,17 +61,7 @@ fun Route.messagingRoutes(messages: MessageService, clinicUsers: ClinicUserRepos
                 recipientId = request.recipientId,
                 body = request.body,
             )
-
-            // Push it to whoever's connected right now — REST is still the source of truth
-            // (see GET above), this just closes the gap between "sent" and "the next poll".
-            val event = realtimeJson.encodeToString(RealtimeEvent.serializer(), RealtimeEvent(type = "message", message = message.toResponse()))
-            val recipientId = message.recipientId
-            if (recipientId != null) {
-                RealtimeHub.sendToUser(clinicId, recipientId, event)
-            } else {
-                RealtimeHub.broadcastToClinic(clinicId, event, excludeUserId = caller.id)
-            }
-
+            pushMessageEvent(clinicId, "message", message, excludeUserId = caller.id)
             call.respond(HttpStatusCode.Created, message.toResponse())
         }
 
@@ -83,6 +75,39 @@ fun Route.messagingRoutes(messages: MessageService, clinicUsers: ClinicUserRepos
                 throw AppException.NotFound(code = "MESSAGE_NOT_FOUND", message = "Message not found")
             }
             call.respond(updated.toResponse())
+        }
+
+        put("/{id}") {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_MESSAGES)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val id = call.parameters["id"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing message id")
+            val existing = messages.getMessage(id)
+            if (existing.clinicId != clinicId) throw AppException.NotFound(code = "MESSAGE_NOT_FOUND", message = "Message not found")
+            val request = call.receive<EditMessageRequest>()
+            val updated = messages.editMessage(id, caller.id, request.body)
+            pushMessageEvent(clinicId, "message_updated", updated, excludeUserId = caller.id)
+            call.respond(updated.toResponse())
+        }
+
+        delete("/{id}") {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_MESSAGES)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val id = call.parameters["id"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing message id")
+            val existing = messages.getMessage(id)
+            if (existing.clinicId != clinicId) throw AppException.NotFound(code = "MESSAGE_NOT_FOUND", message = "Message not found")
+            messages.deleteMessage(id, caller.id)
+
+            val event = realtimeJson.encodeToString(RealtimeEvent.serializer(), RealtimeEvent(type = "message_deleted", messageId = id))
+            val recipientId = existing.recipientId
+            if (recipientId != null) {
+                RealtimeHub.sendToUser(clinicId, recipientId, event)
+            } else {
+                RealtimeHub.broadcastToClinic(clinicId, event, excludeUserId = caller.id)
+            }
+
+            call.respond(HttpStatusCode.NoContent)
         }
     }
 
@@ -102,6 +127,20 @@ fun Route.messagingRoutes(messages: MessageService, clinicUsers: ClinicUserRepos
 
 private fun ApplicationCall.clinicId(): String =
     parameters["clinicId"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing clinic id")
+
+/** Pushes a "message"/"message_updated" event (both carry the full, current [MessageResponse])
+ * to whoever's connected right now — a direct message goes only to its recipient, a broadcast to
+ * everyone else in the clinic. REST is still the source of truth (see the `GET` above), this
+ * just closes the gap between the change happening and the next poll. */
+private suspend fun pushMessageEvent(clinicId: String, type: String, message: Message, excludeUserId: String) {
+    val event = realtimeJson.encodeToString(RealtimeEvent.serializer(), RealtimeEvent(type = type, message = message.toResponse()))
+    val recipientId = message.recipientId
+    if (recipientId != null) {
+        RealtimeHub.sendToUser(clinicId, recipientId, event)
+    } else {
+        RealtimeHub.broadcastToClinic(clinicId, event, excludeUserId = excludeUserId)
+    }
+}
 
 private fun Message.toResponse() = MessageResponse(
     id = id,

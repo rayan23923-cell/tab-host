@@ -9,6 +9,11 @@ data class SendMessageRequest(
 )
 
 @Serializable
+data class EditMessageRequest(
+    val body: String,
+)
+
+@Serializable
 data class MessageResponse(
     val id: String,
     val clinicId: String,

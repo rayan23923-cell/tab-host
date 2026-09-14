@@ -81,6 +81,32 @@ class MessageProvider with ChangeNotifier {
     }
   }
 
+  /// Only the sender may edit their own message — the server enforces this too, this call just
+  /// surfaces the same rule to any caller (see `ClinicSystemApiService.editMessage`).
+  Future<void> editMessage(String messageId, String newBody) async {
+    final user = _currentUser;
+    if (user == null || newBody.trim().isEmpty) return;
+    final raw = await _api.editMessage(clinicId: user.clinicId, messageId: messageId, body: newBody.trim());
+    final updated = ChatMessage.fromJson(raw);
+    final index = _messages.indexWhere((m) => m.id == messageId);
+    if (index != -1) {
+      _messages[index] = updated;
+    } else {
+      _messages.add(updated);
+    }
+    notifyListeners();
+  }
+
+  /// Only the sender may delete their own message.
+  Future<void> deleteMessage(String messageId) async {
+    final user = _currentUser;
+    if (user == null) return;
+    await _api.deleteMessage(clinicId: user.clinicId, messageId: messageId);
+    _messages.removeWhere((m) => m.id == messageId);
+    _dismissNotification(messageId);
+    notifyListeners();
+  }
+
   Future<void> markRead(String messageId) async {
     final user = _currentUser;
     if (user == null) return;
@@ -114,7 +140,20 @@ class MessageProvider with ChangeNotifier {
   }
 
   void _onRealtimeEvent(Map<String, dynamic> event) {
-    if (event['type'] != 'message') return;
+    switch (event['type']) {
+      case 'message':
+        _handleIncomingMessage(event);
+        break;
+      case 'message_updated':
+        _handleUpdatedMessage(event);
+        break;
+      case 'message_deleted':
+        _handleDeletedMessage(event);
+        break;
+    }
+  }
+
+  void _handleIncomingMessage(Map<String, dynamic> event) {
     final raw = event['message'];
     if (raw is! Map) return;
 
@@ -133,6 +172,28 @@ class MessageProvider with ChangeNotifier {
         payload: 'message',
       );
     }
+  }
+
+  /// An edit made on another device — upsert it in place. Doesn't re-fire a notification (a
+  /// tweak to already-seen text isn't worth another sound), and only updates a message this
+  /// account can already see (the server only ever pushes it to those anyway).
+  void _handleUpdatedMessage(Map<String, dynamic> event) {
+    final raw = event['message'];
+    if (raw is! Map) return;
+    final message = ChatMessage.fromJson(Map<String, dynamic>.from(raw));
+    final index = _messages.indexWhere((m) => m.id == message.id);
+    if (index == -1) return;
+    _messages[index] = message;
+    notifyListeners();
+  }
+
+  void _handleDeletedMessage(Map<String, dynamic> event) {
+    final messageId = event['messageId'];
+    if (messageId is! String) return;
+    if (_messages.every((m) => m.id != messageId)) return;
+    _messages.removeWhere((m) => m.id == messageId);
+    _dismissNotification(messageId);
+    notifyListeners();
   }
 
   @override

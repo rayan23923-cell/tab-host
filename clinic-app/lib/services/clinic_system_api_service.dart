@@ -1722,6 +1722,26 @@ class ClinicSystemApiService {
     });
   }
 
+  /// Only the original sender may edit their own message — the server enforces this too
+  /// (403 otherwise), this call just surfaces that same rule.
+  Future<Map<String, dynamic>> editMessage({required String clinicId, required String messageId, required String body}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/messages/$messageId'),
+        headers: _authHeaders,
+        body: jsonEncode({'body': body}),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteMessage({required String clinicId, required String messageId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/messages/$messageId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
   Future<List<Map<String, dynamic>>> fetchStaffDirectory(String clinicId) {
     return _authorized(() async {
       final response = await http.get(_uri('/api/v1/clinics/$clinicId/staff-directory'), headers: _authHeaders);

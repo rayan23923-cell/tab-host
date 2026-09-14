@@ -3,6 +3,7 @@ package com.clinicsystem.api
 import com.clinicsystem.api.TestSupport.installTestApp
 import com.clinicsystem.api.dto.ClinicUserResponse
 import com.clinicsystem.api.dto.CreateClinicUserRequest
+import com.clinicsystem.api.dto.EditMessageRequest
 import com.clinicsystem.api.dto.LoginRequest
 import com.clinicsystem.api.dto.MessageResponse
 import com.clinicsystem.api.dto.SendMessageRequest
@@ -11,9 +12,11 @@ import com.clinicsystem.api.dto.TokenResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -91,6 +94,69 @@ class MessagingRouteTest {
         val message = json.decodeFromString(MessageResponse.serializer(), response.bodyAsText())
         assertEquals("Staff meeting at 5", message.body)
         assertNull(message.recipientId)
+    }
+
+    @Test
+    fun `the sender can edit their own message but nobody else can`() = testApplication {
+        installTestApp(dbFile)
+        val admin = client.login(TestSupport.ADMIN_EMAIL, TestSupport.ADMIN_PASSWORD)
+        val clinicId = admin.user.clinicId
+        client.createStaff(clinicId, admin.accessToken, "doctor1", "doctor1@clinic.local", listOf("messages"))
+        val doctorToken = client.login("doctor1@clinic.local", "pw123456")
+
+        val sendResponse = client.post("/api/v1/clinics/$clinicId/messages") {
+            header(HttpHeaders.Authorization, "Bearer ${admin.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(SendMessageRequest.serializer(), SendMessageRequest(recipientId = null, body = "Original")))
+        }
+        val message = json.decodeFromString(MessageResponse.serializer(), sendResponse.bodyAsText())
+
+        val forbidden = client.put("/api/v1/clinics/$clinicId/messages/${message.id}") {
+            header(HttpHeaders.Authorization, "Bearer ${doctorToken.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(EditMessageRequest.serializer(), EditMessageRequest(body = "Hijacked")))
+        }
+        assertEquals(HttpStatusCode.Forbidden, forbidden.status)
+
+        val editResponse = client.put("/api/v1/clinics/$clinicId/messages/${message.id}") {
+            header(HttpHeaders.Authorization, "Bearer ${admin.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(EditMessageRequest.serializer(), EditMessageRequest(body = "Edited")))
+        }
+        assertEquals(HttpStatusCode.OK, editResponse.status)
+        val edited = json.decodeFromString(MessageResponse.serializer(), editResponse.bodyAsText())
+        assertEquals("Edited", edited.body)
+    }
+
+    @Test
+    fun `the sender can delete their own message but nobody else can`() = testApplication {
+        installTestApp(dbFile)
+        val admin = client.login(TestSupport.ADMIN_EMAIL, TestSupport.ADMIN_PASSWORD)
+        val clinicId = admin.user.clinicId
+        client.createStaff(clinicId, admin.accessToken, "doctor1", "doctor1@clinic.local", listOf("messages"))
+        val doctorToken = client.login("doctor1@clinic.local", "pw123456")
+
+        val sendResponse = client.post("/api/v1/clinics/$clinicId/messages") {
+            header(HttpHeaders.Authorization, "Bearer ${admin.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(SendMessageRequest.serializer(), SendMessageRequest(recipientId = null, body = "Delete me")))
+        }
+        val message = json.decodeFromString(MessageResponse.serializer(), sendResponse.bodyAsText())
+
+        val forbidden = client.delete("/api/v1/clinics/$clinicId/messages/${message.id}") {
+            header(HttpHeaders.Authorization, "Bearer ${doctorToken.accessToken}")
+        }
+        assertEquals(HttpStatusCode.Forbidden, forbidden.status)
+
+        val deleteResponse = client.delete("/api/v1/clinics/$clinicId/messages/${message.id}") {
+            header(HttpHeaders.Authorization, "Bearer ${admin.accessToken}")
+        }
+        assertEquals(HttpStatusCode.NoContent, deleteResponse.status)
+
+        val inbox = client.get("/api/v1/clinics/$clinicId/messages") {
+            header(HttpHeaders.Authorization, "Bearer ${admin.accessToken}")
+        }
+        assertTrue(!inbox.bodyAsText().contains("Delete me"))
     }
 
     @Test

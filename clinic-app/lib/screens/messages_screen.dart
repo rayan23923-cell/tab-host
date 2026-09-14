@@ -63,6 +63,89 @@ class _MessagesScreenState extends State<MessagesScreen> {
     }
   }
 
+  void _showMessageActions(ChatMessage message) {
+    final l10n = context.read<L10nProvider>();
+    showModalBottomSheet(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: Text(l10n.translate('edit')),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _editMessage(message);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: Text(l10n.translate('delete'), style: const TextStyle(color: Colors.red)),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _confirmDelete(message);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editMessage(ChatMessage message) async {
+    final l10n = context.read<L10nProvider>();
+    final controller = TextEditingController(text: message.body);
+    final newBody = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.translate('edit')),
+        content: TextField(controller: controller, autofocus: true, minLines: 1, maxLines: 5),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(l10n.translate('cancel'))),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            child: Text(l10n.translate('save')),
+          ),
+        ],
+      ),
+    );
+    if (newBody == null || newBody.isEmpty || newBody == message.body) return;
+    if (!mounted) return;
+    final messageProvider = context.read<MessageProvider>();
+    try {
+      await messageProvider.editMessage(message.id, newBody);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Future<void> _confirmDelete(ChatMessage message) async {
+    final l10n = context.read<L10nProvider>();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.translate('delete')),
+        content: Text(l10n.translate('delete_message_confirm')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(l10n.translate('cancel'))),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(l10n.translate('delete'), style: const TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    if (!mounted) return;
+    final messageProvider = context.read<MessageProvider>();
+    try {
+      await messageProvider.deleteMessage(message.id);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
@@ -105,6 +188,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                                 onTap: (!isMine && message.recipientId == currentUserId && message.readAt == null)
                                     ? () => context.read<MessageProvider>().markRead(message.id)
                                     : null,
+                                onLongPress: isMine ? () => _showMessageActions(message) : null,
                               );
                             },
                           ),
@@ -130,8 +214,9 @@ class _MessageBubble extends StatelessWidget {
   final ChatMessage message;
   final bool isMine;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
-  const _MessageBubble({required this.message, required this.isMine, this.onTap});
+  const _MessageBubble({required this.message, required this.isMine, this.onTap, this.onLongPress});
 
   @override
   Widget build(BuildContext context) {
@@ -142,6 +227,7 @@ class _MessageBubble extends StatelessWidget {
       alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
       child: GestureDetector(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 4),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

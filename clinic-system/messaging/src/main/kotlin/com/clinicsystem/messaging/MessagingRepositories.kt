@@ -9,4 +9,9 @@ interface MessageRepository {
     suspend fun listVisibleTo(clinicId: String, userId: String): List<Message>
 
     suspend fun markRead(id: String, readAt: String)
+
+    /** Changes a message's own text in place — used for [MessageService.editMessage]. */
+    suspend fun updateBody(id: String, body: String)
+
+    suspend fun delete(id: String)
 }
