@@ -21,6 +21,7 @@ data class LoginResult(
     val defaultRole: UserRole,
     val permissions: List<String>,
     val isSuperAdmin: Boolean,
+    val profileImage: String?,
 )
 
 /**
@@ -112,6 +113,7 @@ class AuthService(
             defaultRole = user.defaultRole,
             permissions = user.permissions,
             isSuperAdmin = user.isSuperAdmin,
+            profileImage = user.profileImage,
         )
     }
 
