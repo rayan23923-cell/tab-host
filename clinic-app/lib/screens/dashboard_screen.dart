@@ -160,14 +160,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
       drawer: const MainDrawer(),
+      // Lifted clear of MainShell's floating Instagram-style footer, which this screen has no
+      // other way to know the height of — it's positioned on top of this Scaffold's content
+      // rather than reserving space for it, so the FAB otherwise ends up peeking out from
+      // behind it at the default bottom-right spot.
       floatingActionButton: context.watch<PermissionProvider>().canAccess('messages')
-          ? FloatingActionButton.extended(
-              onPressed: () => _showQuickCallSheet(context),
-              backgroundColor: Colors.red.shade600,
-              icon: const Icon(Icons.campaign_rounded, color: Colors.white),
-              label: Text(
-                context.watch<L10nProvider>().translate('quick_call'),
-                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+          ? Padding(
+              padding: const EdgeInsets.only(bottom: 90),
+              child: FloatingActionButton.extended(
+                onPressed: () => _showQuickCallSheet(context),
+                backgroundColor: Colors.red.shade600,
+                icon: const Icon(Icons.campaign_rounded, color: Colors.white),
+                label: Text(
+                  context.watch<L10nProvider>().translate('quick_call'),
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                ),
               ),
             )
           : null,
