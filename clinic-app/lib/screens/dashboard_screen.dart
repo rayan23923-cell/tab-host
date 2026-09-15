@@ -42,6 +42,8 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  bool _isSearchExpanded = false;
 
   @override
   void initState() {
@@ -55,7 +57,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
+  }
+
+  void _expandSearch() {
+    setState(() => _isSearchExpanded = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _searchFocusNode.requestFocus());
+  }
+
+  void _collapseSearch() {
+    setState(() {
+      _isSearchExpanded = false;
+      _searchController.clear();
+    });
+    _searchFocusNode.unfocus();
   }
 
   Future<void> _initFirebaseSync() async {
@@ -125,8 +141,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildSearchBar(context),
-                      const SizedBox(height: 16),
                       _buildNextAppointmentCard(context),
                       const SizedBox(height: 16),
                       _buildMetricsRow(context),
@@ -259,59 +273,105 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              // Opens MainDrawer — profile/photo, language and clinic info (the old
-              // clinic-info-only endDrawer) all live there now instead of as separate header
-              // icons, so this row stays to just the essentials.
-              Builder(
-                builder: (context) => IconButton(
-                  icon: const Icon(Icons.menu, color: DashTheme.textDark),
-                  onPressed: () => Scaffold.of(context).openDrawer(),
+          AnimatedCrossFade(
+            duration: const Duration(milliseconds: 220),
+            crossFadeState: _isSearchExpanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+            firstChild: Row(
+              children: [
+                // Opens MainDrawer — profile/photo, language and clinic info (the old
+                // clinic-info-only endDrawer) all live there now instead of as separate header
+                // icons, so this row stays to just the essentials.
+                Builder(
+                  builder: (context) => IconButton(
+                    icon: const Icon(Icons.menu, color: DashTheme.textDark),
+                    onPressed: () => Scaffold.of(context).openDrawer(),
+                  ),
                 ),
-              ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.translate('welcome_back'),
-                      style: const TextStyle(color: DashTheme.textMuted, fontSize: 13),
-                    ),
-                    Text(
-                      user?.username ?? 'Guest',
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: DashTheme.textDark, fontSize: 22, fontWeight: FontWeight.bold),
-                    ),
-                  ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l10n.translate('welcome_back'),
+                        style: const TextStyle(color: DashTheme.textMuted, fontSize: 13),
+                      ),
+                      Text(
+                        user?.username ?? 'Guest',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: DashTheme.textDark, fontSize: 22, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              _buildCloudStatus(context),
-              Consumer<UpdateProvider>(
-                builder: (context, updateProvider, child) {
-                  if (!updateProvider.hasUpdate) return const SizedBox.shrink();
-                  return Padding(
-                    padding: const EdgeInsetsDirectional.only(start: 8.0),
-                    child: InkWell(
-                      onTap: () => Navigator.pushNamed(context, '/settings'),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Colors.red,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Text(
-                          'UPDATE',
-                          style: TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
+                IconButton(
+                  icon: const Icon(Icons.search, color: DashTheme.textDark),
+                  onPressed: _expandSearch,
+                ),
+                _buildCloudStatus(context),
+                Consumer<UpdateProvider>(
+                  builder: (context, updateProvider, child) {
+                    if (!updateProvider.hasUpdate) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsetsDirectional.only(start: 8.0),
+                      child: InkWell(
+                        onTap: () => Navigator.pushNamed(context, '/settings'),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.red,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Text(
+                            'UPDATE',
+                            style: TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
+                          ),
                         ),
                       ),
-                    ),
-                  );
-                },
+                    );
+                  },
+                ),
+              ],
+            ),
+            secondChild: Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10, offset: const Offset(0, 4)),
+                ],
               ),
-            ],
+              child: Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back, color: DashTheme.textDark),
+                    onPressed: _collapseSearch,
+                  ),
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      focusNode: _searchFocusNode,
+                      textInputAction: TextInputAction.search,
+                      decoration: InputDecoration(
+                        hintText: l10n.translate('search_hint_dashboard'),
+                        border: InputBorder.none,
+                        isCollapsed: true,
+                      ),
+                      onChanged: (val) {
+                        // Implement global search if needed
+                      },
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.qr_code_scanner, color: DashTheme.primary),
+                    onPressed: () => _showBarcodeScanner(context),
+                  ),
+                ],
+              ),
+            ),
           ),
-          if (context.watch<PermissionProvider>().controlledClinic != null)
+          if (!_isSearchExpanded && context.watch<PermissionProvider>().controlledClinic != null)
             Padding(
               padding: const EdgeInsets.only(top: 8.0),
               child: Align(
@@ -553,40 +613,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
       if (success) _initFirebaseSync();
     }
-  }
-
-  Widget _buildSearchBar(BuildContext context) {
-    final l10n = context.watch<L10nProvider>();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: TextField(
-        controller: _searchController,
-        decoration: InputDecoration(
-          hintText: l10n.translate('search_hint_dashboard'),
-          border: InputBorder.none,
-          icon: const Icon(Icons.search, color: Colors.grey),
-          suffixIcon: IconButton(
-            icon: const Icon(Icons.qr_code_scanner, color: DashTheme.primary),
-            onPressed: () => _showBarcodeScanner(context),
-          ),
-          fillColor: Colors.transparent,
-        ),
-        onChanged: (val) {
-          // Implement global search if needed
-        },
-      ),
-    );
   }
 
   void _showBarcodeScanner(BuildContext context) async {
