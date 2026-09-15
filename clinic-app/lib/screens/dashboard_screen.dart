@@ -7,7 +7,7 @@ import '../services/clinic_system_api_service.dart';
 import 'patient_details_screen.dart';
 import 'profile_screen.dart';
 import 'settings_dialog.dart';
-import '../widgets/main_drawer.dart';
+import '../widgets/shell_menu_scope.dart';
 import '../providers/l10n_provider.dart';
 import '../providers/patient_provider.dart';
 import '../providers/service_provider.dart';
@@ -159,7 +159,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ),
       ),
-      drawer: const MainDrawer(),
       // Lifted clear of MainShell's floating Instagram-style footer, which this screen has no
       // other way to know the height of — it's positioned on top of this Scaffold's content
       // rather than reserving space for it, so the FAB otherwise ends up peeking out from
@@ -287,14 +286,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             crossFadeState: _isSearchExpanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
             firstChild: Row(
               children: [
-                // Opens MainDrawer — profile/photo, language and clinic info (the old
-                // clinic-info-only endDrawer) all live there now instead of as separate header
-                // icons, so this row stays to just the essentials.
-                Builder(
-                  builder: (context) => IconButton(
-                    icon: const Icon(Icons.menu, color: DashTheme.textDark),
-                    onPressed: () => Scaffold.of(context).openDrawer(),
-                  ),
+                // Opens the same Settings side panel as the shell's floating footer (see
+                // MainShell/ShellMenuScope) — profile/photo, language and clinic info all live
+                // there now instead of a separate drawer, so this row stays to just the essentials.
+                IconButton(
+                  icon: const Icon(Icons.menu, color: DashTheme.textDark),
+                  onPressed: ShellMenuScope.maybeOf(context),
                 ),
                 Expanded(
                   child: Column(
@@ -435,28 +432,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final patientProvider = context.watch<PatientProvider>();
     final queueProvider = context.watch<QueueProvider>();
 
-    return SizedBox(
-      height: 118,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
+    // Exactly 3 metrics, always — a fixed-width horizontal scroller left them clipped or
+    // unevenly spaced depending on screen width, so lay them out as equal columns instead.
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          DashboardMetricCard(
-            title: l10n.translate('today_patients_metric'),
-            value: '${patientProvider.getTodayPatientsCount()}',
-            icon: Icons.people_alt_rounded,
-            color: DashTheme.primary,
+          Expanded(
+            child: DashboardMetricCard(
+              title: l10n.translate('today_patients_metric'),
+              value: '${patientProvider.getTodayPatientsCount()}',
+              icon: Icons.people_alt_rounded,
+              color: DashTheme.primary,
+            ),
           ),
-          DashboardMetricCard(
-            title: l10n.translate('active_queue_metric'),
-            value: '${queueProvider.queue.length}',
-            icon: Icons.access_time_filled_rounded,
-            color: Colors.orange.shade700,
+          const SizedBox(width: 12),
+          Expanded(
+            child: DashboardMetricCard(
+              title: l10n.translate('active_queue_metric'),
+              value: '${queueProvider.queue.length}',
+              icon: Icons.access_time_filled_rounded,
+              color: Colors.orange.shade700,
+            ),
           ),
-          DashboardMetricCard(
-            title: l10n.translate('daily_revenue_metric'),
-            value: '\$${context.watch<CostProvider>().getTodayRevenue()}',
-            icon: Icons.payments_rounded,
-            color: Colors.green.shade700,
+          const SizedBox(width: 12),
+          Expanded(
+            child: DashboardMetricCard(
+              title: l10n.translate('daily_revenue_metric'),
+              value: '\$${context.watch<CostProvider>().getTodayRevenue()}',
+              icon: Icons.payments_rounded,
+              color: Colors.green.shade700,
+            ),
           ),
         ],
       ),
@@ -515,8 +521,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4))],
+          borderRadius: BorderRadius.circular(DashTheme.cardRadius),
+          boxShadow: DashTheme.cardShadow(opacity: 0.04, blur: 10, dy: 4),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -609,8 +615,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _profileAvatarImage(String? path) {
-    if (path == null || !ClinicSystemApiService.isRemoteFileRef(path)) {
+    if (path == null) {
       return const Icon(Icons.person, size: 20, color: DashTheme.primary);
+    }
+    if (!ClinicSystemApiService.isRemoteFileRef(path)) {
+      // Local-only accounts (the super-admin) store their picture on-device instead of on the
+      // clinic-system server — see PermissionProvider.updateProfileImage.
+      final file = File(path);
+      if (!file.existsSync()) return const Icon(Icons.person, size: 20, color: DashTheme.primary);
+      return Image.file(file, width: 36, height: 36, fit: BoxFit.cover);
     }
     final api = ClinicSystemApiService();
     return Image.network(

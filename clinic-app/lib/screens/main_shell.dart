@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../providers/l10n_provider.dart';
 import '../widgets/clinic_archive_banner.dart';
 import '../widgets/side_push_menu.dart';
+import '../widgets/shell_menu_scope.dart';
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -32,41 +33,47 @@ class _MainShellState extends State<MainShell> {
     _settingsMenuKey.currentState?.toggleMenu();
   }
 
+  // Stable instance-method tear-off (Dart canonicalizes it), so ShellMenuScope's
+  // updateShouldNotify doesn't fire on every unrelated MainShell rebuild.
+  void _openSettings() {
+    _settingsMenuKey.currentState?.openMenu();
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
 
     return Scaffold(
+      // The dashboard's own (inner) Scaffold owns the search field and already resizes itself
+      // for the keyboard. Leaving this outer Scaffold's default `true` here double-resizes the
+      // same keyboard inset: this Stack's height shrinks too, so the floating footer (pinned to
+      // its bottom via Positioned) jumps up into the middle of the screen and can end up
+      // overlapping the search box that's still up near the top.
+      resizeToAvoidBottomInset: false,
       body: SidePushMenu(
         key: _settingsMenuKey,
         menu: const SettingsScreen(),
         onOpenChanged: (open) => setState(() => _isSettingsOpen = open),
-        body: Container(
-          color: const Color(0xFFF3FAF8),
-          child: Stack(
-            children: [
-              Column(
-                children: [
-                  const ClinicArchiveBanner(),
-                  Expanded(
-                    child: MediaQuery(
-                      data: MediaQuery.of(context).copyWith(
-                        padding: MediaQuery.of(context).padding.copyWith(
-                              bottom: MediaQuery.of(context).padding.bottom + _footerClearance,
-                            ),
-                      ),
-                      child: const DashboardScreen(),
+        footer: _buildFooter(context, l10n),
+        body: ShellMenuScope(
+          openSettings: _openSettings,
+          child: Container(
+            color: const Color(0xFFF3FAF8),
+            child: Column(
+              children: [
+                const ClinicArchiveBanner(),
+                Expanded(
+                  child: MediaQuery(
+                    data: MediaQuery.of(context).copyWith(
+                      padding: MediaQuery.of(context).padding.copyWith(
+                            bottom: MediaQuery.of(context).padding.bottom + _footerClearance,
+                          ),
                     ),
+                    child: const DashboardScreen(),
                   ),
-                ],
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: _buildFooter(context, l10n),
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -74,9 +81,11 @@ class _MainShellState extends State<MainShell> {
   }
 
   /// Floats above the content — margin and full rounding on every side, like
-  /// Instagram's bottom bar — instead of sitting flush against the screen
-  /// edge. "Settings" no longer switches a tab: it toggles the side panel
-  /// that pushes this whole column aside (see [SidePushMenu]).
+  /// Instagram's bottom bar — instead of sitting flush against the screen edge.
+  /// "Settings" no longer switches a tab: it toggles [SidePushMenu]'s side
+  /// panel, which pushes the dashboard aside while fading this footer out
+  /// entirely (see [SidePushMenu]'s `footer` handling) rather than dragging it
+  /// along as part of the pushed content.
   Widget _buildFooter(BuildContext context, L10nProvider l10n) {
     final items = [
       (

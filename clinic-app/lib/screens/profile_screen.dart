@@ -45,8 +45,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
   /// `patient_details_screen.dart`.
   Widget _avatarImage(ClinicUser user) {
     final path = user.profileImage;
-    if (path == null || !ClinicSystemApiService.isRemoteFileRef(path)) {
+    if (path == null) {
       return const Icon(Icons.person, size: 80, color: Colors.blue);
+    }
+    if (!ClinicSystemApiService.isRemoteFileRef(path)) {
+      // Local-only accounts (the super-admin) store their picture on-device instead of on the
+      // clinic-system server — see PermissionProvider.updateProfileImage.
+      final file = File(path);
+      if (!file.existsSync()) return const Icon(Icons.person, size: 80, color: Colors.blue);
+      return Image.file(file, width: 160, height: 160, fit: BoxFit.cover);
     }
     final api = ClinicSystemApiService();
     return Image.network(
