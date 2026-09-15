@@ -16,7 +16,7 @@ import '../services/system_service.dart';
 import '../services/clinic_system_api_service.dart';
 import 'profile_screen.dart';
 import 'notification_settings_screen.dart';
-import '../widgets/main_drawer.dart';
+import 'settings_dialog.dart';
 import '../providers/update_provider.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -40,7 +40,6 @@ class SettingsScreen extends StatelessWidget {
         backgroundColor: Colors.white,
         foregroundColor: Colors.black,
       ),
-      drawer: const MainDrawer(),
       body: ListView(
         children: [
           const SizedBox(height: 12),
@@ -50,6 +49,24 @@ class SettingsScreen extends StatelessWidget {
           const SizedBox(height: 24),
           
           _buildSettingsGroup(context, l10n.translate('general'), [
+            // Available to every role regardless of permissions — merged in from the old
+            // MainDrawer, which was the only other place these lived.
+            _buildSettingItem(
+              context,
+              l10n.translate('language'),
+              Icons.language,
+              null,
+              color: Colors.teal,
+              onTap: () => showDialog(context: context, builder: (context) => const LanguageSettingsDialog()),
+            ),
+            if (userProvider.canAccess('clinic_info'))
+            _buildSettingItem(
+              context,
+              l10n.translate('clinic_info'),
+              Icons.business_center_outlined,
+              '/clinic_info',
+              color: Colors.blueGrey.shade700,
+            ),
             if (userProvider.canAccess('printers'))
             _buildSettingItem(
               context,

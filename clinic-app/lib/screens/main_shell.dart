@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../providers/l10n_provider.dart';
 import '../widgets/clinic_archive_banner.dart';
 import '../widgets/side_push_menu.dart';
+import '../widgets/shell_menu_scope.dart';
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -32,6 +33,12 @@ class _MainShellState extends State<MainShell> {
     _settingsMenuKey.currentState?.toggleMenu();
   }
 
+  // Stable instance-method tear-off (Dart canonicalizes it), so ShellMenuScope's
+  // updateShouldNotify doesn't fire on every unrelated MainShell rebuild.
+  void _openSettings() {
+    _settingsMenuKey.currentState?.openMenu();
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
@@ -48,22 +55,25 @@ class _MainShellState extends State<MainShell> {
         menu: const SettingsScreen(),
         onOpenChanged: (open) => setState(() => _isSettingsOpen = open),
         footer: _buildFooter(context, l10n),
-        body: Container(
-          color: const Color(0xFFF3FAF8),
-          child: Column(
-            children: [
-              const ClinicArchiveBanner(),
-              Expanded(
-                child: MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                    padding: MediaQuery.of(context).padding.copyWith(
-                          bottom: MediaQuery.of(context).padding.bottom + _footerClearance,
-                        ),
+        body: ShellMenuScope(
+          openSettings: _openSettings,
+          child: Container(
+            color: const Color(0xFFF3FAF8),
+            child: Column(
+              children: [
+                const ClinicArchiveBanner(),
+                Expanded(
+                  child: MediaQuery(
+                    data: MediaQuery.of(context).copyWith(
+                      padding: MediaQuery.of(context).padding.copyWith(
+                            bottom: MediaQuery.of(context).padding.bottom + _footerClearance,
+                          ),
+                    ),
+                    child: const DashboardScreen(),
                   ),
-                  child: const DashboardScreen(),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

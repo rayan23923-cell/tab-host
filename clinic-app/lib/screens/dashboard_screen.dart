@@ -7,7 +7,7 @@ import '../services/clinic_system_api_service.dart';
 import 'patient_details_screen.dart';
 import 'profile_screen.dart';
 import 'settings_dialog.dart';
-import '../widgets/main_drawer.dart';
+import '../widgets/shell_menu_scope.dart';
 import '../providers/l10n_provider.dart';
 import '../providers/patient_provider.dart';
 import '../providers/service_provider.dart';
@@ -159,7 +159,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ),
       ),
-      drawer: const MainDrawer(),
       floatingActionButton: context.watch<PermissionProvider>().canAccess('messages')
           ? FloatingActionButton.extended(
               onPressed: () => _showQuickCallSheet(context),
@@ -280,14 +279,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             crossFadeState: _isSearchExpanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
             firstChild: Row(
               children: [
-                // Opens MainDrawer — profile/photo, language and clinic info (the old
-                // clinic-info-only endDrawer) all live there now instead of as separate header
-                // icons, so this row stays to just the essentials.
-                Builder(
-                  builder: (context) => IconButton(
-                    icon: const Icon(Icons.menu, color: DashTheme.textDark),
-                    onPressed: () => Scaffold.of(context).openDrawer(),
-                  ),
+                // Opens the same Settings side panel as the shell's floating footer (see
+                // MainShell/ShellMenuScope) — profile/photo, language and clinic info all live
+                // there now instead of a separate drawer, so this row stays to just the essentials.
+                IconButton(
+                  icon: const Icon(Icons.menu, color: DashTheme.textDark),
+                  onPressed: ShellMenuScope.maybeOf(context),
                 ),
                 Expanded(
                   child: Column(
