@@ -15,7 +15,8 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
-  final GlobalKey<SidePushMenuState> _settingsMenuKey = GlobalKey<SidePushMenuState>();
+  final GlobalKey<SidePushMenuState> _settingsMenuKey =
+      GlobalKey<SidePushMenuState>();
   bool _isSettingsOpen = false;
 
   // Extra bottom clearance reserved inside the dashboard's own scroll view so its last
@@ -43,36 +44,49 @@ class _MainShellState extends State<MainShell> {
   Widget build(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
 
-    return Scaffold(
-      // The dashboard's own (inner) Scaffold owns the search field and already resizes itself
-      // for the keyboard. Leaving this outer Scaffold's default `true` here double-resizes the
-      // same keyboard inset: this Stack's height shrinks too, so the floating footer (pinned to
-      // its bottom via Positioned) jumps up into the middle of the screen and can end up
-      // overlapping the search box that's still up near the top.
-      resizeToAvoidBottomInset: false,
-      body: SidePushMenu(
-        key: _settingsMenuKey,
-        menu: const SettingsScreen(),
-        onOpenChanged: (open) => setState(() => _isSettingsOpen = open),
-        footer: _buildFooter(context, l10n),
-        body: ShellMenuScope(
-          openSettings: _openSettings,
-          child: Container(
-            color: const Color(0xFFF3FAF8),
-            child: Column(
-              children: [
-                const ClinicArchiveBanner(),
-                Expanded(
-                  child: MediaQuery(
-                    data: MediaQuery.of(context).copyWith(
-                      padding: MediaQuery.of(context).padding.copyWith(
-                            bottom: MediaQuery.of(context).padding.bottom + _footerClearance,
-                          ),
+    return PopScope(
+      // With the Settings panel open, the system back gesture/button otherwise has nothing in
+      // this screen's own Navigator to pop, so it falls through to closing the whole app —
+      // exactly like tapping the pushed-aside dashboard does, back should just close the panel.
+      canPop: !_isSettingsOpen,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _isSettingsOpen) {
+          _settingsMenuKey.currentState?.closeMenu();
+        }
+      },
+      child: Scaffold(
+        // The dashboard's own (inner) Scaffold owns the search field and already resizes itself
+        // for the keyboard. Leaving this outer Scaffold's default `true` here double-resizes the
+        // same keyboard inset: this Stack's height shrinks too, so the floating footer (pinned to
+        // its bottom via Positioned) jumps up into the middle of the screen and can end up
+        // overlapping the search box that's still up near the top.
+        resizeToAvoidBottomInset: false,
+        body: SidePushMenu(
+          key: _settingsMenuKey,
+          menu: const SettingsScreen(),
+          onOpenChanged: (open) => setState(() => _isSettingsOpen = open),
+          footer: _buildFooter(context, l10n),
+          body: ShellMenuScope(
+            openSettings: _openSettings,
+            child: Container(
+              color: const Color(0xFFF3FAF8),
+              child: Column(
+                children: [
+                  const ClinicArchiveBanner(),
+                  Expanded(
+                    child: MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                        padding: MediaQuery.of(context).padding.copyWith(
+                          bottom:
+                              MediaQuery.of(context).padding.bottom +
+                              _footerClearance,
+                        ),
+                      ),
+                      child: const DashboardScreen(),
                     ),
-                    child: const DashboardScreen(),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -114,7 +128,13 @@ class _MainShellState extends State<MainShell> {
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(28),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 20, offset: const Offset(0, 8))],
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.1),
+                blurRadius: 20,
+                offset: const Offset(0, 8),
+              ),
+            ],
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
@@ -125,9 +145,14 @@ class _MainShellState extends State<MainShell> {
                   onTap: item.onTap,
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 200),
-                    padding: EdgeInsets.symmetric(horizontal: item.isActive ? 16 : 10, vertical: 10),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: item.isActive ? 16 : 10,
+                      vertical: 10,
+                    ),
                     decoration: BoxDecoration(
-                      color: item.isActive ? Theme.of(context).primaryColor : Colors.transparent,
+                      color: item.isActive
+                          ? Theme.of(context).primaryColor
+                          : Colors.transparent,
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Row(
@@ -142,7 +167,11 @@ class _MainShellState extends State<MainShell> {
                           const SizedBox(width: 8),
                           Text(
                             item.label,
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
                           ),
                         ],
                       ],
