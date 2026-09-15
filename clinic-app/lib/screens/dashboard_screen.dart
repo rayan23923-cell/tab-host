@@ -1,9 +1,11 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/clinic_user.dart';
 import '../models/patient.dart';
 import '../services/clinic_system_api_service.dart';
 import 'patient_details_screen.dart';
+import 'profile_screen.dart';
 import 'settings_dialog.dart';
 import '../widgets/main_drawer.dart';
 import '../providers/l10n_provider.dart';
@@ -307,7 +309,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   icon: const Icon(Icons.search, color: DashTheme.textDark),
                   onPressed: _expandSearch,
                 ),
-                _buildCloudStatus(context),
+                _buildProfileAvatar(context, user),
                 Consumer<UpdateProvider>(
                   builder: (context, updateProvider, child) {
                     if (!updateProvider.hasUpdate) return const SizedBox.shrink();
@@ -558,61 +560,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return file.existsSync() ? FileImage(file) : null;
   }
 
-  Widget _buildCloudStatus(BuildContext context) {
-    final permissions = context.watch<PermissionProvider>();
-    final isOnline = permissions.isCloudAuthenticated;
-    final error = permissions.authError;
-
-    if (permissions.currentUser == null) return const SizedBox.shrink();
-
-    final tint = isOnline ? Colors.green.shade700 : Colors.orange.shade800;
-    return Container(
-      margin: const EdgeInsetsDirectional.only(end: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: tint.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: tint.withOpacity(0.25)),
-      ),
-      child: InkWell(
-        onTap: error != null || !isOnline ? () => _handleRepairCloud(context) : null,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(isOnline ? Icons.cloud_done : Icons.cloud_off, color: tint, size: 14),
-            const SizedBox(width: 4),
-            Text(
-              isOnline ? 'Cloud OK' : 'Cloud Sync Off',
-              style: TextStyle(color: tint, fontSize: 10, fontWeight: FontWeight.bold),
-            ),
-            if (!isOnline) ...[
-              const SizedBox(width: 4),
-              Icon(Icons.build, color: tint, size: 10),
-            ],
-          ],
-        ),
+  Widget _buildProfileAvatar(BuildContext context, ClinicUser? user) {
+    final path = user?.profileImage;
+    return InkWell(
+      customBorder: const CircleBorder(),
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen())),
+      child: CircleAvatar(
+        radius: 18,
+        backgroundColor: DashTheme.primaryLight,
+        child: ClipOval(child: _profileAvatarImage(path)),
       ),
     );
   }
 
-  Future<void> _handleRepairCloud(BuildContext context) async {
-    final permissions = context.read<PermissionProvider>();
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Attempting to repair cloud session...')),
-    );
-    
-    final success = await permissions.reAuthenticate();
-    
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(success ? 'Cloud session repaired!' : 'Repair failed: ${permissions.authError ?? "Unknown error"}'),
-          backgroundColor: success ? Colors.green : Colors.red,
-        ),
-      );
-      if (success) _initFirebaseSync();
+  Widget _profileAvatarImage(String? path) {
+    if (path == null || !ClinicSystemApiService.isRemoteFileRef(path)) {
+      return const Icon(Icons.person, size: 20, color: DashTheme.primary);
     }
+    final api = ClinicSystemApiService();
+    return Image.network(
+      api.absoluteFileUrl(path),
+      width: 36,
+      height: 36,
+      fit: BoxFit.cover,
+      headers: api.fileAuthHeaders,
+      loadingBuilder: (context, child, progress) =>
+          progress == null ? child : const CircularProgressIndicator(strokeWidth: 2, color: DashTheme.primary),
+      errorBuilder: (context, error, stackTrace) => const Icon(Icons.person, size: 20, color: DashTheme.primary),
+    );
   }
 
   void _showBarcodeScanner(BuildContext context) async {
