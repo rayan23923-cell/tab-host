@@ -30,10 +30,6 @@ class _MainShellState extends State<MainShell> {
     debugPrint('AZO: MainShell initState');
   }
 
-  void _toggleSettings() {
-    _settingsMenuKey.currentState?.toggleMenu();
-  }
-
   // Stable instance-method tear-off (Dart canonicalizes it), so ShellMenuScope's
   // updateShouldNotify doesn't fire on every unrelated MainShell rebuild.
   void _openSettings() {
@@ -96,10 +92,8 @@ class _MainShellState extends State<MainShell> {
 
   /// Floats above the content — margin and full rounding on every side, like
   /// Instagram's bottom bar — instead of sitting flush against the screen edge.
-  /// "Settings" no longer switches a tab: it toggles [SidePushMenu]'s side
-  /// panel, which pushes the dashboard aside while fading this footer out
-  /// entirely (see [SidePushMenu]'s `footer` handling) rather than dragging it
-  /// along as part of the pushed content.
+  /// Settings lives only behind the hamburger button and the panel's own edge
+  /// swipe now (see [ShellMenuScope]), not as a footer tab.
   Widget _buildFooter(BuildContext context, L10nProvider l10n) {
     final items = [
       (
@@ -110,13 +104,6 @@ class _MainShellState extends State<MainShell> {
         onTap: () {
           if (_isSettingsOpen) _settingsMenuKey.currentState?.closeMenu();
         },
-      ),
-      (
-        icon: Icons.settings_outlined,
-        activeIcon: Icons.settings,
-        label: l10n.translate('settings'),
-        isActive: _isSettingsOpen,
-        onTap: _toggleSettings,
       ),
     ];
 
