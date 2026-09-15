@@ -37,6 +37,12 @@ class _MainShellState extends State<MainShell> {
     final l10n = context.watch<L10nProvider>();
 
     return Scaffold(
+      // The dashboard's own (inner) Scaffold owns the search field and already resizes itself
+      // for the keyboard. Leaving this outer Scaffold's default `true` here double-resizes the
+      // same keyboard inset: this Stack's height shrinks too, so the floating footer (pinned to
+      // its bottom via Positioned) jumps up into the middle of the screen and can end up
+      // overlapping the search box that's still up near the top.
+      resizeToAvoidBottomInset: false,
       body: SidePushMenu(
         key: _settingsMenuKey,
         menu: const SettingsScreen(),
