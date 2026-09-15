@@ -48,13 +48,14 @@ workflows:
       - name: List build output (debug artifact collection)
         script: find build/ios -maxdepth 4
     artifacts:
-      # An unsigned --no-codesign build doesn't always land at Flutter's usual
-      # build/ios/iphoneos/*.app — depending on the Flutter/Xcode combo, the .app can end up
-      # under build/ios/Release-iphoneos/ instead (the codesign-and-copy step that normally
-      # moves it into iphoneos/ can be skipped without a signing identity), which is a green
-      # build with an empty Artifacts tab since Codemagic doesn't fail the build over an
-      # artifact glob matching nothing. Cast a wider net so it's found wherever it landed.
-      - clinic-app/build/ios/**/*.app
+      # Artifact paths are relative to `working_directory` (clinic-app), same as every script
+      # above — confirmed against Codemagic's own sample projects, which don't repeat the
+      # working_directory prefix in their artifacts: entries either. The previous
+      # `clinic-app/build/ios/**/*.app` entry re-added that prefix on top of the already-relative
+      # path, so it was actually looking for clinic-app/clinic-app/build/ios/**/*.app — which
+      # never existed — even though the real Runner.app was confirmed present (via the debug
+      # step above) at the expected build/ios/iphoneos/Runner.app the whole time.
+      - build/ios/**/*.app
       - flutter_drive.log
     publishing:
       email:
