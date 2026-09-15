@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'dashboard_screen.dart';
 import 'settings_screen.dart';
 import 'package:provider/provider.dart';
-import '../providers/permission_provider.dart';
 import '../providers/l10n_provider.dart';
 import '../widgets/clinic_archive_banner.dart';
+import '../widgets/side_push_menu.dart';
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -14,7 +14,13 @@ class MainShell extends StatefulWidget {
 }
 
 class _MainShellState extends State<MainShell> {
-  int _currentIndex = 0;
+  final GlobalKey<SidePushMenuState> _settingsMenuKey = GlobalKey<SidePushMenuState>();
+  bool _isSettingsOpen = false;
+
+  // Extra bottom clearance reserved inside the dashboard's own scroll view so its last
+  // content isn't hidden behind the floating footer, which is positioned on top of it
+  // rather than pushing it up in normal layout flow.
+  static const double _footerClearance = 104.0;
 
   @override
   void initState() {
@@ -22,108 +28,120 @@ class _MainShellState extends State<MainShell> {
     debugPrint('AZO: MainShell initState');
   }
 
-  // X-Ray, Pharmacy, Laboratory, Cosmetic and Accountant used to each claim a permanent bottom
-  // nav slot, which crowded the bar (5+ tabs, truncated labels) for any role holding several of
-  // those permissions. They're reached from the Dashboard's "Clinical Services"/"Financial
-  // Management" grids instead now — this bar stays fixed at Dashboard + Settings.
-  List<Map<String, dynamic>> _getAvailableScreens(PermissionProvider permissions, L10nProvider l10n) {
-    return [
-      {
-        'screen': const DashboardScreen(),
-        'icon': Icons.home_outlined,
-        'activeIcon': Icons.home,
-        'label': l10n.translate('dashboard'),
-      },
-      {
-        'screen': const SettingsScreen(),
-        'icon': Icons.settings_outlined,
-        'activeIcon': Icons.settings,
-        'label': l10n.translate('settings'),
-      },
-    ];
-  }
-
-  void _onTabTapped(int index) {
-    setState(() {
-      _currentIndex = index;
-    });
+  void _toggleSettings() {
+    _settingsMenuKey.currentState?.toggleMenu();
   }
 
   @override
   Widget build(BuildContext context) {
-    final permissions = context.watch<PermissionProvider>();
     final l10n = context.watch<L10nProvider>();
-    final availableScreens = _getAvailableScreens(permissions, l10n);
-    
-    // Safety check for index
-    if (_currentIndex >= availableScreens.length) {
-      _currentIndex = 0;
-    }
 
     return Scaffold(
-      body: Column(
-        children: [
-          const ClinicArchiveBanner(),
-          Expanded(
-            child: IndexedStack(
-              index: _currentIndex,
-              children: availableScreens.map<Widget>((s) => s['screen'] as Widget).toList(),
-            ),
+      body: SidePushMenu(
+        key: _settingsMenuKey,
+        menu: const SettingsScreen(),
+        onOpenChanged: (open) => setState(() => _isSettingsOpen = open),
+        body: Container(
+          color: const Color(0xFFF3FAF8),
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  const ClinicArchiveBanner(),
+                  Expanded(
+                    child: MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                        padding: MediaQuery.of(context).padding.copyWith(
+                              bottom: MediaQuery.of(context).padding.bottom + _footerClearance,
+                            ),
+                      ),
+                      child: const DashboardScreen(),
+                    ),
+                  ),
+                ],
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: _buildFooter(context, l10n),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
-      bottomNavigationBar: _buildFooter(context, availableScreens),
     );
   }
 
-  /// Same permission-driven item list as before (still 2-7 items depending on
-  /// role) — only the visuals changed: the active tab gets a rounded pill
-  /// (icon + label) instead of the stock `BottomNavigationBar`'s
-  /// label-under-icon look for every item.
-  Widget _buildFooter(BuildContext context, List<Map<String, dynamic>> availableScreens) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 16, offset: const Offset(0, -4))],
+  /// Floats above the content — margin and full rounding on every side, like
+  /// Instagram's bottom bar — instead of sitting flush against the screen
+  /// edge. "Settings" no longer switches a tab: it toggles the side panel
+  /// that pushes this whole column aside (see [SidePushMenu]).
+  Widget _buildFooter(BuildContext context, L10nProvider l10n) {
+    final items = [
+      (
+        icon: Icons.home_outlined,
+        activeIcon: Icons.home,
+        label: l10n.translate('dashboard'),
+        isActive: !_isSettingsOpen,
+        onTap: () {
+          if (_isSettingsOpen) _settingsMenuKey.currentState?.closeMenu();
+        },
       ),
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: List.generate(availableScreens.length, (index) {
-              final item = availableScreens[index];
-              final isSelected = index == _currentIndex;
-              return GestureDetector(
-                onTap: () => _onTabTapped(index),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  padding: EdgeInsets.symmetric(horizontal: isSelected ? 16 : 10, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: isSelected ? Theme.of(context).primaryColor : Colors.transparent,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        isSelected ? item['activeIcon'] as IconData : item['icon'] as IconData,
-                        color: isSelected ? Colors.white : Colors.grey,
-                        size: 24,
-                      ),
-                      if (isSelected) ...[
-                        const SizedBox(width: 8),
-                        Text(
-                          item['label'] as String,
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+      (
+        icon: Icons.settings_outlined,
+        activeIcon: Icons.settings,
+        label: l10n.translate('settings'),
+        isActive: _isSettingsOpen,
+        onTap: _toggleSettings,
+      ),
+    ];
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(28),
+            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.1), blurRadius: 20, offset: const Offset(0, 8))],
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: items.map((item) {
+                return GestureDetector(
+                  onTap: item.onTap,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    padding: EdgeInsets.symmetric(horizontal: item.isActive ? 16 : 10, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: item.isActive ? Theme.of(context).primaryColor : Colors.transparent,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          item.isActive ? item.activeIcon : item.icon,
+                          color: item.isActive ? Colors.white : Colors.grey,
+                          size: 24,
                         ),
+                        if (item.isActive) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            item.label,
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              );
-            }),
+                );
+              }).toList(),
+            ),
           ),
         ),
       ),
