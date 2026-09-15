@@ -186,7 +186,7 @@ class NextAppointmentCard extends StatelessWidget {
   }
 }
 
-class DashboardActionTile extends StatefulWidget {
+class DashboardActionTile extends StatelessWidget {
   final String title;
   final IconData icon;
   final Color color;
@@ -204,42 +204,38 @@ class DashboardActionTile extends StatefulWidget {
   });
 
   @override
-  State<DashboardActionTile> createState() => _DashboardActionTileState();
-}
-
-class _DashboardActionTileState extends State<DashboardActionTile> {
-  bool _isHovered = false;
-
-  @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      onEnter: (_) => setState(() => _isHovered = true),
-      onExit: (_) => setState(() => _isHovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(DashTheme.cardRadius),
-                boxShadow: _isHovered
-                    ? [BoxShadow(color: widget.color.withOpacity(0.18), blurRadius: 16, offset: const Offset(0, 6))]
-                    : DashTheme.cardShadow(),
-              ),
+    // A plain, solid card — same treatment as the metric cards above it, no hover-driven color
+    // or shadow change. This used to track hover via MouseRegion, but touch input on a
+    // touchscreen-only device doesn't reliably fire onExit, so a tapped tile could get stuck
+    // showing its translucent "hovered" glow. InkWell's splash/highlight is tied to the actual
+    // touch down/up instead, so it can't get stuck like that.
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(DashTheme.cardRadius),
+          shadowColor: Colors.transparent,
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(DashTheme.cardRadius),
+              boxShadow: DashTheme.cardShadow(),
+            ),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(DashTheme.cardRadius),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Container(
                     padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(color: widget.color.withOpacity(0.12), shape: BoxShape.circle),
-                    child: Icon(widget.icon, color: widget.color, size: 24),
+                    decoration: BoxDecoration(color: color.withOpacity(0.12), shape: BoxShape.circle),
+                    child: Icon(icon, color: color, size: 24),
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    widget.title,
+                    title,
                     textAlign: TextAlign.center,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
@@ -248,24 +244,24 @@ class _DashboardActionTileState extends State<DashboardActionTile> {
                 ],
               ),
             ),
-            if ((widget.badgeCount ?? 0) > 0)
-              Positioned(
-                top: -6,
-                right: -6,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  constraints: const BoxConstraints(minWidth: 20),
-                  decoration: BoxDecoration(color: Colors.red.shade600, borderRadius: BorderRadius.circular(12)),
-                  child: Text(
-                    widget.badgeCount! > 99 ? '99+' : '${widget.badgeCount}',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
-          ],
+          ),
         ),
-      ),
+        if ((badgeCount ?? 0) > 0)
+          Positioned(
+            top: -6,
+            right: -6,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              constraints: const BoxConstraints(minWidth: 20),
+              decoration: BoxDecoration(color: Colors.red.shade600, borderRadius: BorderRadius.circular(12)),
+              child: Text(
+                badgeCount! > 99 ? '99+' : '$badgeCount',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
