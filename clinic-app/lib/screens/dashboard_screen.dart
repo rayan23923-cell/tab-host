@@ -309,6 +309,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   icon: const Icon(Icons.search, color: DashTheme.textDark),
                   onPressed: _expandSearch,
                 ),
+                _buildNotificationBell(context),
                 _buildProfileAvatar(context, user),
                 Consumer<UpdateProvider>(
                   builder: (context, updateProvider, child) {
@@ -558,6 +559,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     final file = File(path);
     return file.existsSync() ? FileImage(file) : null;
+  }
+
+  Widget _buildNotificationBell(BuildContext context) {
+    final unreadCount = context.watch<MessageProvider>().unreadCount;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        IconButton(
+          icon: const Icon(Icons.notifications_none_rounded, color: DashTheme.textDark),
+          onPressed: () => Navigator.pushNamed(context, '/messages'),
+        ),
+        if (unreadCount > 0)
+          Positioned(
+            right: 10,
+            top: 10,
+            child: Container(
+              width: 9,
+              height: 9,
+              decoration: BoxDecoration(
+                color: Colors.red,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 1.5),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 
   Widget _buildProfileAvatar(BuildContext context, ClinicUser? user) {
