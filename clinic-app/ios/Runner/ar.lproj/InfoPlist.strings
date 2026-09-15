@@ -1,2 +1,8 @@
 "CFBundleDisplayName" = "آزو";
 "CFBundleName" = "آزو";
+"NSCameraUsageDescription" = "تُستخدم لمسح رموز QR والتقاط صور لملفات المرضى والملف الشخصي.";
+"NSPhotoLibraryUsageDescription" = "تُستخدم لإرفاق صور من مكتبتك إلى ملفات المرضى والملف الشخصي.";
+"NSPhotoLibraryAddUsageDescription" = "تُستخدم لحفظ التقارير والصور المُصدَّرة في مكتبة الصور لديك.";
+"NSMicrophoneUsageDescription" = "تُستخدم للإدخال الصوتي في الملاحظات والنماذج.";
+"NSSpeechRecognitionUsageDescription" = "تُستخدم لتحويل كلامك إلى نص في الملاحظات والنماذج.";
+"NSLocalNetworkUsageDescription" = "تُستخدم للعثور على خادم العيادة تلقائياً على شبكة Wi-Fi الخاصة بك.";

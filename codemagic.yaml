@@ -12,14 +12,17 @@ workflows:
       cache_paths:
         - $HOME/.pub-cache
         - $CM_BUILD_DIR/clinic-app/.dart_tool
+        - $HOME/Library/Caches/CocoaPods
+        - $CM_BUILD_DIR/clinic-app/ios/Pods
     scripts:
       - name: Get Flutter packages
         script: flutter packages pub get
       - name: Ensure iOS platform files exist
         script: |
-          # This project's ios/ folder has never been built before (Android/Windows only so
-          # far), so ios/Podfile may not exist yet. `flutter create` on an existing project only
-          # fills in missing platform scaffolding — it will not touch working Android/other files.
+          # The ios/ folder itself is committed (Runner.xcodeproj, Info.plist with this app's
+          # camera/photo-library/local-network usage strings, etc.) — only ios/Podfile isn't, so
+          # regenerate just that if it's missing. `flutter create` on an existing project fills in
+          # missing platform scaffolding without touching already-customized files.
           if [ ! -f ios/Podfile ]; then
             flutter create --platforms=ios .
           fi

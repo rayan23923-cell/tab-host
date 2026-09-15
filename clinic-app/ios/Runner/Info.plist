@@ -45,5 +45,20 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<!-- Without these, iOS kills the app outright the first time it calls the corresponding API
+	     (camera, photo library, mic, speech, or a socket to another device on the LAN) rather than
+	     just denying the permission — each one backs a real feature already in this app. -->
+	<key>NSCameraUsageDescription</key>
+	<string>Used to scan QR codes and take photos for patient records and profiles.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Used to attach photos from your library to patient records and profiles.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Used to save exported reports and images to your photo library.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Used for voice input in notes and forms.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Used to convert your speech into text for notes and forms.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Used to find the clinic server on your Wi-Fi network automatically.</string>
 </dict>
 </plist>
