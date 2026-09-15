@@ -45,17 +45,11 @@ workflows:
           cd ios && pod install
       - name: Flutter build (no code signing)
         script: flutter build ios --release --no-codesign
-      - name: List build output (debug artifact collection)
-        script: find build/ios -maxdepth 4
     artifacts:
       # Artifact paths are relative to `working_directory` (clinic-app), same as every script
       # above — confirmed against Codemagic's own sample projects, which don't repeat the
-      # working_directory prefix in their artifacts: entries either. The previous
-      # `clinic-app/build/ios/**/*.app` entry re-added that prefix on top of the already-relative
-      # path, so it was actually looking for clinic-app/clinic-app/build/ios/**/*.app — which
-      # never existed — even though the real Runner.app was confirmed present (via the debug
-      # step above) at the expected build/ios/iphoneos/Runner.app the whole time.
-      - build/ios/**/*.app
+      # working_directory prefix in their artifacts: entries either.
+      - build/ios/iphoneos/*.app
       - flutter_drive.log
     publishing:
       email:
