@@ -29,8 +29,16 @@ workflows:
           cd ios && pod install
       - name: Flutter build (no code signing)
         script: flutter build ios --release --no-codesign
+      - name: List build output (debug artifact collection)
+        script: find build/ios -maxdepth 4
     artifacts:
-      - clinic-app/build/ios/iphoneos/*.app
+      # An unsigned --no-codesign build doesn't always land at Flutter's usual
+      # build/ios/iphoneos/*.app — depending on the Flutter/Xcode combo, the .app can end up
+      # under build/ios/Release-iphoneos/ instead (the codesign-and-copy step that normally
+      # moves it into iphoneos/ can be skipped without a signing identity), which is a green
+      # build with an empty Artifacts tab since Codemagic doesn't fail the build over an
+      # artifact glob matching nothing. Cast a wider net so it's found wherever it landed.
+      - clinic-app/build/ios/**/*.app
       - flutter_drive.log
     publishing:
       email:
