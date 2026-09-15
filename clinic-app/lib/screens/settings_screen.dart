@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/permission_provider.dart';
@@ -271,8 +272,15 @@ class SettingsScreen extends StatelessWidget {
   /// Renders a user's avatar from clinic-system — same `Image.network` + auth-header approach as
   /// `_avatarImage` in `profile_screen.dart`.
   Widget _profileHeaderAvatar(String? path) {
-    if (path == null || !ClinicSystemApiService.isRemoteFileRef(path)) {
+    if (path == null) {
       return const Icon(Icons.person, size: 35, color: Colors.blue);
+    }
+    if (!ClinicSystemApiService.isRemoteFileRef(path)) {
+      // Local-only accounts (the super-admin) store their picture on-device instead of on the
+      // clinic-system server — see PermissionProvider.updateProfileImage.
+      final file = File(path);
+      if (!file.existsSync()) return const Icon(Icons.person, size: 35, color: Colors.blue);
+      return Image.file(file, width: 70, height: 70, fit: BoxFit.cover);
     }
     final api = ClinicSystemApiService();
     return Image.network(

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/permission_provider.dart';
@@ -16,8 +17,15 @@ class MainDrawer extends StatelessWidget {
   const MainDrawer({super.key});
 
   Widget _avatar(ClinicSystemApiService api, String? path) {
-    if (path == null || !ClinicSystemApiService.isRemoteFileRef(path)) {
+    if (path == null) {
       return const Icon(Icons.person, size: 32, color: Colors.white);
+    }
+    if (!ClinicSystemApiService.isRemoteFileRef(path)) {
+      // Local-only accounts (the super-admin) store their picture on-device instead of on the
+      // clinic-system server — see PermissionProvider.updateProfileImage.
+      final file = File(path);
+      if (!file.existsSync()) return const Icon(Icons.person, size: 32, color: Colors.white);
+      return Image.file(file, width: 64, height: 64, fit: BoxFit.cover);
     }
     return Image.network(
       api.absoluteFileUrl(path),

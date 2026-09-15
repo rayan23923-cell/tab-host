@@ -611,8 +611,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _profileAvatarImage(String? path) {
-    if (path == null || !ClinicSystemApiService.isRemoteFileRef(path)) {
+    if (path == null) {
       return const Icon(Icons.person, size: 20, color: DashTheme.primary);
+    }
+    if (!ClinicSystemApiService.isRemoteFileRef(path)) {
+      // Local-only accounts (the super-admin) store their picture on-device instead of on the
+      // clinic-system server — see PermissionProvider.updateProfileImage.
+      final file = File(path);
+      if (!file.existsSync()) return const Icon(Icons.person, size: 20, color: DashTheme.primary);
+      return Image.file(file, width: 36, height: 36, fit: BoxFit.cover);
     }
     final api = ClinicSystemApiService();
     return Image.network(

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:path/path.dart' as p;
 import '../models/clinic_user.dart';
 import '../models/clinic.dart';
 import '../services/firestore_service.dart';
@@ -528,6 +529,26 @@ class PermissionProvider with ChangeNotifier {
   Future<bool> updateProfileImage(String userId, File imageFile) async {
     final index = _users.indexWhere((u) => u.id == userId);
     if (index == -1) return false;
+
+    // The super-admin account (see _loadData) is local-only — it has no matching record on the
+    // clinic-system server, so the server-side avatar upload always fails for it. Save the
+    // picture on-device instead, the same way patient photos fall back to a local file path
+    // when there's no server copy to point at.
+    if (_users[index].isSuperAdmin) {
+      try {
+        final localPath = await _saveProfileImageLocally(userId, imageFile);
+        final updatedUser = _users[index].copyWith(profileImage: localPath);
+        _users[index] = updatedUser;
+        if (_currentUser?.id == userId) _currentUser = updatedUser;
+        await _saveUsers();
+        notifyListeners();
+        return true;
+      } catch (e) {
+        debugPrint('PermissionProvider: local profile image save failed for $userId: $e');
+        return false;
+      }
+    }
+
     final clinicId = _currentUser?.clinicId;
     // 'main_clinic' is clinic-system's real, working clinic id for this on-prem deployment —
     // not the legacy Firebase placeholder it looks like — so it must not be excluded here.
@@ -545,6 +566,21 @@ class PermissionProvider with ChangeNotifier {
       debugPrint('PermissionProvider: profile image upload failed for $userId: $e');
       return false;
     }
+  }
+
+  Future<String> _saveProfileImageLocally(String userId, File file) async {
+    final appDir = await getApplicationDocumentsDirectory();
+    final dir = Directory('${appDir.path}/profile_images');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    // Named by user id (not a timestamp) so re-uploading overwrites the previous picture
+    // instead of accumulating orphaned files on-device. Flutter's image cache keys FileImage by
+    // path, so without evicting it here a re-upload would keep showing the old bytes until the
+    // cache happened to clear on its own.
+    final savedImage = await file.copy('${dir.path}/$userId${p.extension(file.path)}');
+    await FileImage(savedImage).evict();
+    return savedImage.path;
   }
 
   Future<void> updateUserId(String oldId, String newId) async {
