@@ -19,31 +19,15 @@ workflows:
         script: flutter packages pub get
       - name: Ensure iOS platform files exist
         script: |
-          # The ios/ folder itself is committed (Runner.xcodeproj, Info.plist with this app's
-          # camera/photo-library/local-network usage strings, etc.) — only ios/Podfile isn't, so
-          # regenerate just that if it's missing. `flutter create` on an existing project fills in
-          # missing platform scaffolding without touching already-customized files.
+          # The whole ios/ folder is committed now — Runner.xcodeproj, Info.plist with this app's
+          # camera/photo-library/local-network usage strings, and Podfile with its platform
+          # line already set to 15.5 (google_mlkit_commons's minimum). This is purely a fallback
+          # for scaffolding that somehow still went missing; `flutter create` on an existing
+          # project fills in only what's absent, without touching already-customized files —
+          # it won't overwrite a real Podfile that's already there.
           if [ ! -f ios/Podfile ]; then
             flutter create --platforms=ios .
           fi
-      - name: Set minimum iOS version in Podfile
-        script: |
-          # google_mlkit_commons (mobile_scanner's QR/barcode scanning backend) requires iOS
-          # 15.5+ — flutter create's generated Podfile only sets 12.0/13.0, which fails `pod
-          # install` with "could not find compatible versions ... required a higher minimum
-          # deployment target". Force it regardless of whether the generated Podfile has the
-          # platform line commented out, already uncommented, or (belt and suspenders) missing
-          # entirely. macOS's sed (not GNU sed) is what actually runs this on Codemagic, so this
-          # sticks to a single substitution — no multi-line `i` insert, which the two seds
-          # disagree on the syntax for.
-          cd ios
-          if grep -q "platform :ios" Podfile; then
-            sed -i.bak "s/^[[:space:]]*#*[[:space:]]*platform :ios.*/platform :ios, '15.5'/" Podfile
-            rm -f Podfile.bak
-          else
-            printf "platform :ios, '15.5'\n%s\n" "$(cat Podfile)" > Podfile
-          fi
-          grep "^platform :ios" Podfile
       - name: Install CocoaPods dependencies
         script: |
           find . -name "Podfile" -maxdepth 2
