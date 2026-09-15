@@ -26,6 +26,24 @@ workflows:
           if [ ! -f ios/Podfile ]; then
             flutter create --platforms=ios .
           fi
+      - name: Set minimum iOS version in Podfile
+        script: |
+          # google_mlkit_commons (mobile_scanner's QR/barcode scanning backend) requires iOS
+          # 15.5+ — flutter create's generated Podfile only sets 12.0/13.0, which fails `pod
+          # install` with "could not find compatible versions ... required a higher minimum
+          # deployment target". Force it regardless of whether the generated Podfile has the
+          # platform line commented out, already uncommented, or (belt and suspenders) missing
+          # entirely. macOS's sed (not GNU sed) is what actually runs this on Codemagic, so this
+          # sticks to a single substitution — no multi-line `i` insert, which the two seds
+          # disagree on the syntax for.
+          cd ios
+          if grep -q "platform :ios" Podfile; then
+            sed -i.bak "s/^[[:space:]]*#*[[:space:]]*platform :ios.*/platform :ios, '15.5'/" Podfile
+            rm -f Podfile.bak
+          else
+            printf "platform :ios, '15.5'\n%s\n" "$(cat Podfile)" > Podfile
+          fi
+          grep "^platform :ios" Podfile
       - name: Install CocoaPods dependencies
         script: |
           find . -name "Podfile" -maxdepth 2
