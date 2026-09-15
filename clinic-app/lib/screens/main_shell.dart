@@ -41,30 +41,21 @@ class _MainShellState extends State<MainShell> {
         key: _settingsMenuKey,
         menu: const SettingsScreen(),
         onOpenChanged: (open) => setState(() => _isSettingsOpen = open),
+        footer: _buildFooter(context, l10n),
         body: Container(
           color: const Color(0xFFF3FAF8),
-          child: Stack(
+          child: Column(
             children: [
-              Column(
-                children: [
-                  const ClinicArchiveBanner(),
-                  Expanded(
-                    child: MediaQuery(
-                      data: MediaQuery.of(context).copyWith(
-                        padding: MediaQuery.of(context).padding.copyWith(
-                              bottom: MediaQuery.of(context).padding.bottom + _footerClearance,
-                            ),
-                      ),
-                      child: const DashboardScreen(),
-                    ),
+              const ClinicArchiveBanner(),
+              Expanded(
+                child: MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    padding: MediaQuery.of(context).padding.copyWith(
+                          bottom: MediaQuery.of(context).padding.bottom + _footerClearance,
+                        ),
                   ),
-                ],
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: _buildFooter(context, l10n),
+                  child: const DashboardScreen(),
+                ),
               ),
             ],
           ),
@@ -74,9 +65,11 @@ class _MainShellState extends State<MainShell> {
   }
 
   /// Floats above the content — margin and full rounding on every side, like
-  /// Instagram's bottom bar — instead of sitting flush against the screen
-  /// edge. "Settings" no longer switches a tab: it toggles the side panel
-  /// that pushes this whole column aside (see [SidePushMenu]).
+  /// Instagram's bottom bar — instead of sitting flush against the screen edge.
+  /// "Settings" no longer switches a tab: it toggles [SidePushMenu]'s side
+  /// panel, which pushes the dashboard aside while fading this footer out
+  /// entirely (see [SidePushMenu]'s `footer` handling) rather than dragging it
+  /// along as part of the pushed content.
   Widget _buildFooter(BuildContext context, L10nProvider l10n) {
     final items = [
       (

@@ -428,28 +428,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final patientProvider = context.watch<PatientProvider>();
     final queueProvider = context.watch<QueueProvider>();
 
-    return SizedBox(
-      height: 118,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
+    // Exactly 3 metrics, always — a fixed-width horizontal scroller left them clipped or
+    // unevenly spaced depending on screen width, so lay them out as equal columns instead.
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          DashboardMetricCard(
-            title: l10n.translate('today_patients_metric'),
-            value: '${patientProvider.getTodayPatientsCount()}',
-            icon: Icons.people_alt_rounded,
-            color: DashTheme.primary,
+          Expanded(
+            child: DashboardMetricCard(
+              title: l10n.translate('today_patients_metric'),
+              value: '${patientProvider.getTodayPatientsCount()}',
+              icon: Icons.people_alt_rounded,
+              color: DashTheme.primary,
+            ),
           ),
-          DashboardMetricCard(
-            title: l10n.translate('active_queue_metric'),
-            value: '${queueProvider.queue.length}',
-            icon: Icons.access_time_filled_rounded,
-            color: Colors.orange.shade700,
+          const SizedBox(width: 12),
+          Expanded(
+            child: DashboardMetricCard(
+              title: l10n.translate('active_queue_metric'),
+              value: '${queueProvider.queue.length}',
+              icon: Icons.access_time_filled_rounded,
+              color: Colors.orange.shade700,
+            ),
           ),
-          DashboardMetricCard(
-            title: l10n.translate('daily_revenue_metric'),
-            value: '\$${context.watch<CostProvider>().getTodayRevenue()}',
-            icon: Icons.payments_rounded,
-            color: Colors.green.shade700,
+          const SizedBox(width: 12),
+          Expanded(
+            child: DashboardMetricCard(
+              title: l10n.translate('daily_revenue_metric'),
+              value: '\$${context.watch<CostProvider>().getTodayRevenue()}',
+              icon: Icons.payments_rounded,
+              color: Colors.green.shade700,
+            ),
           ),
         ],
       ),
@@ -508,8 +517,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 4))],
+          borderRadius: BorderRadius.circular(DashTheme.cardRadius),
+          boxShadow: DashTheme.cardShadow(opacity: 0.04, blur: 10, dy: 4),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

@@ -10,6 +10,15 @@ class DashTheme {
   static const primaryLight = Color(0xFFE3F3EF);
   static const textDark = Color(0xFF1F2A24);
   static const textMuted = Color(0xFF6B7A75);
+
+  /// One radius for every dashboard card — metric, appointment, action tile and
+  /// recent-patient cards all share it so the grid reads as one consistent system
+  /// instead of a mix of ad-hoc corner values.
+  static const double cardRadius = 18.0;
+
+  static List<BoxShadow> cardShadow({double opacity = 0.05, double blur = 16, double dy = 6}) => [
+        BoxShadow(color: Colors.black.withOpacity(opacity), blurRadius: blur, offset: Offset(0, dy)),
+      ];
 }
 
 class DashboardMetricCard extends StatelessWidget {
@@ -29,19 +38,11 @@ class DashboardMetricCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 148,
-      margin: const EdgeInsets.only(right: 12),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 14,
-            offset: const Offset(0, 6),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(DashTheme.cardRadius),
+        boxShadow: DashTheme.cardShadow(),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -49,16 +50,18 @@ class DashboardMetricCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            padding: const EdgeInsets.all(7),
+            padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(color: color.withOpacity(0.12), shape: BoxShape.circle),
-            child: Icon(icon, color: color, size: 16),
+            child: Icon(icon, color: color, size: 17),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Text(
             value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: DashTheme.textDark, height: 1.1),
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: 3),
           Text(
             title,
             maxLines: 1,
@@ -95,13 +98,13 @@ class NextAppointmentCard extends StatelessWidget {
     final visit = appointment;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(DashTheme.cardRadius),
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
           color: DashTheme.primaryLight,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(DashTheme.cardRadius),
         ),
         child: visit == null
             ? Row(
@@ -221,14 +224,10 @@ class _DashboardActionTileState extends State<DashboardActionTile> {
               duration: const Duration(milliseconds: 150),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: _isHovered ? widget.color.withOpacity(0.18) : Colors.black.withOpacity(0.04),
-                    blurRadius: _isHovered ? 14 : 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
+                borderRadius: BorderRadius.circular(DashTheme.cardRadius),
+                boxShadow: _isHovered
+                    ? [BoxShadow(color: widget.color.withOpacity(0.18), blurRadius: 16, offset: const Offset(0, 6))]
+                    : DashTheme.cardShadow(),
               ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
