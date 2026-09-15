@@ -28,6 +28,17 @@ workflows:
           if [ ! -f ios/Podfile ]; then
             flutter create --platforms=ios .
           fi
+      - name: Generate Flutter's Xcode config
+        script: |
+          # ios/Podfile requires ios/Flutter/Generated.xcconfig to already exist (it's gitignored,
+          # never committed) before `pod install` can even parse the Podfile — it raises "must
+          # exist. If you're running pod install manually, make sure flutter pub get is executed
+          # first" otherwise. `flutter packages pub get` above used to generate it as a side effect
+          # of `flutter create --platforms=ios .` also running whenever ios/Podfile didn't exist
+          # yet; now that Podfile is committed, that step is a no-op and nothing else in this
+          # pipeline was actually regenerating it. --config-only does just the Xcode config sync a
+          # full `flutter build ios` would, without compiling anything.
+          flutter build ios --release --no-codesign --config-only
       - name: Install CocoaPods dependencies
         script: |
           find . -name "Podfile" -maxdepth 2
