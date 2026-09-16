@@ -1,24 +1,34 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import '../models/prescription.dart';
 import '../models/remote_command.dart';
 import '../services/remote_sync_service.dart';
 import '../services/clinic_system_api_service.dart';
+import '../services/local_db_service.dart';
 import 'log_provider.dart';
 import 'dart:async';
 import '../models/clinic_user.dart';
 
 class PrescriptionHistoryProvider with ChangeNotifier {
+  static const String _entityType = 'prescriptions';
+
   List<Prescription> _history = [];
   bool _isLoading = true;
   bool _hasMoreHistory = true;
 
   final RemoteSyncService _remoteService = RemoteSyncService();
   final ClinicSystemApiService _api = ClinicSystemApiService();
+  final LocalDbService _localDb = LocalDbService();
   LogProvider? _logProvider;
   ClinicUser? _currentUser;
   StreamSubscription? _remoteSub;
+  StreamSubscription? _connectivitySub;
+
+  /// Ids of prescriptions saved locally that haven't reached clinic-system yet — see the same
+  /// field on `NoteProvider` for the full rationale.
+  Set<String> _pendingSyncIds = {};
 
   void updateCurrentUser(ClinicUser? user) {
     if (_currentUser?.id != user?.id || _currentUser?.clinicId != user?.clinicId) {
@@ -47,6 +57,7 @@ class PrescriptionHistoryProvider with ChangeNotifier {
   PrescriptionHistoryProvider() {
     _loadHistory();
     _initRemoteListener();
+    _initConnectivityListener();
   }
 
   void _initRemoteListener() {
@@ -55,10 +66,23 @@ class PrescriptionHistoryProvider with ChangeNotifier {
         final List<dynamic> data = command.data['history'];
         _history = data.map((item) => Prescription.fromJson(item)).toList();
         _history.sort((a, b) => b.date.compareTo(a.date));
-        _saveHistory();
+        for (final p in _history) {
+          _localDb.saveEntity(_entityType, p.toJson(), isSynced: true);
+        }
         notifyListeners();
       }
     }, onError: (e) => debugPrint('PrescriptionHistoryProvider: Remote command stream error: $e'));
+  }
+
+  /// Same pattern as `PatientProvider._initConnectivityListener` — flush anything that couldn't
+  /// reach clinic-system the moment the network comes back.
+  void _initConnectivityListener() {
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
+      final hasConnection = results.any((r) => r != ConnectivityResult.none);
+      if (hasConnection) {
+        syncPendingPrescriptions();
+      }
+    });
   }
 
   Future<void> fetchInitialHistory() async {
@@ -83,6 +107,9 @@ class PrescriptionHistoryProvider with ChangeNotifier {
     await _fetchHistory();
   }
 
+  /// Merges the server's list into [_history] rather than replacing it outright — a prescription
+  /// with a pending local change (in [_pendingSyncIds]) is left alone so a routine refresh can't
+  /// clobber an offline edit before it's had a chance to push (see [_reconcileWithServer]).
   Future<void> _fetchHistory() async {
     try {
       final clinicId = _currentUser?.clinicId ?? 'main_clinic';
@@ -93,12 +120,21 @@ class PrescriptionHistoryProvider with ChangeNotifier {
       }
 
       final raw = await _api.listPrescriptions(clinicId);
-      _history = raw
+      final fetched = raw
           .map((item) => Prescription.fromJson(ClinicSystemApiService.prescriptionResponseToJson(item)))
           .toList();
+      for (final p in fetched) {
+        if (_pendingSyncIds.contains(p.id)) continue;
+        final index = _history.indexWhere((existing) => existing.id == p.id);
+        if (index == -1) {
+          _history.add(p);
+        } else {
+          _history[index] = p;
+        }
+        await _localDb.saveEntity(_entityType, p.toJson(), isSynced: true);
+      }
       _history.sort((a, b) => b.date.compareTo(a.date));
       _hasMoreHistory = false;
-      await _saveHistory();
     } catch (e) {
       debugPrint('Error fetching prescription history: $e');
       _hasMoreHistory = false;
@@ -115,18 +151,20 @@ class PrescriptionHistoryProvider with ChangeNotifier {
     ));
   }
 
-  /// Pulls clinic-system's full history (server truth) and pushes up any
-  /// prescription this app has locally that the server doesn't know about
-  /// yet — the direct replacement for the old Firestore bidirectional sync.
-  Future<String> syncWithCloudBidirectional() async {
+  /// Pulls clinic-system's full history and pushes any local prescription it's missing or out of
+  /// date on. Shared by the manual "sync now" action ([syncWithCloudBidirectional], which shows a
+  /// loading state) and the quiet automatic retry ([syncPendingPrescriptions], which doesn't).
+  Future<String> _reconcileWithServer({required bool showLoading}) async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic') {
+    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) {
       debugPrint('PrescriptionHistoryProvider: Skipping Cloud Sync (Clinic not ready)');
       return 'Sync Skipped: Clinic Not Ready';
     }
 
-    _isLoading = true;
-    notifyListeners();
+    if (showLoading) {
+      _isLoading = true;
+      notifyListeners();
+    }
     int pulled = 0;
     int pushed = 0;
 
@@ -137,6 +175,7 @@ class PrescriptionHistoryProvider with ChangeNotifier {
       for (var item in raw) {
         final serverPrescription = Prescription.fromJson(ClinicSystemApiService.prescriptionResponseToJson(item));
         serverIds.add(serverPrescription.id);
+        if (_pendingSyncIds.contains(serverPrescription.id)) continue;
 
         final index = _history.indexWhere((p) => p.id == serverPrescription.id);
         if (index == -1) {
@@ -145,32 +184,57 @@ class PrescriptionHistoryProvider with ChangeNotifier {
         } else {
           _history[index] = serverPrescription;
         }
+        await _localDb.saveEntity(_entityType, serverPrescription.toJson(), isSynced: true);
       }
 
       _history.sort((a, b) => b.date.compareTo(a.date));
-      await _saveHistory();
 
-      for (var p in _history) {
-        if (!serverIds.contains(p.id)) {
-          final prescriptionToSync = p.clinicId.isEmpty ? p.copyWith(clinicId: clinicId) : p;
-          try {
+      for (final id in _pendingSyncIds.toList()) {
+        final index = _history.indexWhere((p) => p.id == id);
+        if (index == -1) continue;
+        final prescription = _history[index];
+        final prescriptionToSync = prescription.clinicId.isEmpty ? prescription.copyWith(clinicId: clinicId) : prescription;
+        try {
+          if (serverIds.contains(id)) {
+            await _api.updatePrescriptionStatus(clinicId: clinicId, prescriptionId: id, status: prescriptionToSync.status);
+          } else {
             await _api.createPrescription(clinicId: clinicId, prescriptionJson: prescriptionToSync.toJson());
-            pushed++;
-          } catch (e) {
-            debugPrint('PrescriptionHistoryProvider: push failed for ${p.id}: $e');
           }
+          await _markSynced(id);
+          pushed++;
+        } catch (e) {
+          debugPrint('PrescriptionHistoryProvider: push failed for $id: $e');
         }
       }
     } catch (e) {
       debugPrint('Bidirectional Cloud Sync Error (Prescriptions): $e');
-      _isLoading = false;
-      notifyListeners();
+      if (showLoading) {
+        _isLoading = false;
+        notifyListeners();
+      }
       return 'Sync Error: $e';
     }
 
-    _isLoading = false;
+    if (showLoading) {
+      _isLoading = false;
+    }
     notifyListeners();
     return 'Prescriptions Synced: pulled $pulled, pushed $pushed';
+  }
+
+  Future<String> syncWithCloudBidirectional() => _reconcileWithServer(showLoading: true);
+
+  /// Quiet counterpart of [syncWithCloudBidirectional] fired automatically when connectivity
+  /// returns — a no-op unless there's actually something pending.
+  Future<void> syncPendingPrescriptions() async {
+    if (_pendingSyncIds.isEmpty) return;
+    debugPrint('PrescriptionHistoryProvider: connectivity restored, retrying ${_pendingSyncIds.length} unsynced item(s)...');
+    await _reconcileWithServer(showLoading: false);
+  }
+
+  Future<void> _markSynced(String id) async {
+    _pendingSyncIds.remove(id);
+    await _localDb.updateEntitySyncStatus(_entityType, id, true);
   }
 
   Future<void> reloadData() async {
@@ -180,35 +244,54 @@ class PrescriptionHistoryProvider with ChangeNotifier {
 
   Future<void> _loadHistory() async {
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    final prefs = await SharedPreferences.getInstance();
-    final String? historyJson = prefs.getString('prescription_history_$clinicId');
-    if (historyJson != null) {
-      final List<dynamic> decoded = jsonDecode(historyJson);
-      _history = decoded.map((item) => Prescription.fromJson(item)).toList();
-      _history.sort((a, b) => b.date.compareTo(a.date)); // Newest first
-    } else {
+    try {
+      await _migrateLegacyPrefsIfNeeded(clinicId);
+      final localData = await _localDb.getEntities(_entityType, clinicId);
+      _history = localData.map((item) => Prescription.fromJson(item)).toList();
+      _history.sort((a, b) => b.date.compareTo(a.date));
+      _pendingSyncIds = await _localDb.getUnsyncedEntityIds(_entityType, clinicId);
+    } catch (e) {
+      debugPrint('Error loading prescription history: $e');
       _history = [];
     }
     _isLoading = false;
     notifyListeners();
   }
 
-  Future<void> _saveHistory() async {
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+  /// One-time import of the old whole-list `SharedPreferences` blob into the per-record
+  /// `entity_cache` table. Existing prescriptions are trusted to have already reached the
+  /// server, so they're marked synced rather than re-pushed as new.
+  Future<void> _migrateLegacyPrefsIfNeeded(String clinicId) async {
+    if (!await _localDb.isEntityCacheEmpty(_entityType, clinicId)) return;
     final prefs = await SharedPreferences.getInstance();
-    final String encoded = jsonEncode(_history.map((p) => p.toJson()).toList());
-    await prefs.setString('prescription_history_$clinicId', encoded);
+    final data = prefs.getString('prescription_history_$clinicId');
+    if (data == null) return;
+    try {
+      final List<dynamic> jsonList = jsonDecode(data);
+      for (final e in jsonList) {
+        await _localDb.saveEntity(_entityType, Map<String, dynamic>.from(e as Map), isSynced: true);
+      }
+      await prefs.remove('prescription_history_$clinicId');
+      debugPrint('PrescriptionHistoryProvider: migrated ${jsonList.length} legacy prescription(s) from SharedPreferences');
+    } catch (e) {
+      debugPrint('PrescriptionHistoryProvider: legacy migration failed: $e');
+    }
   }
 
-  void addPrescription(Prescription prescription) {
+  Future<void> addPrescription(Prescription prescription) async {
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     final prescriptionWithClinic = prescription.copyWith(clinicId: clinicId);
     _history.insert(0, prescriptionWithClinic);
-    _saveHistory();
-    _api.createPrescription(clinicId: clinicId, prescriptionJson: prescriptionWithClinic.toJson()).catchError((e) {
+    _pendingSyncIds.add(prescriptionWithClinic.id);
+    await _localDb.saveEntity(_entityType, prescriptionWithClinic.toJson(), isSynced: false);
+    notifyListeners();
+
+    try {
+      await _api.createPrescription(clinicId: clinicId, prescriptionJson: prescriptionWithClinic.toJson());
+      await _markSynced(prescriptionWithClinic.id);
+    } catch (e) {
       debugPrint('PrescriptionHistoryProvider: create failed for ${prescription.id}: $e');
-      return <String, dynamic>{};
-    });
+    }
     syncPrescriptionsRemote();
 
     _logProvider?.addLog(
@@ -223,29 +306,34 @@ class PrescriptionHistoryProvider with ChangeNotifier {
 
   Future<void> updatePrescriptionStatus(String id, String newStatus) async {
     final index = _history.indexWhere((p) => p.id == id);
-    if (index != -1) {
-      final updatedPrescription = _history[index].copyWith(status: newStatus);
-      _history[index] = updatedPrescription;
-      await _saveHistory();
-      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-      try {
-        await _api.updatePrescriptionStatus(clinicId: clinicId, prescriptionId: id, status: newStatus);
-      } catch (e) {
-        debugPrint('PrescriptionHistoryProvider: status update failed for $id: $e');
-      }
-      notifyListeners();
+    if (index == -1) return;
+
+    final updatedPrescription = _history[index].copyWith(status: newStatus);
+    _history[index] = updatedPrescription;
+    _pendingSyncIds.add(id);
+    await _localDb.saveEntity(_entityType, updatedPrescription.toJson(), isSynced: false);
+    notifyListeners();
+
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _api.updatePrescriptionStatus(clinicId: clinicId, prescriptionId: id, status: newStatus);
+      await _markSynced(id);
+    } catch (e) {
+      debugPrint('PrescriptionHistoryProvider: status update failed for $id: $e');
     }
+    notifyListeners();
   }
 
-  void clearHistory() {
+  Future<void> clearHistory() async {
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     for (var item in _history) {
       _api.deletePrescription(clinicId: clinicId, prescriptionId: item.id).catchError((e) {
         debugPrint('PrescriptionHistoryProvider: delete failed for ${item.id}: $e');
       });
+      await _localDb.deleteEntity(_entityType, item.id);
     }
     _history.clear();
-    _saveHistory();
+    _pendingSyncIds.clear();
     notifyListeners();
   }
 
@@ -275,7 +363,7 @@ class PrescriptionHistoryProvider with ChangeNotifier {
       if (!_history.any((p) => p.id == prescription.id)) {
          _history.add(prescription);
          _history.sort((a, b) => b.date.compareTo(a.date));
-         _saveHistory();
+         await _localDb.saveEntity(_entityType, prescription.toJson(), isSynced: true);
          notifyListeners();
       }
       return prescription;
@@ -288,6 +376,7 @@ class PrescriptionHistoryProvider with ChangeNotifier {
   @override
   void dispose() {
     _remoteSub?.cancel();
+    _connectivitySub?.cancel();
     super.dispose();
   }
 }
