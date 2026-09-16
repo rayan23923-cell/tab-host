@@ -1,15 +1,19 @@
 package com.clinicsystem.api.routes
 
 import com.clinicsystem.ai.AiService
+import com.clinicsystem.ai.DentalChartSuggestions
 import com.clinicsystem.api.dto.AiStatusResponse
+import com.clinicsystem.api.dto.DentalChartExtractionRequest
 import com.clinicsystem.api.plugins.requireClinicAccess
 import com.clinicsystem.api.plugins.requirePermission
 import com.clinicsystem.core.error.AppException
 import com.clinicsystem.identity.auth.JwtService
 import com.clinicsystem.identity.user.ClinicUserRepository
+import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 
 /** Matches the Flutter client's own `ai_assistant` permission group — an admin decides which
@@ -32,6 +36,15 @@ fun Route.aiRoutes(ai: AiService, clinicUsers: ClinicUserRepository, jwtService:
             val clinicId = call.clinicId()
             call.requireClinicAccess(caller, clinicId)
             call.respond(AiStatusResponse(enabled = ai.isAvailable()))
+        }
+
+        post("/dental-chart/extract") {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_AI)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val request = call.receive<DentalChartExtractionRequest>()
+            val suggestions = ai.extractDentalChartSuggestions(request.text)
+            call.respond(DentalChartSuggestions(suggestions))
         }
     }
 }

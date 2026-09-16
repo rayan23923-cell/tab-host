@@ -1,7 +1,9 @@
 package com.clinicsystem.api
 
+import com.clinicsystem.ai.MAX_EXTRACTION_TEXT_LENGTH
 import com.clinicsystem.api.TestSupport.installTestApp
 import com.clinicsystem.api.dto.AiStatusResponse
+import com.clinicsystem.api.dto.DentalChartExtractionRequest
 import com.clinicsystem.api.dto.LoginRequest
 import com.clinicsystem.api.dto.TokenResponse
 import io.ktor.client.HttpClient
@@ -114,5 +116,42 @@ class AiRouteTest {
         }
 
         assertEquals(HttpStatusCode.Forbidden, response.status)
+    }
+
+    @Test
+    fun `dental chart extraction returns 503 when AI is disabled`() = testApplication {
+        installTestApp(dbFile)
+        val token = client.loginAsAdmin()
+        val clinicId = token.user.clinicId
+
+        val response = client.post("/api/v1/clinics/$clinicId/ai/dental-chart/extract") {
+            header(HttpHeaders.Authorization, "Bearer ${token.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(DentalChartExtractionRequest.serializer(), DentalChartExtractionRequest("upper right molar has caries")))
+        }
+
+        assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+    }
+
+    @Test
+    fun `dental chart extraction rejects text over the length limit even when AI is enabled`() = testApplication {
+        // A fake key is enough here: the request never actually reaches Claude, since the length
+        // check runs before AiService calls the extractor — see AiServiceTest for that ordering.
+        installTestApp(dbFile, extraEnv = mapOf("AI_ENABLED" to "true", "ANTHROPIC_API_KEY" to "sk-ant-test"))
+        val token = client.loginAsAdmin()
+        val clinicId = token.user.clinicId
+
+        val response = client.post("/api/v1/clinics/$clinicId/ai/dental-chart/extract") {
+            header(HttpHeaders.Authorization, "Bearer ${token.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    DentalChartExtractionRequest.serializer(),
+                    DentalChartExtractionRequest("a".repeat(MAX_EXTRACTION_TEXT_LENGTH + 1)),
+                ),
+            )
+        }
+
+        assertEquals(HttpStatusCode.BadRequest, response.status)
     }
 }

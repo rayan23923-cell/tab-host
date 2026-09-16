@@ -1,8 +1,11 @@
 package com.clinicsystem.ai
 
 import com.clinicsystem.core.config.AppConfig
+import com.clinicsystem.core.error.AppException
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -31,6 +34,45 @@ class AiServiceTest {
         val service = AiService(testConfig(aiEnabled = true, anthropicApiKey = "sk-ant-test", aiModel = "claude-sonnet-5"))
         assertEquals("claude-sonnet-5", service.model)
     }
+
+    @Test
+    fun `extractDentalChartSuggestions throws Unavailable when AI is off`() = runTest {
+        val service = AiService(testConfig(aiEnabled = false, anthropicApiKey = null))
+        assertFailsWith<AppException.Unavailable> { service.extractDentalChartSuggestions("upper right molar has caries") }
+    }
+
+    @Test
+    fun `extractDentalChartSuggestions rejects text over the length limit`() = runTest {
+        val fake = DentalNoteExtractor { fail("should not be called for oversized input") }
+        val service = AiService(testConfig(aiEnabled = true, anthropicApiKey = "sk-ant-test")) { _, _ -> fake }
+        val tooLong = "a".repeat(MAX_EXTRACTION_TEXT_LENGTH + 1)
+        assertFailsWith<AppException.Validation> { service.extractDentalChartSuggestions(tooLong) }
+    }
+
+    @Test
+    fun `extractDentalChartSuggestions returns an empty list for blank text without calling the extractor`() = runTest {
+        val fake = DentalNoteExtractor { fail("should not be called for blank input") }
+        val service = AiService(testConfig(aiEnabled = true, anthropicApiKey = "sk-ant-test")) { _, _ -> fake }
+        assertEquals(emptyList(), service.extractDentalChartSuggestions("   "))
+    }
+
+    @Test
+    fun `extractDentalChartSuggestions delegates trimmed text to the extractor`() = runTest {
+        var receivedText: String? = null
+        val expected = listOf(DentalChartSuggestion(toothId = "16", condition = "caries", surfaces = listOf("O")))
+        val fake = DentalNoteExtractor { text ->
+            receivedText = text
+            expected
+        }
+        val service = AiService(testConfig(aiEnabled = true, anthropicApiKey = "sk-ant-test")) { _, _ -> fake }
+
+        val result = service.extractDentalChartSuggestions("  upper right first molar has occlusal caries  ")
+
+        assertEquals("upper right first molar has occlusal caries", receivedText)
+        assertEquals(expected, result)
+    }
+
+    private fun fail(message: String): Nothing = throw AssertionError(message)
 
     private fun testConfig(aiEnabled: Boolean, anthropicApiKey: String?, aiModel: String = "claude-opus-5"): AppConfig =
         AppConfig.load(env = { key ->

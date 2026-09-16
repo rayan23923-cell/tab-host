@@ -8,3 +8,8 @@ import kotlinx.serialization.Serializable
 data class AiStatusResponse(
     val enabled: Boolean,
 )
+
+@Serializable
+data class DentalChartExtractionRequest(
+    val text: String,
+)

@@ -34,6 +34,12 @@ sealed class AppException(
     class TooManyRequests(code: String = "TOO_MANY_REQUESTS", message: String = "Too many requests, please slow down") :
         AppException(code, message, 429)
 
+    /** A real feature the caller is otherwise allowed to use, but that isn't usable right now —
+     * e.g. an AI-assisted endpoint when the server operator hasn't turned AI on (see
+     * `com.clinicsystem.ai.AiService`). Distinct from [Forbidden] (which means "you specifically
+     * may never do this"): here the same request would succeed once the feature is available. */
+    class Unavailable(code: String, message: String) : AppException(code, message, 503)
+
     class Internal(code: String = "INTERNAL_ERROR", message: String = "Internal server error") :
         AppException(code, message, 500)
 }
