@@ -31,8 +31,12 @@ android {
 
     // logback-classic/logback-core (pulled in transitively from clinic-system's :api, a desktop
     // JVM logging backend) both ship META-INF/INDEX.LIST, which collides when merged into an APK.
+    // httpclient5/httpcore5/httpcore5-h2 (pulled in transitively by :ai's Anthropic SDK) likewise
+    // all ship META-INF/DEPENDENCIES — same class of collision, same fix: drop it from the APK,
+    // it's just dependency-attribution text, not anything the app reads at runtime.
     packaging {
         resources.excludes.add("META-INF/INDEX.LIST")
+        resources.excludes.add("META-INF/DEPENDENCIES")
     }
 }
 

@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.clinichost.app.service.AdminAccountClient
@@ -337,6 +339,18 @@ private fun AdvancedDashboard(
 
         HorizontalDivider()
 
+        Text("AI Assistant", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "Lets staff extract dental-chart notes from free text and ask the in-app assistant " +
+                "questions, using Anthropic's Claude. Off by default and needs your own Anthropic " +
+                "API key (console.anthropic.com) — never shared with anyone else. Changes take " +
+                "effect the next time the server starts.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        AiAssistantSection(settings = settings)
+
+        HorizontalDivider()
+
         Text("Admin account", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(
             "The password below was generated once for this install — never clinic-system's " +
@@ -478,6 +492,74 @@ private fun AdminAccountSection(settings: ServerSettingsStore, serverPort: Int?)
 
         message?.let {
             Text(it, color = if (messageIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+/**
+ * Server-side opt-in for [com.clinicsystem.ai.AiService]: a switch plus the Anthropic API key
+ * that switch alone can't do anything without. Stored in [ServerSettingsStore]'s encrypted
+ * prefs, same as [ServerSettingsStore.adminPassword], and only takes effect on the next server
+ * start since [ClinicHostForegroundService] resolves [com.clinicsystem.core.config.AppConfig]
+ * once at `onStartCommand`.
+ */
+@Composable
+private fun AiAssistantSection(settings: ServerSettingsStore) {
+    var enabled by remember { mutableStateOf(settings.aiEnabled) }
+    var mockMode by remember { mutableStateOf(settings.aiMockMode) }
+    var apiKey by remember { mutableStateOf(settings.anthropicApiKey ?: "") }
+    var showKey by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text("Enable AI features", modifier = Modifier.weight(1f))
+            Switch(checked = enabled, onCheckedChange = { enabled = it; saved = false })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Demo mode (no API key needed)")
+                Text(
+                    "Answers every AI request with clearly-labeled fake data, so you can try the " +
+                        "feature before you have a real key. Turn this off once you add one below.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Switch(checked = mockMode, onCheckedChange = { mockMode = it; saved = false })
+        }
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = { apiKey = it; saved = false },
+            label = { Text("Anthropic API key") },
+            singleLine = true,
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        TextButton(onClick = { showKey = !showKey }) {
+            Text(if (showKey) "Hide key" else "Show key")
+        }
+        Button(
+            onClick = {
+                settings.aiEnabled = enabled
+                settings.aiMockMode = mockMode
+                settings.anthropicApiKey = apiKey
+                saved = true
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Save AI settings") }
+        if (enabled && !mockMode && apiKey.isBlank()) {
+            Text(
+                "Enabled but no API key is set and demo mode is off — AI features will stay " +
+                    "unavailable until one is entered or demo mode is turned on.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        } else if (saved) {
+            Text(
+                "Saved. Restart the server (Stop then Start above) to apply.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }

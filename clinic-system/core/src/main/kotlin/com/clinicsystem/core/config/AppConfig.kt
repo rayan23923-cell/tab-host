@@ -68,6 +68,14 @@ data class AppConfig(
      * ids. Deliberately overridable (not hardcoded) so a deployment can trade cost for capability
      * without a code change. */
     val aiModel: String,
+    /**
+     * Demo/offline stand-in for [anthropicApiKey]: when true (and [aiEnabled] is also true),
+     * [com.clinicsystem.ai.AiService] answers every AI request with a clearly-labeled fake
+     * response instead of calling Anthropic — lets a deployment try the AI-assisted UI end to
+     * end before it has provisioned a real key. Takes priority over [anthropicApiKey] when both
+     * are set, since flipping this on is an explicit "use fake data" choice.
+     */
+    val aiMockMode: Boolean,
 ) {
     val isProduction: Boolean get() = environment != "development"
 
@@ -125,6 +133,7 @@ data class AppConfig(
                 aiEnabled = env("AI_ENABLED")?.toBooleanStrictOrNull() ?: false,
                 anthropicApiKey = env("ANTHROPIC_API_KEY")?.takeIf { it.isNotBlank() },
                 aiModel = env("AI_MODEL") ?: DEFAULT_AI_MODEL,
+                aiMockMode = env("AI_MOCK_MODE")?.toBooleanStrictOrNull() ?: false,
             )
         }
 

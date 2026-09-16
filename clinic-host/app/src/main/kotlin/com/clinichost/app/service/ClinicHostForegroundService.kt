@@ -85,6 +85,9 @@ class ClinicHostForegroundService : Service() {
                 // out of scope for a LAN-only kiosk device. The secrets above are still real,
                 // per-install generated values, never the well-known development defaults.
                 "ENVIRONMENT" -> "development"
+                "AI_ENABLED" -> settings.aiEnabled.toString()
+                "ANTHROPIC_API_KEY" -> settings.anthropicApiKey
+                "AI_MOCK_MODE" -> settings.aiMockMode.toString()
                 else -> null
             }
         }
