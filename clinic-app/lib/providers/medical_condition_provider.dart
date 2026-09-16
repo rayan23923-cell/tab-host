@@ -236,8 +236,14 @@ class MedicalConditionProvider with ChangeNotifier {
         _conditions = localData.map((item) => MedicalCondition.fromJson(item)).toList();
       } else {
         _conditions = _defaultConditions();
+        // Seeded as already-synced: clinic-system has no real 'global' catalog concept — every
+        // condition it stores is scoped to whichever clinicId is in the URL, with `findById`
+        // conflict-checked across *all* clinics (see ConditionsRepositories.findById). Pushing
+        // these fixed, shared ids ('1'..'15') would just hand the id to whichever clinic syncs
+        // first and hit AppException.Conflict("MEDICAL_CONDITION_ID_TAKEN") for every clinic
+        // after that, forever. Only a user's own additions (timestamp ids) are worth pushing.
         for (final c in _conditions) {
-          await _localDb.saveMasterData(_table, c.toJson(), isSynced: false);
+          await _localDb.saveMasterData(_table, c.toJson(), isSynced: true);
         }
       }
       _pendingSyncIds = await _localDb.getUnsyncedMasterDataIds(_table, clinicId);

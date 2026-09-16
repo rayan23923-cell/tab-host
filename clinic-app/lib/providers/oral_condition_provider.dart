@@ -236,8 +236,12 @@ class OralConditionProvider with ChangeNotifier {
         _conditions = localData.map((item) => OralCondition.fromJson(item)).toList();
       } else {
         _conditions = _defaultConditions();
+        // Seeded as already-synced — see the identical note on
+        // MedicalConditionProvider._loadConditions: clinic-system has no real shared 'global'
+        // catalog, and findById conflict-checks an id across every clinic, so pushing these
+        // fixed ids ('o1'..'o10') would only ever succeed for whichever clinic syncs first.
         for (final c in _conditions) {
-          await _localDb.saveMasterData(_table, c.toJson(), isSynced: false);
+          await _localDb.saveMasterData(_table, c.toJson(), isSynced: true);
         }
       }
       _pendingSyncIds = await _localDb.getUnsyncedMasterDataIds(_table, clinicId);
