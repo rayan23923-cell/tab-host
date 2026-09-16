@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:provider/provider.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../providers/l10n_provider.dart';
 import '../providers/permission_provider.dart';
 import '../services/clinic_system_api_service.dart';
@@ -21,6 +24,10 @@ class _ChatEntry {
 /// turns as context yet), so this only needs to keep the visible transcript, not a real
 /// conversation state to replay. Nothing here writes any data — it's a read-only Q&A surface, and
 /// what it can actually answer is bounded server-side by the caller's own permissions.
+///
+/// Supports voice in both directions: the mic button dictates the question (same
+/// `speech_to_text` package/pattern as `PatientDetailsScreen._listen`) and auto-sends it once
+/// recognition finishes, and a spoken answer is read back via `flutter_tts` unless muted.
 class AiAssistantScreen extends StatefulWidget {
   const AiAssistantScreen({super.key});
 
@@ -34,8 +41,16 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
   final List<_ChatEntry> _entries = [];
   bool _sending = false;
 
+  final stt.SpeechToText _speech = stt.SpeechToText();
+  bool _isListening = false;
+
+  final FlutterTts _tts = FlutterTts();
+  bool _speakAnswers = true;
+
   @override
   void dispose() {
+    if (_isListening) _speech.stop();
+    _tts.stop();
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -51,6 +66,58 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
         );
       }
     });
+  }
+
+  Future<void> _toggleListening() async {
+    if (_isListening) {
+      await _speech.stop();
+      if (mounted) setState(() => _isListening = false);
+      return;
+    }
+    try {
+      final available = await _speech.initialize(
+        onStatus: (status) {
+          if (status == 'done' || status == 'notListening') {
+            final hasText = _controller.text.trim().isNotEmpty;
+            if (mounted) setState(() => _isListening = false);
+            // Talking to it is the point of voice input here — send the moment recognition
+            // finishes instead of making the user also tap send.
+            if (hasText) _send();
+          }
+        },
+        onError: (_) {
+          if (mounted) setState(() => _isListening = false);
+        },
+      );
+      if (!available) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(context.read<L10nProvider>().translate('speech_not_available'))),
+          );
+        }
+        return;
+      }
+      setState(() => _isListening = true);
+      _speech.listen(
+        listenFor: const Duration(seconds: 30),
+        pauseFor: const Duration(seconds: 4),
+        onResult: (result) {
+          if (result.recognizedWords.isNotEmpty) {
+            _controller.text = result.recognizedWords;
+          }
+        },
+      );
+    } catch (_) {
+      if (mounted) setState(() => _isListening = false);
+    }
+  }
+
+  Future<void> _speak(String text) async {
+    if (!_speakAnswers || text.isEmpty) return;
+    final isArabic = context.read<L10nProvider>().isArabic;
+    await _tts.stop();
+    await _tts.setLanguage(isArabic ? 'ar' : 'en-US');
+    await _tts.speak(text);
   }
 
   Future<void> _send() async {
@@ -75,6 +142,7 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
         entry.answer = answer;
         entry.isLoading = false;
       });
+      unawaited(_speak(answer));
     } on ClinicSystemApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -106,6 +174,16 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
             Text(l10n.translate('ai_assistant_title')),
           ],
         ),
+        actions: [
+          IconButton(
+            tooltip: l10n.translate(_speakAnswers ? 'ai_assistant_mute' : 'ai_assistant_unmute'),
+            icon: Icon(_speakAnswers ? Icons.volume_up : Icons.volume_off),
+            onPressed: () {
+              if (_speakAnswers) _tts.stop();
+              setState(() => _speakAnswers = !_speakAnswers);
+            },
+          ),
+        ],
       ),
       body: Column(
         children: [
@@ -141,6 +219,13 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
               child: Row(
                 children: [
+                  IconButton(
+                    tooltip: l10n.translate('ai_assistant_speak_question'),
+                    style: IconButton.styleFrom(backgroundColor: _isListening ? Colors.red.shade50 : Colors.white),
+                    icon: Icon(_isListening ? Icons.mic : Icons.mic_none, color: _isListening ? Colors.red : Colors.teal),
+                    onPressed: _toggleListening,
+                  ),
+                  const SizedBox(width: 4),
                   Expanded(
                     child: TextField(
                       controller: _controller,

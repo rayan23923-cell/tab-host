@@ -6071,6 +6071,58 @@ class _AiDentalAssistSheetBodyState extends State<_AiDentalAssistSheetBody> {
   bool _isLoading = false;
   String? _error;
 
+  // Same speech-to-text package/pattern as _PatientDetailsScreenState._listen — a separate
+  // instance rather than reaching into the parent's, since the parent screen is inert while this
+  // sheet is open anyway.
+  final stt.SpeechToText _speech = stt.SpeechToText();
+  bool _isListening = false;
+
+  @override
+  void dispose() {
+    if (_isListening) _speech.stop();
+    super.dispose();
+  }
+
+  Future<void> _toggleListening() async {
+    if (_isListening) {
+      await _speech.stop();
+      if (mounted) setState(() => _isListening = false);
+      return;
+    }
+    try {
+      final available = await _speech.initialize(
+        onStatus: (status) {
+          if (status == 'done' || status == 'notListening') {
+            if (mounted) setState(() => _isListening = false);
+          }
+        },
+        onError: (_) {
+          if (mounted) setState(() => _isListening = false);
+        },
+      );
+      if (!available) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(widget.l10n.translate('speech_not_available'))),
+          );
+        }
+        return;
+      }
+      setState(() => _isListening = true);
+      _speech.listen(
+        listenFor: const Duration(seconds: 30),
+        pauseFor: const Duration(seconds: 5),
+        onResult: (result) {
+          if (mounted && result.recognizedWords.isNotEmpty) {
+            widget.textController.text = result.recognizedWords;
+          }
+        },
+      );
+    } catch (_) {
+      if (mounted) setState(() => _isListening = false);
+    }
+  }
+
   Future<void> _extract() async {
     final text = widget.textController.text.trim();
     if (text.isEmpty) return;
@@ -6136,6 +6188,10 @@ class _AiDentalAssistSheetBodyState extends State<_AiDentalAssistSheetBody> {
                 decoration: InputDecoration(
                   hintText: l10n.translate('ai_assistant_hint'),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  suffixIcon: IconButton(
+                    icon: Icon(_isListening ? Icons.mic : Icons.mic_none, color: _isListening ? Colors.red : Colors.teal),
+                    onPressed: _toggleListening,
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
