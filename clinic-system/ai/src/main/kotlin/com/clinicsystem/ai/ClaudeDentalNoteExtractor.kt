@@ -13,12 +13,22 @@ import org.slf4j.LoggerFactory
 
 private val logger = LoggerFactory.getLogger("ClaudeDentalNoteExtractor")
 
-private const val SYSTEM_PROMPT = """
+/** Exactly the status vocabulary the Flutter client's own tooth-status picker offers (see
+ * `_buildToothStatusTab` in `patient_details_screen.dart`) — a suggestion using any other word
+ * wouldn't match a selectable chip when the doctor reviews it. */
+private val DENTAL_CONDITIONS = listOf(
+    "healthy", "decayed", "filled", "missing", "crowned", "bridge",
+    "to_be_extracted", "implant", "non_vital", "root_canal",
+)
+
+private val SYSTEM_PROMPT = """
 You turn a dentist's short spoken or typed note into structured dental-chart entries.
-Extract every tooth mentioned. Use FDI two-digit tooth numbering. Use the standard M/D/B/L/O
-surface abbreviations only for surfaces the note actually mentions. If nothing in the note maps
-to a specific tooth, return an empty suggestions list rather than guessing.
-"""
+Extract every tooth mentioned. Use FDI two-digit tooth numbering. `condition` must be exactly one
+of: ${DENTAL_CONDITIONS.joinToString(", ")} — pick the closest match (e.g. "caries"/"cavity" means
+"decayed") and put anything that doesn't fit that vocabulary in `note` instead. Use the standard
+M/D/B/L/O surface abbreviations only for surfaces the note actually mentions. If nothing in the
+note maps to a specific tooth, return an empty suggestions list rather than guessing.
+""".trimIndent()
 
 /** JSON Schema for [DentalChartSuggestions] — kept separate from the Kotlin data class rather
  * than auto-derived from it, so this doesn't depend on how the SDK's Jackson-based schema
@@ -37,7 +47,7 @@ private val RESPONSE_SCHEMA: Map<String, Any> = mapOf(
                     ),
                     "condition" to mapOf(
                         "type" to "string",
-                        "description" to "e.g. caries, filled, missing, root_canal, crown, extraction_needed",
+                        "enum" to DENTAL_CONDITIONS,
                     ),
                     "surfaces" to mapOf(
                         "type" to "array",
@@ -69,7 +79,7 @@ class ClaudeDentalNoteExtractor(apiKey: String, private val model: String) : Den
         val params = MessageCreateParams.builder()
             .model(model)
             .maxTokens(2048L)
-            .system(SYSTEM_PROMPT.trim())
+            .system(SYSTEM_PROMPT)
             .outputConfig(
                 OutputConfig.builder()
                     .format(JsonOutputFormat.builder().schema(JsonValue.from(RESPONSE_SCHEMA)).build())

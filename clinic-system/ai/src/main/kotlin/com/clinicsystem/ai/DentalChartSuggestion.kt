@@ -14,7 +14,9 @@ import kotlinx.serialization.Serializable
 data class DentalChartSuggestion(
     /** FDI two-digit tooth number, e.g. "16" for the upper right first permanent molar. */
     val toothId: String,
-    /** Free-text condition label, e.g. "caries", "filled", "missing", "root_canal", "crown". */
+    /** One of the Flutter client's own tooth-status values — see [DENTAL_CONDITIONS] in
+     * `ClaudeDentalNoteExtractor.kt` — not free text, so it always matches a selectable status
+     * chip when the doctor reviews the suggestion. */
     val condition: String,
     /** Affected surfaces using the standard M/D/B/L/O abbreviations, empty if none mentioned. */
     val surfaces: List<String> = emptyList(),
