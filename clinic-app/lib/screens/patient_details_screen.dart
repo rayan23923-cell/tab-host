@@ -1613,21 +1613,83 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
       teethWithRadiographs.addAll(tags);
     });
 
-    return DentalChartWidget(
-      dentalChart: patient.dentalChart,
-      dentalSurfaces: patient.dentalSurfaces,
-      surfaceStatuses: patient.surfaceStatuses ?? {},
-      teethWithRadiographs: teethWithRadiographs,
-      primaryTeeth: patient.primaryTeeth,
-      toothDoctors: patient.toothDoctors,
-      treatmentPlans: patient.treatmentPlans,
-      onToothTap: (toothId, currentStatus) => _showUnifiedToothModal(context, toothId, currentStatus),
-      onSurfaceTap: (toothId, surface) {
-        _showSurfaceStatusModal(context, toothId, surface);
-      },
-      onRadiographTap: (toothId) {
-        _showRadiographForTooth(context, toothId);
-      },
+    final permissions = context.watch<PermissionProvider>();
+    final canUseAi = permissions.canAccess('ai_assistant') && permissions.canModifyData;
+
+    return Stack(
+      children: [
+        DentalChartWidget(
+          dentalChart: patient.dentalChart,
+          dentalSurfaces: patient.dentalSurfaces,
+          surfaceStatuses: patient.surfaceStatuses ?? {},
+          teethWithRadiographs: teethWithRadiographs,
+          primaryTeeth: patient.primaryTeeth,
+          toothDoctors: patient.toothDoctors,
+          treatmentPlans: patient.treatmentPlans,
+          onToothTap: (toothId, currentStatus) => _showUnifiedToothModal(context, toothId, currentStatus),
+          onSurfaceTap: (toothId, surface) {
+            _showSurfaceStatusModal(context, toothId, surface);
+          },
+          onRadiographTap: (toothId) {
+            _showRadiographForTooth(context, toothId);
+          },
+        ),
+        if (canUseAi)
+          Positioned(
+            right: 16,
+            bottom: 16,
+            child: FloatingActionButton.extended(
+              heroTag: 'dentalChartAiAssist',
+              backgroundColor: Colors.teal,
+              icon: const Icon(Icons.auto_awesome, color: Colors.white),
+              label: Text(
+                context.watch<L10nProvider>().translate('ai_assistant_button'),
+                style: const TextStyle(color: Colors.white),
+              ),
+              onPressed: () => _showAiDentalAssistSheet(context, patient),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// A free-text-note -> structured-suggestions assist for the dental chart (see
+  /// `ClinicSystemApiService.extractDentalChartSuggestions`). Never writes anything itself —
+  /// every accepted suggestion goes through the exact same [PatientProvider.updateDentalChart]/
+  /// [PatientProvider.updateSurfaceStatus] calls a manual tap on the chart already makes, so it's
+  /// no less offline-safe than editing the chart by hand. If AI isn't enabled on this server (or
+  /// the request simply can't reach it), extraction fails with a message and nothing else in this
+  /// screen is affected.
+  void _showAiDentalAssistSheet(BuildContext context, Patient patient) {
+    final l10n = context.read<L10nProvider>();
+    final textController = TextEditingController();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => _AiDentalAssistSheetBody(
+        l10n: l10n,
+        textController: textController,
+        onExtract: (text) {
+          final clinicId = patient.clinicId.isEmpty ? 'main_clinic' : patient.clinicId;
+          return ClinicSystemApiService().extractDentalChartSuggestions(clinicId: clinicId, text: text);
+        },
+        onApply: (accepted) {
+          final provider = context.read<PatientProvider>();
+          for (final suggestion in accepted) {
+            final toothId = suggestion['toothId'] as String;
+            final condition = suggestion['condition'] as String;
+            provider.updateDentalChart(patient.id, toothId, condition);
+            final surfaces = (suggestion['surfaces'] as List?)?.cast<String>() ?? const [];
+            for (final surface in surfaces) {
+              provider.updateSurfaceStatus(patient.id, toothId, surface, condition);
+            }
+          }
+          Navigator.pop(sheetContext);
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.translate('ai_assistant_applied'))));
+        },
+      ),
     );
   }
 
@@ -5979,6 +6041,170 @@ class _NewLabOrderSheetState extends State<_NewLabOrderSheet> {
 
      Navigator.pop(context);
      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lab Order Placed: ${groupName ?? "Selected Tests"}')));
+  }
+}
+
+/// Body of the AI dental-chart-assist bottom sheet (see
+/// `_PatientDetailsScreenState._showAiDentalAssistSheet`) — its own [StatefulWidget] rather than a
+/// closure-captured [StatefulBuilder] so `suggestions`/`selected`/`isLoading`/`error` survive
+/// rebuilds as real state instead of being reset by a rebuilding builder function.
+class _AiDentalAssistSheetBody extends StatefulWidget {
+  final L10nProvider l10n;
+  final TextEditingController textController;
+  final Future<List<Map<String, dynamic>>> Function(String text) onExtract;
+  final void Function(List<Map<String, dynamic>> accepted) onApply;
+
+  const _AiDentalAssistSheetBody({
+    required this.l10n,
+    required this.textController,
+    required this.onExtract,
+    required this.onApply,
+  });
+
+  @override
+  State<_AiDentalAssistSheetBody> createState() => _AiDentalAssistSheetBodyState();
+}
+
+class _AiDentalAssistSheetBodyState extends State<_AiDentalAssistSheetBody> {
+  List<Map<String, dynamic>> _suggestions = [];
+  final Set<int> _selected = {};
+  bool _isLoading = false;
+  String? _error;
+
+  Future<void> _extract() async {
+    final text = widget.textController.text.trim();
+    if (text.isEmpty) return;
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+    try {
+      final result = await widget.onExtract(text);
+      if (!mounted) return;
+      setState(() {
+        _suggestions = result;
+        _selected
+          ..clear()
+          ..addAll(List.generate(result.length, (i) => i));
+        _isLoading = false;
+        if (result.isEmpty) _error = widget.l10n.translate('ai_assistant_no_suggestions');
+      });
+    } on ClinicSystemApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = e.statusCode == 503 ? widget.l10n.translate('ai_assistant_unavailable') : e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = widget.l10n.translate('ai_assistant_error');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = widget.l10n;
+    return Container(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.auto_awesome, color: Colors.teal),
+                  const SizedBox(width: 8),
+                  Text(l10n.translate('ai_assistant_title'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: widget.textController,
+                minLines: 2,
+                maxLines: 4,
+                decoration: InputDecoration(
+                  hintText: l10n.translate('ai_assistant_hint'),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: _isLoading ? null : _extract,
+                  style: ElevatedButton.styleFrom(backgroundColor: Colors.teal, minimumSize: const Size.fromHeight(46)),
+                  child: _isLoading
+                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : Text(l10n.translate('ai_assistant_extract'), style: const TextStyle(color: Colors.white)),
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!, style: const TextStyle(color: Colors.red)),
+              ],
+              if (_suggestions.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.35),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: _suggestions.length,
+                    itemBuilder: (context, i) {
+                      final suggestion = _suggestions[i];
+                      final toothId = suggestion['toothId'] as String;
+                      final condition = suggestion['condition'] as String;
+                      final surfaces = (suggestion['surfaces'] as List?)?.cast<String>() ?? const [];
+                      final note = suggestion['note'] as String?;
+                      final subtitleParts = [
+                        if (surfaces.isNotEmpty) '${l10n.translate('ai_assistant_surfaces')}: ${surfaces.join(', ')}',
+                        if (note != null && note.isNotEmpty) note,
+                      ];
+                      return CheckboxListTile(
+                        value: _selected.contains(i),
+                        onChanged: (val) => setState(() {
+                          if (val == true) {
+                            _selected.add(i);
+                          } else {
+                            _selected.remove(i);
+                          }
+                        }),
+                        title: Text('${l10n.translate('ai_assistant_tooth')} $toothId — ${condition.replaceAll('_', ' ')}'),
+                        subtitle: subtitleParts.isEmpty ? null : Text(subtitleParts.join(' • ')),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _selected.isEmpty
+                        ? null
+                        : () => widget.onApply(_selected.map((i) => _suggestions[i]).toList()),
+                    style: ElevatedButton.styleFrom(backgroundColor: Colors.black87, minimumSize: const Size.fromHeight(46)),
+                    child: Text(
+                      l10n.translate('ai_assistant_apply', arguments: {'n': _selected.length}),
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
