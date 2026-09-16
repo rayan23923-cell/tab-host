@@ -13,3 +13,13 @@ data class AiStatusResponse(
 data class DentalChartExtractionRequest(
     val text: String,
 )
+
+@Serializable
+data class AiAskRequest(
+    val question: String,
+)
+
+@Serializable
+data class AiAskResponse(
+    val answer: String,
+)

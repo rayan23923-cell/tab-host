@@ -330,7 +330,7 @@ fun Application.module(
         )
         cosmeticSessionFileRoutes(cosmeticSessionFileService, clinicUsers, jwtService)
         messagingRoutes(messageService, clinicUsers, jwtService)
-        aiRoutes(aiService, clinicUsers, jwtService)
+        aiRoutes(aiService, clinicUsers, jwtService, patientService)
         realtimeRoutes(clinicUsers, jwtService)
     }
 }

@@ -1,7 +1,9 @@
 package com.clinicsystem.api
 
 import com.clinicsystem.ai.MAX_EXTRACTION_TEXT_LENGTH
+import com.clinicsystem.ai.MAX_QUESTION_LENGTH
 import com.clinicsystem.api.TestSupport.installTestApp
+import com.clinicsystem.api.dto.AiAskRequest
 import com.clinicsystem.api.dto.AiStatusResponse
 import com.clinicsystem.api.dto.DentalChartExtractionRequest
 import com.clinicsystem.api.dto.LoginRequest
@@ -153,5 +155,64 @@ class AiRouteTest {
         }
 
         assertEquals(HttpStatusCode.BadRequest, response.status)
+    }
+
+    @Test
+    fun `ask returns 503 when AI is disabled`() = testApplication {
+        installTestApp(dbFile)
+        val token = client.loginAsAdmin()
+        val clinicId = token.user.clinicId
+
+        val response = client.post("/api/v1/clinics/$clinicId/ai/ask") {
+            header(HttpHeaders.Authorization, "Bearer ${token.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(AiAskRequest.serializer(), AiAskRequest("how many patients today?")))
+        }
+
+        assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
+    }
+
+    @Test
+    fun `ask rejects a question over the length limit even when AI is enabled`() = testApplication {
+        // A fake key is enough: the length check runs before AiService ever calls the assistant.
+        installTestApp(dbFile, extraEnv = mapOf("AI_ENABLED" to "true", "ANTHROPIC_API_KEY" to "sk-ant-test"))
+        val token = client.loginAsAdmin()
+        val clinicId = token.user.clinicId
+
+        val response = client.post("/api/v1/clinics/$clinicId/ai/ask") {
+            header(HttpHeaders.Authorization, "Bearer ${token.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(AiAskRequest.serializer(), AiAskRequest("a".repeat(MAX_QUESTION_LENGTH + 1))))
+        }
+
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+    }
+
+    @Test
+    fun `ask requires the ai_assistant permission`() = testApplication {
+        installTestApp(dbFile)
+        val adminToken = client.loginAsAdmin()
+        val clinicId = adminToken.user.clinicId
+
+        client.post("/api/v1/clinics/$clinicId/users") {
+            header(HttpHeaders.Authorization, "Bearer ${adminToken.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody(
+                """{"username":"reception2","email":"reception2@clinic.local","password":"pw123456","defaultRole":"RECEPTION","permissions":["patients"]}""",
+            )
+        }
+        val receptionLogin = client.post("/api/v1/auth/login") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(LoginRequest.serializer(), LoginRequest("reception2@clinic.local", "pw123456")))
+        }
+        val receptionToken = json.decodeFromString(TokenResponse.serializer(), receptionLogin.bodyAsText())
+
+        val response = client.post("/api/v1/clinics/$clinicId/ai/ask") {
+            header(HttpHeaders.Authorization, "Bearer ${receptionToken.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(AiAskRequest.serializer(), AiAskRequest("how many patients today?")))
+        }
+
+        assertEquals(HttpStatusCode.Forbidden, response.status)
     }
 }
