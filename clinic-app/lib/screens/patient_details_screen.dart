@@ -70,6 +70,7 @@ import '../models/ticket_template.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../utils/pdf_utils.dart';
+import '../utils/speech_error_messages.dart';
 import '../services/clinic_system_api_service.dart';
 import '../widgets/collage_editor_screen.dart';
 
@@ -532,16 +533,9 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
             debugPrint('STT Error: $val');
             setState(() => _isListening = false);
             if (mounted) {
-              // Ignore "no match" error as it just means silence/did not understand
-              if (val.errorMsg == 'error_no_match') {
-                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('No speech detected. Please try again.')), // Could add key if needed, skipping for now as not requested
-                );
-              } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Speech recognition error: ${val.errorMsg}')),
-                );
-              }
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(speechErrorMessage(context.read<L10nProvider>(), val.errorMsg))),
+              );
             }
           },
         );
@@ -6096,8 +6090,13 @@ class _AiDentalAssistSheetBodyState extends State<_AiDentalAssistSheetBody> {
             if (mounted) setState(() => _isListening = false);
           }
         },
-        onError: (_) {
+        onError: (error) {
           if (mounted) setState(() => _isListening = false);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(speechErrorMessage(widget.l10n, error.errorMsg))),
+            );
+          }
         },
       );
       if (!available) {

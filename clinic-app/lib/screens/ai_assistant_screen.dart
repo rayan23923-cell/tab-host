@@ -6,6 +6,7 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../providers/l10n_provider.dart';
 import '../providers/permission_provider.dart';
 import '../services/clinic_system_api_service.dart';
+import '../utils/speech_error_messages.dart';
 
 /// One question/answer pair. Mutable so the same instance already inserted into the list can be
 /// updated in place once the server responds, instead of replacing it (which would need tracking
@@ -85,8 +86,13 @@ class _AiAssistantScreenState extends State<AiAssistantScreen> {
             if (hasText) _send();
           }
         },
-        onError: (_) {
+        onError: (error) {
           if (mounted) setState(() => _isListening = false);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(speechErrorMessage(context.read<L10nProvider>(), error.errorMsg))),
+            );
+          }
         },
       );
       if (!available) {
