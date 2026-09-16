@@ -71,6 +71,11 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../utils/pdf_utils.dart';
 import '../services/clinic_system_api_service.dart';
+import '../widgets/collage_editor_screen.dart';
+
+/// Sentinel for the Folio tab's case-label filter chip that groups guided-capture photos with
+/// no case label at all, distinct from `null` (which means "All Photos", no filter).
+const String _kFolioUncategorized = '__folio_uncategorized__';
 
 /// Renders a patient photo/radiograph whether [path] is still only on local device storage or
 /// has been uploaded to clinic-system (see `PatientProvider._uploadToServer`) — the one place
@@ -120,6 +125,12 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
   bool _isControllerInitialized = false;
   int _currentTabCount = 0;
   final Set<String> _selectedForComparison = {};
+
+  // Folio tab state: which case-label chip is active (null = "All Photos", _kFolioUncategorized
+  // groups tagged photos with no case label), and multi-select for building a collage.
+  String? _folioFilter;
+  bool _folioSelectionMode = false;
+  final Set<String> _folioSelected = {};
 
   @override
   void initState() {
@@ -943,14 +954,69 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
 
 
   /// Same photo storage as the Photos tab (`patient.imagePaths`/`uploadImage`) — this tab just
-  /// shows the subset tagged with a guided-capture shot type (`photoTemplateTags`) and is the
-  /// entry point for starting a new tagged session.
+  /// shows the subset tagged with a guided-capture shot type (`photoTemplateTags`), filterable
+  /// by the free-text case label typed once per session (`photoCaseTags`), and is the entry
+  /// point for starting a new tagged session or building a collage from a multi-selection.
   Widget _buildFolioTab(BuildContext context, Patient patient) {
     final l10n = context.watch<L10nProvider>();
-    final tagged = patient.imagePaths.where((path) => patient.photoTemplateTags.containsKey(path)).toList();
+    final allTagged = patient.imagePaths.where((path) => patient.photoTemplateTags.containsKey(path)).toList();
+
+    final caseLabels = <String>[];
+    bool hasUncategorized = false;
+    for (final path in allTagged) {
+      final label = patient.photoCaseTags[path];
+      if (label == null || label.isEmpty) {
+        hasUncategorized = true;
+      } else if (!caseLabels.contains(label)) {
+        caseLabels.add(label);
+      }
+    }
+
+    final tagged = _folioFilter == null
+        ? allTagged
+        : allTagged.where((path) {
+            final label = patient.photoCaseTags[path] ?? '';
+            return _folioFilter == _kFolioUncategorized ? label.isEmpty : label == _folioFilter;
+          }).toList();
 
     return Column(
       children: [
+        if (allTagged.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _folioFilterChip(l10n.translate('all_photos'), allTagged.length, null),
+                        ...caseLabels.map((label) => _folioFilterChip(
+                              label,
+                              allTagged.where((p) => patient.photoCaseTags[p] == label).length,
+                              label,
+                            )),
+                        if (hasUncategorized)
+                          _folioFilterChip(
+                            l10n.translate('uncategorized'),
+                            allTagged.where((p) => (patient.photoCaseTags[p] ?? '').isEmpty).length,
+                            _kFolioUncategorized,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() {
+                    _folioSelectionMode = !_folioSelectionMode;
+                    _folioSelected.clear();
+                  }),
+                  child: Text(l10n.translate(_folioSelectionMode ? 'cancel_selection' : 'select_photos_action')),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: tagged.isEmpty
               ? Center(
@@ -976,14 +1042,32 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                   itemCount: tagged.length,
                   itemBuilder: (context, index) {
                     final path = tagged[index];
+                    final isSelected = _folioSelected.contains(path);
                     return GestureDetector(
-                      onTap: () => _showFullImage(context, path),
+                      onTap: () {
+                        if (_folioSelectionMode) {
+                          setState(() {
+                            if (isSelected) {
+                              _folioSelected.remove(path);
+                            } else {
+                              _folioSelected.add(path);
+                            }
+                          });
+                        } else {
+                          _showFullImage(context, path);
+                        }
+                      },
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: _patientFileImage(path, fit: BoxFit.cover),
+                          Container(
+                            decoration: isSelected
+                                ? BoxDecoration(border: Border.all(color: Colors.teal, width: 3), borderRadius: BorderRadius.circular(8))
+                                : null,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(isSelected ? 4 : 8),
+                              child: _patientFileImage(path, fit: BoxFit.cover),
+                            ),
                           ),
                           Positioned(
                             left: 4,
@@ -1000,6 +1084,8 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                               ),
                             ),
                           ),
+                          if (isSelected)
+                            const Positioned(top: 6, right: 6, child: Icon(Icons.check_circle, color: Colors.teal, size: 22)),
                         ],
                       ),
                     );
@@ -1007,23 +1093,75 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                 ),
         ),
         Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: ElevatedButton.icon(
-            onPressed: context.read<PermissionProvider>().canModifyData ? () => _startGuidedCaptureSession(context) : null,
-            icon: const Icon(Icons.camera_alt, color: Colors.white),
-            label: Text(l10n.translate('start_guided_session'), style: const TextStyle(color: Colors.white)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.black87,
-              minimumSize: const Size.fromHeight(50),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-          ),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: _folioSelectionMode
+              ? ElevatedButton.icon(
+                  onPressed: _folioSelected.length >= 2 ? () => _createCollageFromSelection(context) : null,
+                  icon: const Icon(Icons.auto_awesome_mosaic, color: Colors.white),
+                  label: Text(
+                    '${l10n.translate('create_collage')} (${_folioSelected.length})',
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.teal,
+                    minimumSize: const Size.fromHeight(50),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                )
+              : ElevatedButton.icon(
+                  onPressed: context.read<PermissionProvider>().canModifyData ? () => _startGuidedCaptureSession(context) : null,
+                  icon: const Icon(Icons.camera_alt, color: Colors.white),
+                  label: Text(l10n.translate('start_guided_session'), style: const TextStyle(color: Colors.white)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.black87,
+                    minimumSize: const Size.fromHeight(50),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
         ),
       ],
     );
   }
 
+  Widget _folioFilterChip(String label, int count, String? filterValue) {
+    final isSelected = _folioFilter == filterValue;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8, bottom: 8),
+      child: ChoiceChip(
+        label: Text('$label ($count)'),
+        selected: isSelected,
+        onSelected: (_) => setState(() => _folioFilter = filterValue),
+      ),
+    );
+  }
+
+  Future<String?> _promptCaseLabel(BuildContext context) async {
+    final l10n = context.read<L10nProvider>();
+    final controller = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.translate('case_label_optional')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(hintText: l10n.translate('case_label_hint')),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(l10n.translate('cancel'))),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            child: Text(l10n.translate('continue_button')),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _startGuidedCaptureSession(BuildContext context) async {
+    final caseLabel = await _promptCaseLabel(context);
+    if (caseLabel == null || !context.mounted) return; // dialog cancelled
+
     final showPrompt = await shouldPromptForPhotoTemplates();
     if (!context.mounted) return;
 
@@ -1044,11 +1182,35 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
 
     final provider = context.read<PatientProvider>();
     for (final result in results) {
-      await provider.uploadImage(widget.patientId, result.file, templateTag: result.templateLabel);
+      await provider.uploadImage(
+        widget.patientId,
+        result.file,
+        templateTag: result.templateLabel,
+        caseTag: caseLabel.isEmpty ? null : caseLabel,
+      );
     }
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(context.read<L10nProvider>().translate('guided_session_saved'))),
+      );
+    }
+  }
+
+  Future<void> _createCollageFromSelection(BuildContext context) async {
+    final selectedPaths = _folioSelected.toList();
+    final resultFile = await Navigator.of(context).push<File>(
+      MaterialPageRoute(builder: (_) => CollageEditorScreen(imagePaths: selectedPaths)),
+    );
+    if (resultFile == null || !context.mounted) return;
+
+    await context.read<PatientProvider>().uploadImage(widget.patientId, resultFile, templateTag: 'Collage');
+    if (context.mounted) {
+      setState(() {
+        _folioSelectionMode = false;
+        _folioSelected.clear();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.read<L10nProvider>().translate('collage_saved'))),
       );
     }
   }

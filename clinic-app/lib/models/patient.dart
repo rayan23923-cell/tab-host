@@ -22,6 +22,7 @@ class Patient {
   final Map<String, List<String>> dentalSurfaces; // ToothID -> List of Surfaces (M, D, B, L, O)
   final Map<String, List<String>> radiographTags; // RadiographPath -> List of ToothIDs
   final Map<String, String> photoTemplateTags; // ImagePath -> guided-capture template label (e.g. "Smile Frontal")
+  final Map<String, String> photoCaseTags; // ImagePath -> free-text case/treatment label (e.g. "Invisalign"), set once per capture session
   final Map<String, Map<String, String>> surfaceStatuses; // ToothID -> { Surface -> Status }
   final Map<String, String> toothDoctors; // ToothID -> Doctor Name
   final List<PatientAnamnesis> anamnesis;
@@ -78,6 +79,7 @@ class Patient {
     this.surfaceStatuses = const {},
     this.radiographTags = const {},
     this.photoTemplateTags = const {},
+    this.photoCaseTags = const {},
     this.toothDoctors = const {},
     this.primaryTeeth = const [],
     this.anamnesis = const [],
@@ -130,6 +132,7 @@ class Patient {
     'surfaceStatuses': surfaceStatuses,
     'radiographTags': radiographTags,
     'photoTemplateTags': photoTemplateTags,
+    'photoCaseTags': photoCaseTags,
     'toothDoctors': toothDoctors,
     'primaryTeeth': primaryTeeth,
     'anamnesis': anamnesis.map((a) => a.toJson()).toList(),
@@ -189,6 +192,7 @@ class Patient {
       (k, v) => MapEntry(k, List<String>.from(v)),
     ) ?? {},
     photoTemplateTags: Map<String, String>.from(json['photoTemplateTags'] ?? {}),
+    photoCaseTags: Map<String, String>.from(json['photoCaseTags'] ?? {}),
     toothDoctors: Map<String, String>.from(json['toothDoctors'] ?? {}),
     primaryTeeth: List<String>.from(json['primaryTeeth'] ?? []),
     anamnesis: (json['anamnesis'] as List<dynamic>?)
@@ -246,6 +250,7 @@ class Patient {
     Map<String, Map<String, String>>? surfaceStatuses,
     Map<String, List<String>>? radiographTags,
     Map<String, String>? photoTemplateTags,
+    Map<String, String>? photoCaseTags,
     Map<String, String>? toothDoctors,
     List<String>? primaryTeeth,
     List<PatientAnamnesis>? anamnesis,
@@ -297,6 +302,7 @@ class Patient {
       surfaceStatuses: surfaceStatuses ?? this.surfaceStatuses,
       radiographTags: radiographTags ?? this.radiographTags,
       photoTemplateTags: photoTemplateTags ?? this.photoTemplateTags,
+      photoCaseTags: photoCaseTags ?? this.photoCaseTags,
       toothDoctors: toothDoctors ?? this.toothDoctors,
       primaryTeeth: primaryTeeth ?? this.primaryTeeth,
       anamnesis: anamnesis ?? this.anamnesis,

@@ -596,7 +596,10 @@ class PatientProvider with ChangeNotifier {
       final photoTemplateTags = Map<String, String>.from(patient.photoTemplateTags);
       final tag = photoTemplateTags.remove(localPath);
       if (tag != null) photoTemplateTags[remoteUrl] = tag;
-      updated = patient.copyWith(imagePaths: paths, photoTemplateTags: photoTemplateTags);
+      final photoCaseTags = Map<String, String>.from(patient.photoCaseTags);
+      final caseTag = photoCaseTags.remove(localPath);
+      if (caseTag != null) photoCaseTags[remoteUrl] = caseTag;
+      updated = patient.copyWith(imagePaths: paths, photoTemplateTags: photoTemplateTags, photoCaseTags: photoCaseTags);
     }
     _patients[index] = updated;
     await _syncPatientToApi(updated);
@@ -710,8 +713,10 @@ class PatientProvider with ChangeNotifier {
   }
 
   /// [templateTag] is the guided-capture template this photo was taken for (e.g. "Smile
-  /// Frontal") — see GuidedCaptureCameraScreen. Null for a regular, untagged upload.
-  Future<void> uploadImage(String patientId, File file, {String? templateTag}) async {
+  /// Frontal") — see GuidedCaptureCameraScreen. [caseTag] is the free-text case/treatment label
+  /// the clinician typed once for the whole session (e.g. "Invisalign"), used to group and
+  /// filter the Folio gallery. Both null for a regular, untagged upload.
+  Future<void> uploadImage(String patientId, File file, {String? templateTag, String? caseTag}) async {
     final index = _patients.indexWhere((p) => p.id == patientId);
     if (index != -1) {
       final patient = _patients[index];
@@ -719,7 +724,13 @@ class PatientProvider with ChangeNotifier {
       final paths = List<String>.from(patient.imagePaths)..add(newPath);
       final photoTemplateTags = Map<String, String>.from(patient.photoTemplateTags);
       if (templateTag != null) photoTemplateTags[newPath] = templateTag;
-      final updatedPatient = patient.copyWith(imagePaths: paths, photoTemplateTags: photoTemplateTags);
+      final photoCaseTags = Map<String, String>.from(patient.photoCaseTags);
+      if (caseTag != null && caseTag.isNotEmpty) photoCaseTags[newPath] = caseTag;
+      final updatedPatient = patient.copyWith(
+        imagePaths: paths,
+        photoTemplateTags: photoTemplateTags,
+        photoCaseTags: photoCaseTags,
+      );
       _patients[index] = updatedPatient;
       await _syncPatientToApi(updatedPatient);
       notifyListeners();
