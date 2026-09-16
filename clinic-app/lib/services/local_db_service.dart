@@ -25,7 +25,7 @@ class LocalDbService {
 
     return await openDatabase(
       path,
-      version: 8, // Incremented version for the generic entity_cache table
+      version: 9, // Incremented version for the medical/oral condition catalog tables
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE audio_cache (
@@ -151,6 +151,26 @@ class LocalDbService {
             lastUpdated TEXT,
             isSynced INTEGER DEFAULT 0,
             PRIMARY KEY (entityType, id)
+          )
+        ''');
+        // Condition catalogs (V9) — same shape as xray_types/lab_tests/services above: a
+        // clinic's own rows plus shared 'global' ones (see getMasterData's OR clinicId).
+        await db.execute('''
+          CREATE TABLE medical_conditions (
+            id TEXT PRIMARY KEY,
+            clinicId TEXT,
+            jsonContent TEXT,
+            lastUpdated TEXT,
+            isSynced INTEGER DEFAULT 0
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE oral_conditions (
+            id TEXT PRIMARY KEY,
+            clinicId TEXT,
+            jsonContent TEXT,
+            lastUpdated TEXT,
+            isSynced INTEGER DEFAULT 0
           )
         ''');
       },
@@ -300,6 +320,27 @@ class LocalDbService {
               lastUpdated TEXT,
               isSynced INTEGER DEFAULT 0,
               PRIMARY KEY (entityType, id)
+            )
+          ''');
+        }
+        if (oldVersion < 9) {
+          // Version 9: medical/oral condition catalogs (global defaults + per-clinic additions).
+          await db.execute('''
+            CREATE TABLE medical_conditions (
+              id TEXT PRIMARY KEY,
+              clinicId TEXT,
+              jsonContent TEXT,
+              lastUpdated TEXT,
+              isSynced INTEGER DEFAULT 0
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE oral_conditions (
+              id TEXT PRIMARY KEY,
+              clinicId TEXT,
+              jsonContent TEXT,
+              lastUpdated TEXT,
+              isSynced INTEGER DEFAULT 0
             )
           ''');
         }
@@ -538,6 +579,40 @@ class LocalDbService {
   Future<void> deleteMasterData(String table, String id) async {
     final db = await database;
     await db.delete(table, where: 'id = ?', whereArgs: [id]);
+  }
+
+  /// Ids of [table] rows (a clinic's own, or shared 'global' ones) still waiting to reach the
+  /// server — the master-data counterpart of [getUnsyncedEntityIds].
+  Future<Set<String>> getUnsyncedMasterDataIds(String table, String clinicId) async {
+    final db = await database;
+    final maps = await db.query(
+      table,
+      columns: ['id'],
+      where: '(clinicId = ? OR clinicId = ?) AND isSynced = 0',
+      whereArgs: [clinicId, 'global'],
+    );
+    return maps.map((m) => m['id'] as String).toSet();
+  }
+
+  Future<void> updateMasterDataSyncStatus(String table, String id, bool isSynced) async {
+    final db = await database;
+    await db.update(
+      table,
+      {'isSynced': isSynced ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<bool> isMasterDataEmpty(String table, String clinicId) async {
+    final db = await database;
+    final res = await db.query(
+      table,
+      where: 'clinicId = ? OR clinicId = ?',
+      whereArgs: [clinicId, 'global'],
+      limit: 1,
+    );
+    return res.isEmpty;
   }
 
   // Generic reconciliation for master data as well
