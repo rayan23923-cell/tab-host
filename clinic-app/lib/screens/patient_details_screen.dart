@@ -37,6 +37,9 @@ import '../widgets/tooth_selection_chart.dart';
 import 'prescription_screen.dart';
 import 'image_comparison_screen.dart';
 import 'patient_report_screen.dart';
+import '../models/photo_template.dart';
+import '../widgets/photo_template_settings_sheet.dart';
+import '../widgets/guided_capture_camera_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../providers/queue_provider.dart';
 import '../models/queue_item.dart';
@@ -427,6 +430,13 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         'permission': 'patient_tabs_photos',
         'tab': Tab(icon: const Icon(Icons.photo_library), text: l10n.translate('photos')),
         'view': KeepAliveWrapper(child: _buildPhotosTab(context, patient)),
+      },
+      {
+        // Same permission as the regular Photos tab — a guided way to capture the same kind
+        // of patient photo, not a separate capability of its own.
+        'permission': 'patient_tabs_photos',
+        'tab': Tab(icon: const Icon(Icons.face_retouching_natural_outlined), text: l10n.translate('tab_folio')),
+        'view': KeepAliveWrapper(child: _buildFolioTab(context, patient)),
       },
       {
         'permission': 'patient_tabs_radiographs',
@@ -931,6 +941,117 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
   }
 
 
+
+  /// Same photo storage as the Photos tab (`patient.imagePaths`/`uploadImage`) — this tab just
+  /// shows the subset tagged with a guided-capture shot type (`photoTemplateTags`) and is the
+  /// entry point for starting a new tagged session.
+  Widget _buildFolioTab(BuildContext context, Patient patient) {
+    final l10n = context.watch<L10nProvider>();
+    final tagged = patient.imagePaths.where((path) => patient.photoTemplateTags.containsKey(path)).toList();
+
+    return Column(
+      children: [
+        Expanded(
+          child: tagged.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.face_retouching_natural_outlined, size: 56, color: Colors.grey.shade300),
+                        const SizedBox(height: 12),
+                        Text(l10n.translate('folio_empty_title'), style: TextStyle(color: Colors.grey.shade600)),
+                      ],
+                    ),
+                  ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.all(8),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                  ),
+                  itemCount: tagged.length,
+                  itemBuilder: (context, index) {
+                    final path = tagged[index];
+                    return GestureDetector(
+                      onTap: () => _showFullImage(context, path),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: _patientFileImage(path, fit: BoxFit.cover),
+                          ),
+                          Positioned(
+                            left: 4,
+                            right: 4,
+                            bottom: 4,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(6)),
+                              child: Text(
+                                patient.photoTemplateTags[path] ?? '',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white, fontSize: 10),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: ElevatedButton.icon(
+            onPressed: context.read<PermissionProvider>().canModifyData ? () => _startGuidedCaptureSession(context) : null,
+            icon: const Icon(Icons.camera_alt, color: Colors.white),
+            label: Text(l10n.translate('start_guided_session'), style: const TextStyle(color: Colors.white)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.black87,
+              minimumSize: const Size.fromHeight(50),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _startGuidedCaptureSession(BuildContext context) async {
+    final showPrompt = await shouldPromptForPhotoTemplates();
+    if (!context.mounted) return;
+
+    List<PhotoTemplate> templates;
+    if (showPrompt) {
+      final selected = await PhotoTemplateSettingsSheet.show(context);
+      if (selected == null || !context.mounted) return; // cancelled
+      templates = selected;
+    } else {
+      templates = await loadSavedPhotoTemplateSelection();
+    }
+    if (!context.mounted) return;
+
+    final results = await Navigator.of(context).push<List<GuidedCaptureResult>>(
+      MaterialPageRoute(builder: (_) => GuidedCaptureCameraScreen(templates: templates), fullscreenDialog: true),
+    );
+    if (results == null || results.isEmpty || !context.mounted) return;
+
+    final provider = context.read<PatientProvider>();
+    for (final result in results) {
+      await provider.uploadImage(widget.patientId, result.file, templateTag: result.templateLabel);
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.read<L10nProvider>().translate('guided_session_saved'))),
+      );
+    }
+  }
 
   Widget _buildPhotosTab(BuildContext context, Patient patient) {
     return Column(

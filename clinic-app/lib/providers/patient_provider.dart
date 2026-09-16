@@ -593,7 +593,10 @@ class PatientProvider with ChangeNotifier {
       final paths = List<String>.from(patient.imagePaths);
       final idx = paths.indexOf(localPath);
       if (idx != -1) { paths[idx] = remoteUrl; } else { paths.add(remoteUrl); }
-      updated = patient.copyWith(imagePaths: paths);
+      final photoTemplateTags = Map<String, String>.from(patient.photoTemplateTags);
+      final tag = photoTemplateTags.remove(localPath);
+      if (tag != null) photoTemplateTags[remoteUrl] = tag;
+      updated = patient.copyWith(imagePaths: paths, photoTemplateTags: photoTemplateTags);
     }
     _patients[index] = updated;
     await _syncPatientToApi(updated);
@@ -706,13 +709,17 @@ class PatientProvider with ChangeNotifier {
     }
   }
 
-  Future<void> uploadImage(String patientId, File file) async {
+  /// [templateTag] is the guided-capture template this photo was taken for (e.g. "Smile
+  /// Frontal") — see GuidedCaptureCameraScreen. Null for a regular, untagged upload.
+  Future<void> uploadImage(String patientId, File file, {String? templateTag}) async {
     final index = _patients.indexWhere((p) => p.id == patientId);
     if (index != -1) {
       final patient = _patients[index];
       final newPath = await _saveImageFile(file); // Reusing existing helper
       final paths = List<String>.from(patient.imagePaths)..add(newPath);
-      final updatedPatient = patient.copyWith(imagePaths: paths);
+      final photoTemplateTags = Map<String, String>.from(patient.photoTemplateTags);
+      if (templateTag != null) photoTemplateTags[newPath] = templateTag;
+      final updatedPatient = patient.copyWith(imagePaths: paths, photoTemplateTags: photoTemplateTags);
       _patients[index] = updatedPatient;
       await _syncPatientToApi(updatedPatient);
       notifyListeners();

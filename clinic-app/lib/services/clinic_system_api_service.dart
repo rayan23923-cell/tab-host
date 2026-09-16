@@ -54,6 +54,7 @@ const List<String> kPatientClinicalDataKeys = [
   'dentalSurfaces',
   'surfaceStatuses',
   'radiographTags',
+  'photoTemplateTags',
   'toothDoctors',
   'primaryTeeth',
   'anamnesis',
