@@ -125,6 +125,13 @@ class MessageProvider with ChangeNotifier {
   /// Retries every message queued by a failed [send], oldest first, stopping at the first one
   /// that still fails (still offline, or the server itself is down) rather than reordering the
   /// conversation by skipping ahead.
+  ///
+  /// clinic-system's `POST /messages` has no client-supplied id or idempotency key (see
+  /// `MessagingRoutes.kt` — the server always mints a fresh one), so if a send's *request*
+  /// truly reached the server but its *response* was what got lost (a drop right after the
+  /// server processed it, rather than a plain offline failure), this retry sends the same text
+  /// again and the recipient sees it twice. That's judged the better failure mode: a visible,
+  /// deletable duplicate beats a message the sender believes went out but never did.
   Future<void> flushOutbox() async {
     final user = _currentUser;
     if (user == null || !_api.isLoggedIn) return;
