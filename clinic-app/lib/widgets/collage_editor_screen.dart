@@ -95,20 +95,7 @@ class _CollageEditorScreenState extends State<CollageEditorScreen> {
     final l10n = context.watch<L10nProvider>();
     return Scaffold(
       backgroundColor: Colors.grey.shade100,
-      appBar: AppBar(
-        title: Text(l10n.translate('collage_title')),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: TextButton(
-              onPressed: _isSaving ? null : _save,
-              child: _isSaving
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : Text(l10n.translate('save')),
-            ),
-          ),
-        ],
-      ),
+      appBar: AppBar(title: Text(l10n.translate('collage_title'))),
       body: Column(
         children: [
           Expanded(
@@ -165,6 +152,23 @@ class _CollageEditorScreenState extends State<CollageEditorScreen> {
                     _colorRow(l10n.translate('background_color'), _backgroundColor, (c) => setState(() => _backgroundColor = c)),
                     const SizedBox(height: 8),
                     _colorRow(l10n.translate('border_color'), _borderColor, (c) => setState(() => _borderColor = c)),
+                    const SizedBox(height: 16),
+                    ElevatedButton.icon(
+                      onPressed: _isSaving ? null : _save,
+                      icon: _isSaving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.save, color: Colors.white),
+                      label: Text(l10n.translate('save'), style: const TextStyle(color: Colors.white)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.teal,
+                        minimumSize: const Size.fromHeight(50),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
                   ],
                 ),
               ),
