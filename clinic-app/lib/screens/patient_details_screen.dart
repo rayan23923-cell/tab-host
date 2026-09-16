@@ -76,6 +76,7 @@ import '../widgets/collage_editor_screen.dart';
 /// Sentinel for the Folio tab's case-label filter chip that groups guided-capture photos with
 /// no case label at all, distinct from `null` (which means "All Photos", no filter).
 const String _kFolioUncategorized = '__folio_uncategorized__';
+const String _kFolioCollages = '__folio_collages__';
 
 /// Renders a patient photo/radiograph whether [path] is still only on local device storage or
 /// has been uploaded to clinic-system (see `PatientProvider._uploadToServer`) — the one place
@@ -972,12 +973,16 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
       }
     }
 
+    final collagePaths = allTagged.where((p) => patient.photoTemplateTags[p] == 'Collage').toList();
+
     final tagged = _folioFilter == null
         ? allTagged
-        : allTagged.where((path) {
-            final label = patient.photoCaseTags[path] ?? '';
-            return _folioFilter == _kFolioUncategorized ? label.isEmpty : label == _folioFilter;
-          }).toList();
+        : _folioFilter == _kFolioCollages
+            ? collagePaths
+            : allTagged.where((path) {
+                final label = patient.photoCaseTags[path] ?? '';
+                return _folioFilter == _kFolioUncategorized ? label.isEmpty : label == _folioFilter;
+              }).toList();
 
     return Column(
       children: [
@@ -997,6 +1002,8 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                               allTagged.where((p) => patient.photoCaseTags[p] == label).length,
                               label,
                             )),
+                        if (collagePaths.isNotEmpty)
+                          _folioFilterChip(l10n.translate('collage_title'), collagePaths.length, _kFolioCollages),
                         if (hasUncategorized)
                           _folioFilterChip(
                             l10n.translate('uncategorized'),
@@ -1095,18 +1102,40 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           child: _folioSelectionMode
-              ? ElevatedButton.icon(
-                  onPressed: _folioSelected.length >= 2 ? () => _createCollageFromSelection(context) : null,
-                  icon: const Icon(Icons.auto_awesome_mosaic, color: Colors.white),
-                  label: Text(
-                    '${l10n.translate('create_collage')} (${_folioSelected.length})',
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.teal,
-                    minimumSize: const Size.fromHeight(50),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
+              ? Row(
+                  children: [
+                    if (_folioSelected.length == 2)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ElevatedButton.icon(
+                            onPressed: () => _compareFolioSelection(context),
+                            icon: const Icon(Icons.compare_arrows, color: Colors.white),
+                            label: Text(l10n.translate('compare'), style: const TextStyle(color: Colors.white)),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.black87,
+                              minimumSize: const Size.fromHeight(50),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: _folioSelected.length >= 2 ? () => _createCollageFromSelection(context) : null,
+                        icon: const Icon(Icons.auto_awesome_mosaic, color: Colors.white),
+                        label: Text(
+                          '${l10n.translate('create_collage')} (${_folioSelected.length})',
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.teal,
+                          minimumSize: const Size.fromHeight(50),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                  ],
                 )
               : ElevatedButton.icon(
                   onPressed: context.read<PermissionProvider>().canModifyData ? () => _startGuidedCaptureSession(context) : null,
@@ -1194,6 +1223,14 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         SnackBar(content: Text(context.read<L10nProvider>().translate('guided_session_saved'))),
       );
     }
+  }
+
+  void _compareFolioSelection(BuildContext context) {
+    final list = _folioSelected.toList();
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => ImageComparisonScreen(beforeImagePath: list[0], afterImagePath: list[1])),
+    );
   }
 
   Future<void> _createCollageFromSelection(BuildContext context) async {
