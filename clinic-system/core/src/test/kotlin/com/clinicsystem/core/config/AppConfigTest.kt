@@ -23,6 +23,9 @@ class AppConfigTest {
         assertEquals(10, config.authRateLimitPerMinute)
         assertEquals(1_048_576L, config.maxRequestBodyBytes)
         assertEquals(false, config.isProduction)
+        assertEquals(false, config.aiEnabled)
+        assertEquals(null, config.anthropicApiKey)
+        assertEquals("claude-opus-5", config.aiModel)
     }
 
     @Test
@@ -39,6 +42,9 @@ class AppConfigTest {
             "AUTH_RATE_LIMIT_PER_MINUTE" to "5",
             "MAX_REQUEST_BODY_BYTES" to "2048",
             "ENVIRONMENT" to "production",
+            "AI_ENABLED" to "true",
+            "ANTHROPIC_API_KEY" to "sk-ant-test-key",
+            "AI_MODEL" to "claude-sonnet-5",
         )
 
         val config = AppConfig.load(env = env::get)
@@ -54,6 +60,26 @@ class AppConfigTest {
         assertEquals(5, config.authRateLimitPerMinute)
         assertEquals(2048L, config.maxRequestBodyBytes)
         assertEquals(true, config.isProduction)
+        assertEquals(true, config.aiEnabled)
+        assertEquals("sk-ant-test-key", config.anthropicApiKey)
+        assertEquals("claude-sonnet-5", config.aiModel)
+    }
+
+    @Test
+    fun `treats a blank Anthropic API key as unset`() {
+        val config = AppConfig.load(env = { key -> if (key == "ANTHROPIC_API_KEY") "   " else null })
+
+        assertEquals(null, config.anthropicApiKey)
+    }
+
+    @Test
+    fun `rejects a non-boolean AI_ENABLED value`() {
+        val config = AppConfig.load(env = { key -> if (key == "AI_ENABLED") "not-a-boolean" else null })
+
+        // toBooleanStrictOrNull() returns null for anything but "true"/"false" — falls back to
+        // the safe default rather than a startup failure, since AI is optional, not security-
+        // critical like JWT_SECRET.
+        assertEquals(false, config.aiEnabled)
     }
 
     @Test

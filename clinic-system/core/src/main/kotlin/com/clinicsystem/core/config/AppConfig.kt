@@ -51,6 +51,23 @@ data class AppConfig(
     /** A separate, larger limit than [maxRequestBodyBytes] for multipart file-upload requests
      * specifically — see `configureRequestLimits`. */
     val maxUploadBytes: Long,
+    /**
+     * Master switch for every AI-assisted feature (clinical-note extraction, patient lookup,
+     * ...) — see `:ai`. Off by default: a clinic's server operator opts in explicitly once an
+     * [anthropicApiKey] is provisioned, the same "safe until configured" posture as every other
+     * secret-gated setting here. Independent of [com.clinicsystem.identity.user.ClinicUser]'s own
+     * per-role AI permission — this is the whole-server kill switch; the permission decides which
+     * roles can use it once the server allows it at all.
+     */
+    val aiEnabled: Boolean,
+    /** Never logged, never returned by any endpoint — see `AiRoutes.kt`'s status response, which
+     * reports only whether AI is usable, not this value. Null (the default) means AI can't
+     * actually run even if [aiEnabled] is true; see [com.clinicsystem.ai.AiService.isAvailable]. */
+    val anthropicApiKey: String?,
+    /** Model id used for every AI-assisted call — see the Claude API model table for current
+     * ids. Deliberately overridable (not hardcoded) so a deployment can trade cost for capability
+     * without a code change. */
+    val aiModel: String,
 ) {
     val isProduction: Boolean get() = environment != "development"
 
@@ -105,6 +122,9 @@ data class AppConfig(
                 maxRequestBodyBytes = maxBodyBytes,
                 uploadsPath = env("UPLOADS_PATH") ?: DEFAULT_UPLOADS_PATH,
                 maxUploadBytes = maxUploadBytes,
+                aiEnabled = env("AI_ENABLED")?.toBooleanStrictOrNull() ?: false,
+                anthropicApiKey = env("ANTHROPIC_API_KEY")?.takeIf { it.isNotBlank() },
+                aiModel = env("AI_MODEL") ?: DEFAULT_AI_MODEL,
             )
         }
 
@@ -124,6 +144,7 @@ data class AppConfig(
         private const val DEFAULT_MAX_REQUEST_BODY_BYTES = 1_048_576L // 1 MiB
         private const val DEFAULT_UPLOADS_PATH = "./data/uploads"
         private const val DEFAULT_MAX_UPLOAD_BYTES = 15_728_640L // 15 MiB
+        private const val DEFAULT_AI_MODEL = "claude-opus-5"
 
         // Placeholders only: every non-development deployment (ENVIRONMENT != "development")
         // MUST set these explicitly — see AppConfig.isProduction and its startup check in :api.

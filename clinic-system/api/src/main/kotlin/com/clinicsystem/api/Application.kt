@@ -1,5 +1,6 @@
 package com.clinicsystem.api
 
+import com.clinicsystem.ai.AiService
 import com.clinicsystem.api.plugins.AUTH_RATE_LIMIT
 import com.clinicsystem.api.plugins.configureCallLogging
 import com.clinicsystem.api.plugins.configureConnectedClientsTracking
@@ -8,6 +9,7 @@ import com.clinicsystem.api.plugins.configureRateLimiting
 import com.clinicsystem.api.plugins.configureRequestLimits
 import com.clinicsystem.api.plugins.configureSerialization
 import com.clinicsystem.api.plugins.configureWebSockets
+import com.clinicsystem.api.routes.aiRoutes
 import com.clinicsystem.api.routes.apiV1Routes
 import com.clinicsystem.api.routes.messagingRoutes
 import com.clinicsystem.api.routes.realtimeRoutes
@@ -277,6 +279,7 @@ fun Application.module(
     val userProfileImageService = UserProfileImageService(clinicUsers, UserProfileImageStorage(java.io.File(config.uploadsPath)))
     val appointmentService = AppointmentService(ExposedAppointmentRepository(database))
     val messageService = MessageService(ExposedMessageRepository(database))
+    val aiService = AiService(config)
 
     configureSerialization()
     configureErrorHandling()
@@ -327,6 +330,7 @@ fun Application.module(
         )
         cosmeticSessionFileRoutes(cosmeticSessionFileService, clinicUsers, jwtService)
         messagingRoutes(messageService, clinicUsers, jwtService)
+        aiRoutes(aiService, clinicUsers, jwtService)
         realtimeRoutes(clinicUsers, jwtService)
     }
 }
