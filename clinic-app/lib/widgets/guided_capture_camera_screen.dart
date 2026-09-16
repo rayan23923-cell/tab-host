@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 import '../models/photo_template.dart';
 import '../providers/l10n_provider.dart';
@@ -184,12 +185,7 @@ class _GuidedCaptureCameraScreenState extends State<GuidedCaptureCameraScreen> w
                           : const Center(child: CircularProgressIndicator(color: Colors.white)),
                     ),
                     if (_showGrid) const IgnorePointer(child: CustomPaint(painter: _GridPainter(), size: Size.infinite)),
-                    IgnorePointer(
-                      child: CustomPaint(
-                        painter: _GuideOverlayPainter(_currentTemplate.guide),
-                        size: Size.infinite,
-                      ),
-                    ),
+                    _buildGuideOverlay(_currentTemplate),
                     Positioned(
                       bottom: 12,
                       left: 0,
@@ -216,6 +212,33 @@ class _GuidedCaptureCameraScreenState extends State<GuidedCaptureCameraScreen> w
               _buildToolsRow(),
               _buildBottomNav(),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The reference-photo SVG guide for [template], white so it reads against any live camera
+  /// background, sized to the artwork's own aspect ratio rather than stretched to fill the
+  /// preview. Freestyle (assetPath null) shows nothing.
+  Widget _buildGuideOverlay(PhotoTemplate template) {
+    final assetPath = template.assetPath;
+    if (assetPath == null) return const SizedBox.shrink();
+    final svg = SvgPicture.asset(
+      assetPath,
+      colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+      fit: BoxFit.contain,
+    );
+    return IgnorePointer(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: AspectRatio(
+            aspectRatio: template.aspectRatio,
+            child: Opacity(
+              opacity: 0.85,
+              child: template.flipVertical ? Transform.scale(scaleY: -1, child: svg) : svg,
+            ),
           ),
         ),
       ),
@@ -350,41 +373,3 @@ class _GridPainter extends CustomPainter {
   bool shouldRepaint(covariant _GridPainter oldDelegate) => false;
 }
 
-/// Generic positioning guide for the current shot — an oval for face/portrait poses, a
-/// rounded frame for intraoral/occlusal poses, nothing for Freestyle. Deliberately simple
-/// rather than exact per-pose artwork (13 real illustrations would be a separate asset effort).
-class _GuideOverlayPainter extends CustomPainter {
-  final PhotoTemplateGuide guide;
-  const _GuideOverlayPainter(this.guide);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (guide == PhotoTemplateGuide.none) return;
-    final paint = Paint()
-      ..color = Colors.white.withOpacity(0.85)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5;
-
-    if (guide == PhotoTemplateGuide.face) {
-      final center = Offset(size.width / 2, size.height * 0.4);
-      final ovalRect = Rect.fromCenter(center: center, width: size.width * 0.55, height: size.height * 0.4);
-      canvas.drawOval(ovalRect, paint);
-      final path = Path()
-        ..moveTo(center.dx - ovalRect.width * 0.5, size.height * 0.78)
-        ..quadraticBezierTo(center.dx, size.height * 0.62, center.dx + ovalRect.width * 0.5, size.height * 0.78);
-      canvas.drawPath(path, paint);
-    } else if (guide == PhotoTemplateGuide.teeth) {
-      final rect = Rect.fromCenter(center: Offset(size.width / 2, size.height * 0.45), width: size.width * 0.72, height: size.height * 0.2);
-      final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(28));
-      canvas.drawRRect(rrect, paint);
-      canvas.drawLine(
-        Offset(rect.center.dx, rect.top + 6),
-        Offset(rect.center.dx, rect.bottom - 6),
-        paint..strokeWidth = 1.5,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _GuideOverlayPainter oldDelegate) => oldDelegate.guide != guide;
-}
