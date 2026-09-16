@@ -1764,4 +1764,38 @@ class ClinicSystemApiService {
     await _loadTokens();
     return _accessToken;
   }
+
+  // --- AI assistant (optional, server-gated — see clinic-system's AiService) ---
+
+  /// Whether this account may currently use AI features: the server operator has AI turned on
+  /// *and* this account holds the `ai_assistant` permission. Callers should treat any failure
+  /// here (offline, server too old to have this route, ...) the same as `false` — the AI entry
+  /// points are additive UI, never something the rest of the app waits on.
+  Future<bool> getAiStatus(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/ai/status'), headers: _authHeaders);
+      final body = _decode(response) as Map<String, dynamic>;
+      return body['enabled'] == true;
+    });
+  }
+
+  /// Sends a doctor's free-text note (e.g. "upper right molar has occlusal caries") to Claude and
+  /// gets back structured suggestions shaped like [Patient.dentalChart]/[Patient.dentalSurfaces]
+  /// entries — one map per tooth, with `toothId`/`condition`/`surfaces`/`note` keys. Nothing is
+  /// saved server-side; the caller applies an accepted suggestion through the normal
+  /// [PatientProvider] update path, same as a manually-typed entry.
+  ///
+  /// Throws [ClinicSystemApiException] with code `AI_UNAVAILABLE` (503) if AI isn't enabled, or
+  /// `TEXT_TOO_LONG` (400) if [text] is longer than the server's limit.
+  Future<List<Map<String, dynamic>>> extractDentalChartSuggestions({required String clinicId, required String text}) {
+    return _authorized(() async {
+      final response = await http.post(
+        _uri('/api/v1/clinics/$clinicId/ai/dental-chart/extract'),
+        headers: _authHeaders,
+        body: jsonEncode({'text': text}),
+      );
+      final body = _decode(response) as Map<String, dynamic>;
+      return (body['suggestions'] as List).cast<Map<String, dynamic>>();
+    });
+  }
 }

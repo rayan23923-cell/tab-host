@@ -229,6 +229,14 @@ const List<PermissionGroup> kPermissionGroups = [
     label: 'Archived Patients',
     icon: Icons.archive_outlined,
   ),
+  PermissionGroup(
+    // Must match clinic-system's PERMISSION_AI constant (see AiRoutes.kt) — the server checks
+    // this exact string, independently of whether AI is turned on at all for the server
+    // (see AiService.isAvailable, exposed via the /ai/status endpoint the client checks first).
+    id: 'ai_assistant',
+    label: 'AI Assistant',
+    icon: Icons.auto_awesome,
+  ),
 
   PermissionGroup(
     id: 'clinic_info',
