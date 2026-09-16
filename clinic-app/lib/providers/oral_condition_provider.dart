@@ -1,14 +1,18 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import '../models/clinic_user.dart';
 import '../models/oral_condition.dart';
 import '../models/remote_command.dart';
 import '../services/remote_sync_service.dart';
 import '../services/clinic_system_api_service.dart';
+import '../services/local_db_service.dart';
 import 'dart:async';
 
 class OralConditionProvider with ChangeNotifier {
+  static const String _table = 'oral_conditions';
+
   List<OralCondition> _conditions = [];
   bool _isLoading = false;
   bool _hasMore = true;
@@ -20,20 +24,26 @@ class OralConditionProvider with ChangeNotifier {
 
   final RemoteSyncService _remoteService = RemoteSyncService();
   final ClinicSystemApiService _api = ClinicSystemApiService();
+  final LocalDbService _localDb = LocalDbService();
   StreamSubscription? _remoteSub;
   StreamSubscription? _cloudSub;
+  StreamSubscription? _connectivitySub;
+
+  /// Ids of conditions saved locally that haven't reached clinic-system yet — see the same field
+  /// on `NoteProvider` for the full rationale.
+  Set<String> _pendingSyncIds = {};
 
   OralConditionProvider() {
     _loadConditions();
     _initRemoteListener();
+    _initConnectivityListener();
     // Cloud listener init moved to updateCurrentUser to ensure filter is applied
   }
 
   void updateCurrentUser(ClinicUser? user) {
     if (_currentUser?.id != user?.id || _currentUser?.clinicId != user?.clinicId) {
       _currentUser = user;
-      _conditions.clear();
-      _hasMore = true;
+      _loadConditions();
       _initCloudListener(); // Re-init with filter
       fetchInitialConditions();
     }
@@ -44,8 +54,21 @@ class OralConditionProvider with ChangeNotifier {
       if (command.type == RemoteCommandType.syncOralConditions) {
         final List<dynamic> data = command.data['conditions'];
         _conditions = data.map((item) => OralCondition.fromJson(item)).toList();
-        _saveConditions();
+        for (final c in _conditions) {
+          _localDb.saveMasterData(_table, c.toJson(), isSynced: true);
+        }
         notifyListeners();
+      }
+    });
+  }
+
+  /// Same pattern as `PatientProvider._initConnectivityListener` — flush anything that couldn't
+  /// reach clinic-system the moment the network comes back.
+  void _initConnectivityListener() {
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
+      final hasConnection = results.any((r) => r != ConnectivityResult.none);
+      if (hasConnection) {
+        syncPendingConditions();
       }
     });
   }
@@ -74,6 +97,9 @@ class OralConditionProvider with ChangeNotifier {
     await _fetchConditions();
   }
 
+  /// Merges the server's list into [_conditions] rather than replacing it outright — a condition
+  /// with a pending local change (in [_pendingSyncIds]) is left alone so a routine refresh can't
+  /// clobber an offline edit before it's had a chance to push (see [_reconcileWithServer]).
   Future<void> _fetchConditions() async {
     try {
       final clinicId = _currentUser?.clinicId ?? 'main_clinic';
@@ -82,9 +108,18 @@ class OralConditionProvider with ChangeNotifier {
         return;
       }
       final raw = await _api.listOralConditions(clinicId);
-      _conditions = raw.map((item) => OralCondition.fromJson(ClinicSystemApiService.oralConditionResponseToJson(item))).toList();
+      final fetched = raw.map((item) => OralCondition.fromJson(ClinicSystemApiService.oralConditionResponseToJson(item))).toList();
+      for (final c in fetched) {
+        if (_pendingSyncIds.contains(c.id)) continue;
+        final index = _conditions.indexWhere((existing) => existing.id == c.id);
+        if (index == -1) {
+          _conditions.add(c);
+        } else {
+          _conditions[index] = c;
+        }
+        await _localDb.saveMasterData(_table, c.toJson(), isSynced: true);
+      }
       _hasMore = false;
-      await _saveConditions();
     } catch (e) {
       debugPrint('Error fetching oral conditions: $e');
       _hasMore = false;
@@ -94,15 +129,22 @@ class OralConditionProvider with ChangeNotifier {
     }
   }
 
-  Future<String> syncWithCloudBidirectional() async {
+  /// Pulls clinic-system's condition list and pushes any local condition it's missing or out of
+  /// date on. Shared by the manual "sync now" action ([syncWithCloudBidirectional], which shows a
+  /// loading state) and the quiet automatic retry ([syncPendingConditions], which doesn't).
+  Future<String> _reconcileWithServer({required bool showLoading}) async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic') {
+    // Safety check: don't push/pull if we're in an uninitialized or default state.
+    final canSync = clinicId != null && clinicId != 'main_clinic';
+    if (!canSync) {
       debugPrint('OralConditionProvider: Skipping Cloud Sync (Clinic not ready)');
       return 'Sync Skipped: Clinic Not Ready';
     }
 
-    _isLoading = true;
-    notifyListeners();
+    if (showLoading) {
+      _isLoading = true;
+      notifyListeners();
+    }
     int pulled = 0;
     int pushed = 0;
 
@@ -111,49 +153,66 @@ class OralConditionProvider with ChangeNotifier {
       final Set<String> serverIds = {};
 
       for (var item in raw) {
-         final serverCondition = OralCondition.fromJson(ClinicSystemApiService.oralConditionResponseToJson(item));
-         serverIds.add(serverCondition.id);
+        final serverCondition = OralCondition.fromJson(ClinicSystemApiService.oralConditionResponseToJson(item));
+        serverIds.add(serverCondition.id);
+        if (_pendingSyncIds.contains(serverCondition.id)) continue;
 
-         final index = _conditions.indexWhere((c) => c.id == serverCondition.id);
-         if (index == -1) {
-           _conditions.add(serverCondition);
-           pulled++;
-         } else {
-           _conditions[index] = serverCondition;
-         }
-      }
-
-      await _saveConditions();
-
-      // Safety check: Don't push data if we are in an uninitialized or default state
-      final canPush = _currentUser != null && _currentUser!.clinicId != 'main_clinic';
-
-      if (canPush) {
-        for (var c in _conditions) {
-          if (!serverIds.contains(c.id)) {
-            final condToSync = c.clinicId.isEmpty ? c.copyWith(clinicId: clinicId) : c;
-            try {
-              await _api.createOralCondition(clinicId: clinicId, conditionJson: condToSync.toJson());
-              pushed++;
-            } catch (e) {
-              debugPrint('OralConditionProvider: push failed for ${c.id}: $e');
-            }
-          }
+        final index = _conditions.indexWhere((c) => c.id == serverCondition.id);
+        if (index == -1) {
+          _conditions.add(serverCondition);
+          pulled++;
+        } else {
+          _conditions[index] = serverCondition;
         }
-      } else {
-        debugPrint('OralConditionProvider: Skipping push sync (User/Clinic not ready or default)');
+        await _localDb.saveMasterData(_table, serverCondition.toJson(), isSynced: true);
       }
 
+      for (final id in _pendingSyncIds.toList()) {
+        final index = _conditions.indexWhere((c) => c.id == id);
+        if (index == -1) continue;
+        final condition = _conditions[index];
+        final condToSync = condition.clinicId.isEmpty ? condition.copyWith(clinicId: clinicId) : condition;
+        try {
+          if (serverIds.contains(id)) {
+            await _api.updateOralCondition(clinicId: clinicId, conditionId: id, conditionJson: condToSync.toJson());
+          } else {
+            await _api.createOralCondition(clinicId: clinicId, conditionJson: condToSync.toJson());
+          }
+          await _markSynced(id);
+          pushed++;
+        } catch (e) {
+          debugPrint('OralConditionProvider: push failed for $id: $e');
+        }
+      }
     } catch (e) {
       debugPrint('Bidirectional Cloud Sync Error (Oral): $e');
-      _isLoading = false;
-      notifyListeners();
+      if (showLoading) {
+        _isLoading = false;
+        notifyListeners();
+      }
       return 'Sync Error: $e';
     }
 
-    _isLoading = false;
+    if (showLoading) {
+      _isLoading = false;
+    }
     notifyListeners();
     return 'Conditions Synced: pulled $pulled, pushed $pushed';
+  }
+
+  Future<String> syncWithCloudBidirectional() => _reconcileWithServer(showLoading: true);
+
+  /// Quiet counterpart of [syncWithCloudBidirectional] fired automatically when connectivity
+  /// returns — a no-op unless there's actually something pending.
+  Future<void> syncPendingConditions() async {
+    if (_pendingSyncIds.isEmpty) return;
+    debugPrint('OralConditionProvider: connectivity restored, retrying ${_pendingSyncIds.length} unsynced item(s)...');
+    await _reconcileWithServer(showLoading: false);
+  }
+
+  Future<void> _markSynced(String id) async {
+    _pendingSyncIds.remove(id);
+    await _localDb.updateMasterDataSyncStatus(_table, id, true);
   }
 
   void syncConditionsRemote() {
@@ -169,15 +228,28 @@ class OralConditionProvider with ChangeNotifier {
   }
 
   Future<void> _loadConditions() async {
-    final prefs = await SharedPreferences.getInstance();
-    final String? data = prefs.getString('oral_conditions_catalog');
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _migrateLegacyPrefsIfNeeded(clinicId);
+      final localData = await _localDb.getMasterData(_table, clinicId);
+      if (localData.isNotEmpty) {
+        _conditions = localData.map((item) => OralCondition.fromJson(item)).toList();
+      } else {
+        _conditions = _defaultConditions();
+        for (final c in _conditions) {
+          await _localDb.saveMasterData(_table, c.toJson(), isSynced: false);
+        }
+      }
+      _pendingSyncIds = await _localDb.getUnsyncedMasterDataIds(_table, clinicId);
+    } catch (e) {
+      debugPrint('Error loading oral conditions: $e');
+      _conditions = [];
+    }
+    _isLoading = false;
+    notifyListeners();
+  }
 
-    if (data != null) {
-      final List<dynamic> decoded = jsonDecode(data);
-      _conditions = decoded.map((item) => OralCondition.fromJson(item)).toList();
-    } else {
-      // Load initial defaults for mouth diseases
-      _conditions = [
+  List<OralCondition> _defaultConditions() => [
         OralCondition(id: 'o1', name: 'Gingivitis', category: 'Gum'),
         OralCondition(id: 'o2', name: 'Periodontitis', category: 'Gum'),
         OralCondition(id: 'o3', name: 'Caries', category: 'Teeth'),
@@ -189,25 +261,38 @@ class OralConditionProvider with ChangeNotifier {
         OralCondition(id: 'o9', name: 'Xerostomia', category: 'Salivary'),
         OralCondition(id: 'o10', name: 'Bruxism', category: 'Functional'),
       ];
-      await _saveConditions();
-    }
-    _isLoading = false;
-    notifyListeners();
-  }
 
-  Future<void> _saveConditions() async {
+  /// One-time import of the old flat (un-scoped) `SharedPreferences` blob into [_table],
+  /// preserving each item's own `clinicId` — see the identical note on
+  /// `MedicalConditionProvider._migrateLegacyPrefsIfNeeded`.
+  Future<void> _migrateLegacyPrefsIfNeeded(String clinicId) async {
+    if (!await _localDb.isMasterDataEmpty(_table, clinicId)) return;
     final prefs = await SharedPreferences.getInstance();
-    final String encoded = jsonEncode(_conditions.map((c) => c.toJson()).toList());
-    await prefs.setString('oral_conditions_catalog', encoded);
+    final data = prefs.getString('oral_conditions_catalog');
+    if (data == null) return;
+    try {
+      final List<dynamic> jsonList = jsonDecode(data);
+      for (final e in jsonList) {
+        await _localDb.saveMasterData(_table, Map<String, dynamic>.from(e as Map), isSynced: true);
+      }
+      await prefs.remove('oral_conditions_catalog');
+      debugPrint('OralConditionProvider: migrated ${jsonList.length} legacy condition(s) from SharedPreferences');
+    } catch (e) {
+      debugPrint('OralConditionProvider: legacy migration failed: $e');
+    }
   }
 
   Future<void> addCondition(OralCondition condition) async {
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     final conditionWithClinic = condition.copyWith(clinicId: clinicId);
     _conditions.add(conditionWithClinic);
-    await _saveConditions();
+    _pendingSyncIds.add(conditionWithClinic.id);
+    await _localDb.saveMasterData(_table, conditionWithClinic.toJson(), isSynced: false);
+    notifyListeners();
+
     try {
       await _api.createOralCondition(clinicId: clinicId, conditionJson: conditionWithClinic.toJson());
+      await _markSynced(conditionWithClinic.id);
     } catch (e) {
       debugPrint('OralConditionProvider: create failed for ${condition.id}: $e');
     }
@@ -217,23 +302,30 @@ class OralConditionProvider with ChangeNotifier {
 
   Future<void> updateCondition(OralCondition updated) async {
     final index = _conditions.indexWhere((c) => c.id == updated.id);
-    if (index != -1) {
-      _conditions[index] = updated;
-      await _saveConditions();
-      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-      try {
-        await _api.updateOralCondition(clinicId: clinicId, conditionId: updated.id, conditionJson: updated.toJson());
-      } catch (e) {
-        debugPrint('OralConditionProvider: update failed for ${updated.id}: $e');
-      }
-      syncConditionsRemote();
-      notifyListeners();
+    if (index == -1) return;
+
+    _conditions[index] = updated;
+    _pendingSyncIds.add(updated.id);
+    await _localDb.saveMasterData(_table, updated.toJson(), isSynced: false);
+    notifyListeners();
+
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _api.updateOralCondition(clinicId: clinicId, conditionId: updated.id, conditionJson: updated.toJson());
+      await _markSynced(updated.id);
+    } catch (e) {
+      debugPrint('OralConditionProvider: update failed for ${updated.id}: $e');
     }
+    syncConditionsRemote();
+    notifyListeners();
   }
 
   Future<void> deleteCondition(String id) async {
     _conditions.removeWhere((c) => c.id == id);
-    await _saveConditions();
+    _pendingSyncIds.remove(id);
+    await _localDb.deleteMasterData(_table, id);
+    notifyListeners();
+
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     try {
       await _api.deleteOralCondition(clinicId: clinicId, conditionId: id);
@@ -256,6 +348,7 @@ class OralConditionProvider with ChangeNotifier {
   void dispose() {
     _remoteSub?.cancel();
     _cloudSub?.cancel();
+    _connectivitySub?.cancel();
     super.dispose();
   }
 }
