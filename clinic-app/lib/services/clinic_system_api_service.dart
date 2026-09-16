@@ -1798,4 +1798,24 @@ class ClinicSystemApiService {
       return (body['suggestions'] as List).cast<Map<String, dynamic>>();
     });
   }
+
+  /// General "ask about anything in the system" assistant (see clinic-system's `AiRoutes.kt` ->
+  /// `/ai/ask`). The server scopes which of this account's own data the answer can draw on to
+  /// this exact caller's own permissions — there's nothing to configure client-side for that, a
+  /// doctor without `cost` access simply gets an assistant that can't answer finance questions,
+  /// same as they can't open the Finance screen itself.
+  ///
+  /// Throws [ClinicSystemApiException] with code `AI_UNAVAILABLE` (503) if AI isn't enabled, or
+  /// `TEXT_TOO_LONG` (400) if [question] is longer than the server's limit.
+  Future<String> askAssistant({required String clinicId, required String question}) {
+    return _authorized(() async {
+      final response = await http.post(
+        _uri('/api/v1/clinics/$clinicId/ai/ask'),
+        headers: _authHeaders,
+        body: jsonEncode({'question': question}),
+      );
+      final body = _decode(response) as Map<String, dynamic>;
+      return body['answer'] as String? ?? '';
+    });
+  }
 }

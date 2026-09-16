@@ -50,6 +50,7 @@ import 'screens/todo_list_screen.dart';
 import 'screens/inventory_todo_screen.dart';
 import 'screens/notes_screen.dart';
 import 'screens/messages_screen.dart';
+import 'screens/ai_assistant_screen.dart';
 import 'providers/message_provider.dart';
 import 'screens/settings_screen.dart';
 import 'providers/permission_provider.dart';
@@ -508,6 +509,7 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
         '/todo': (context) => const ToDoListScreen(),
         '/notes': (context) => const NotesScreen(),
         '/messages': (context) => const MessagesScreen(),
+        '/ai_assistant': (context) => const AiAssistantScreen(),
         '/settings': (context) => const SettingsScreen(),
         '/expenses': (context) => const ExpensesScreen(),
         '/logs': (context) => const LogsScreen(),

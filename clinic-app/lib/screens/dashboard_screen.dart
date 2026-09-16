@@ -803,6 +803,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       if (permissions.currentUser?.defaultRole == UserRole.doctor)
         _actionData(l10n.translate('doctor_dashboard'), Icons.dashboard_customize, Colors.indigo.shade600, () => Navigator.pushNamed(context, '/doctor_dashboard')),
+      if (permissions.canAccess('ai_assistant'))
+        _actionData(l10n.translate('ai_assistant_button'), Icons.auto_awesome, Colors.deepPurple.shade400, () => Navigator.pushNamed(context, '/ai_assistant')),
     ];
 
      return Column(
