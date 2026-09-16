@@ -1,18 +1,40 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import '../models/clinic_user.dart';
 import '../models/cosmetic_service.dart';
 import '../services/clinic_system_api_service.dart';
+import '../services/local_db_service.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import '../models/cosmetic_catalog_service.dart';
 
 class CosmeticProvider with ChangeNotifier {
+  static const String _sessionsType = 'cosmetic_sessions';
+  static const String _packagesType = 'cosmetic_packages';
+  static const String _catalogType = 'cosmetic_catalog_services';
+
   final List<CosmeticSession> _sessions = [];
   final List<CosmeticPackage> _packages = [];
   final List<CosmeticCatalogService> _catalogServices = [];
   final ClinicSystemApiService _api = ClinicSystemApiService();
+  final LocalDbService _localDb = LocalDbService();
   ClinicUser? _currentUser;
+  StreamSubscription? _connectivitySub;
+
+  /// Ids of sessions/packages/catalog services saved locally that haven't reached clinic-system
+  /// yet — see the same field on `NoteProvider` for the full rationale. Previously every mutation
+  /// here was a fire-and-forget `.catchError` with no record of what failed, so a create/update
+  /// made while offline was gone for good unless the next `loadData()` happened to refetch it.
+  final Set<String> _pendingSessionIds = {};
+  final Set<String> _pendingPackageIds = {};
+  final Set<String> _pendingCatalogIds = {};
+
+  /// Settings (exchange rate, laser machines, brand lists, per-patient laser defaults) are one
+  /// blob per clinic rather than a list of records, so they get a single dirty flag instead of a
+  /// pending-id set.
+  bool _settingsDirty = false;
 
   void updateCurrentUser(ClinicUser? user) {
     if (_currentUser?.id != user?.id || _currentUser?.clinicId != user?.clinicId) {
@@ -23,6 +45,7 @@ class CosmeticProvider with ChangeNotifier {
 
       final clinicId = _currentUser?.clinicId;
       if (clinicId != null && clinicId != 'main_clinic') {
+         _loadLocalCosmeticData(clinicId);
          loadData();
       } else {
          debugPrint('CosmeticProvider: Skipping sync until valid clinic is established');
@@ -32,6 +55,181 @@ class CosmeticProvider with ChangeNotifier {
 
   CosmeticProvider() {
     // loadData init moved to updateCurrentUser to ensure filter is applied
+    _initConnectivityListener();
+  }
+
+  /// Same pattern as `PatientProvider._initConnectivityListener` — flush anything that couldn't
+  /// reach clinic-system the moment the network comes back.
+  void _initConnectivityListener() {
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
+      final hasConnection = results.any((r) => r != ConnectivityResult.none);
+      if (hasConnection) {
+        syncPendingCosmeticData();
+      }
+    });
+  }
+
+  /// Populates the in-memory lists from the local cache immediately (before/without the network
+  /// calls in [loadData]) so the Cosmetic tab isn't empty while offline or before the first
+  /// server round-trip completes.
+  Future<void> _loadLocalCosmeticData(String clinicId) async {
+    try {
+      final sessions = await _localDb.getEntities(_sessionsType, clinicId);
+      _sessions
+        ..clear()
+        ..addAll(sessions.map(CosmeticSession.fromJson));
+      final packages = await _localDb.getEntities(_packagesType, clinicId);
+      _packages
+        ..clear()
+        ..addAll(packages.map(CosmeticPackage.fromJson));
+      final catalog = await _localDb.getEntities(_catalogType, clinicId);
+      _catalogServices
+        ..clear()
+        ..addAll(catalog.map(CosmeticCatalogService.fromJson));
+
+      _pendingSessionIds
+        ..clear()
+        ..addAll(await _localDb.getUnsyncedEntityIds(_sessionsType, clinicId));
+      _pendingPackageIds
+        ..clear()
+        ..addAll(await _localDb.getUnsyncedEntityIds(_packagesType, clinicId));
+      _pendingCatalogIds
+        ..clear()
+        ..addAll(await _localDb.getUnsyncedEntityIds(_catalogType, clinicId));
+
+      notifyListeners();
+    } catch (e) {
+      debugPrint('CosmeticProvider: error loading local cache: $e');
+    }
+  }
+
+  /// Retries every session/package/catalog-service create or update that failed earlier, plus a
+  /// dirty settings blob, once connectivity (or the Cosmetic tab) comes back. A no-op unless
+  /// there's actually something pending.
+  Future<void> syncPendingCosmeticData() async {
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    if (_pendingSessionIds.isEmpty && _pendingPackageIds.isEmpty && _pendingCatalogIds.isEmpty && !_settingsDirty) {
+      return;
+    }
+
+    debugPrint('CosmeticProvider: connectivity restored, retrying pending cosmetic data...');
+    await _retryPendingSessions(clinicId);
+    await _retryPendingPackages(clinicId);
+    await _retryPendingCatalogServices(clinicId);
+    if (_settingsDirty) await _syncSettings();
+    notifyListeners();
+  }
+
+  Future<void> _retryPendingSessions(String clinicId) async {
+    if (_pendingSessionIds.isEmpty) return;
+    Set<String> serverIds;
+    try {
+      final raw = await _api.listCosmeticSessions(clinicId);
+      serverIds = raw.map((d) => ClinicSystemApiService.cosmeticSessionResponseToJson(d)['id'] as String).toSet();
+    } catch (e) {
+      debugPrint('CosmeticProvider: could not check server sessions for retry: $e');
+      return;
+    }
+    for (final id in _pendingSessionIds.toList()) {
+      final session = _sessions.cast<CosmeticSession?>().firstWhere((s) => s?.id == id, orElse: () => null);
+      if (session == null) {
+        _pendingSessionIds.remove(id);
+        continue;
+      }
+      await _pushSession(session, isCreate: !serverIds.contains(id));
+    }
+  }
+
+  Future<void> _retryPendingPackages(String clinicId) async {
+    if (_pendingPackageIds.isEmpty) return;
+    Set<String> serverIds;
+    try {
+      final raw = await _api.listCosmeticPackages(clinicId);
+      serverIds = raw.map((d) => ClinicSystemApiService.cosmeticPackageResponseToJson(d)['id'] as String).toSet();
+    } catch (e) {
+      debugPrint('CosmeticProvider: could not check server packages for retry: $e');
+      return;
+    }
+    for (final id in _pendingPackageIds.toList()) {
+      final package = _packages.cast<CosmeticPackage?>().firstWhere((p) => p?.id == id, orElse: () => null);
+      if (package == null) {
+        _pendingPackageIds.remove(id);
+        continue;
+      }
+      await _pushPackage(package, isCreate: !serverIds.contains(id));
+    }
+  }
+
+  Future<void> _retryPendingCatalogServices(String clinicId) async {
+    if (_pendingCatalogIds.isEmpty) return;
+    Set<String> serverIds;
+    try {
+      final raw = await _api.listCosmeticCatalogServices(clinicId);
+      serverIds = raw.map((d) => ClinicSystemApiService.cosmeticCatalogServiceResponseToJson(d)['id'] as String).toSet();
+    } catch (e) {
+      debugPrint('CosmeticProvider: could not check server catalog services for retry: $e');
+      return;
+    }
+    for (final id in _pendingCatalogIds.toList()) {
+      final service = _catalogServices.cast<CosmeticCatalogService?>().firstWhere((s) => s?.id == id, orElse: () => null);
+      if (service == null) {
+        _pendingCatalogIds.remove(id);
+        continue;
+      }
+      await _pushCatalogService(service, isCreate: !serverIds.contains(id));
+    }
+  }
+
+  Future<void> _pushSession(CosmeticSession session, {required bool isCreate}) async {
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    await _localDb.saveEntity(_sessionsType, session.toJson(), isSynced: false);
+    try {
+      if (isCreate) {
+        await _api.createCosmeticSession(clinicId: clinicId, sessionJson: session.toJson());
+      } else {
+        await _api.updateCosmeticSession(clinicId: clinicId, sessionId: session.id, sessionJson: session.toJson());
+      }
+      _pendingSessionIds.remove(session.id);
+      await _localDb.updateEntitySyncStatus(_sessionsType, session.id, true);
+    } catch (e) {
+      debugPrint('CosmeticProvider: session push failed for ${session.id}: $e');
+      _pendingSessionIds.add(session.id);
+    }
+  }
+
+  Future<void> _pushPackage(CosmeticPackage package, {required bool isCreate}) async {
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    await _localDb.saveEntity(_packagesType, package.toJson(), isSynced: false);
+    try {
+      if (isCreate) {
+        await _api.createCosmeticPackage(clinicId: clinicId, packageJson: package.toJson());
+      } else {
+        await _api.updateCosmeticPackage(clinicId: clinicId, packageId: package.id, packageJson: package.toJson());
+      }
+      _pendingPackageIds.remove(package.id);
+      await _localDb.updateEntitySyncStatus(_packagesType, package.id, true);
+    } catch (e) {
+      debugPrint('CosmeticProvider: package push failed for ${package.id}: $e');
+      _pendingPackageIds.add(package.id);
+    }
+  }
+
+  Future<void> _pushCatalogService(CosmeticCatalogService service, {required bool isCreate}) async {
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    await _localDb.saveEntity(_catalogType, service.toJson(), isSynced: false);
+    try {
+      if (isCreate) {
+        await _api.createCosmeticCatalogService(clinicId: clinicId, serviceJson: service.toJson());
+      } else {
+        await _api.updateCosmeticCatalogService(clinicId: clinicId, serviceId: service.id, serviceJson: service.toJson());
+      }
+      _pendingCatalogIds.remove(service.id);
+      await _localDb.updateEntitySyncStatus(_catalogType, service.id, true);
+    } catch (e) {
+      debugPrint('CosmeticProvider: catalog service push failed for ${service.id}: $e');
+      _pendingCatalogIds.add(service.id);
+    }
   }
 
   // Exchange rate: 1 USD = X IQD
@@ -168,86 +366,67 @@ class CosmeticProvider with ChangeNotifier {
     }
   }
 
-  void addSession(CosmeticSession session) {
+  Future<void> addSession(CosmeticSession session) async {
     _sessions.add(session);
 
     // Auto-deduct from package if applicable
     if (session is LaserSession && session.isPackageSession) {
-      _deductFromPackage(session.patientId, CosmeticServiceType.laser);
+      await _deductFromPackage(session.patientId, CosmeticServiceType.laser);
     } else if (session is SkinCareSession && session.isPackageSession) {
-      _deductFromPackage(session.patientId, CosmeticServiceType.skinCare);
+      await _deductFromPackage(session.patientId, CosmeticServiceType.skinCare);
     }
 
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    _api.createCosmeticSession(clinicId: clinicId, sessionJson: session.toJson()).catchError((e) {
-      debugPrint('CosmeticProvider: create session failed for ${session.id}: $e');
-      return <String, dynamic>{};
-    });
+    notifyListeners();
+    await _pushSession(session, isCreate: true);
     _saveToLocalFile(); // Redundancy
     notifyListeners();
   }
 
-  void updateSession(CosmeticSession session) {
+  Future<void> updateSession(CosmeticSession session) async {
     final index = _sessions.indexWhere((s) => s.id == session.id);
-    if (index != -1) {
-      _sessions[index] = session;
-      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-      _api.updateCosmeticSession(clinicId: clinicId, sessionId: session.id, sessionJson: session.toJson()).catchError((e) {
-        debugPrint('CosmeticProvider: update session failed for ${session.id}: $e');
-        return <String, dynamic>{};
-      });
-      _saveToLocalFile();
-      notifyListeners();
-    }
+    if (index == -1) return;
+
+    _sessions[index] = session;
+    notifyListeners();
+    await _pushSession(session, isCreate: false);
+    _saveToLocalFile();
+    notifyListeners();
   }
 
-  void addVisitToSession(String sessionId, CosmeticVisit visit) {
+  Future<void> addVisitToSession(String sessionId, CosmeticVisit visit) async {
     final session = _sessions.firstWhere((s) => s.id == sessionId);
     session.visits.add(visit);
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    _api.updateCosmeticSession(clinicId: clinicId, sessionId: session.id, sessionJson: session.toJson()).catchError((e) {
-      debugPrint('CosmeticProvider: add visit failed for $sessionId: $e');
-      return <String, dynamic>{};
-    });
+    notifyListeners();
+    await _pushSession(session, isCreate: false);
     _saveToLocalFile();
     notifyListeners();
   }
 
-  void removeVisitFromSession(String sessionId, String visitId) {
+  Future<void> removeVisitFromSession(String sessionId, String visitId) async {
     final session = _sessions.firstWhere((s) => s.id == sessionId);
     session.visits.removeWhere((v) => v.id == visitId);
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    _api.updateCosmeticSession(clinicId: clinicId, sessionId: session.id, sessionJson: session.toJson()).catchError((e) {
-      debugPrint('CosmeticProvider: remove visit failed for $sessionId: $e');
-      return <String, dynamic>{};
-    });
+    notifyListeners();
+    await _pushSession(session, isCreate: false);
     _saveToLocalFile();
     notifyListeners();
   }
 
-  void _deductFromPackage(String patientId, CosmeticServiceType type) {
+  Future<void> _deductFromPackage(String patientId, CosmeticServiceType type) async {
     final package = _packages.firstWhere(
       (p) => p.patientId == patientId && p.type == type && !p.isCompleted,
       orElse: () => throw Exception('No active package found for this service'),
     );
     package.usedSessions++;
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    _api.updateCosmeticPackage(clinicId: clinicId, packageId: package.id, packageJson: package.toJson()).catchError((e) {
-      debugPrint('CosmeticProvider: deduct package session failed for ${package.id}: $e');
-      return <String, dynamic>{};
-    });
+    await _pushPackage(package, isCreate: false);
     _saveToLocalFile(); // Keep local sync updated
   }
 
   // --- Package Management ---
 
-  void addPackage(CosmeticPackage package) {
+  Future<void> addPackage(CosmeticPackage package) async {
     _packages.add(package);
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    _api.createCosmeticPackage(clinicId: clinicId, packageJson: package.toJson()).catchError((e) {
-      debugPrint('CosmeticProvider: create package failed for ${package.id}: $e');
-      return <String, dynamic>{};
-    });
+    notifyListeners();
+    await _pushPackage(package, isCreate: true);
     _saveToLocalFile();
     notifyListeners();
   }
@@ -258,37 +437,37 @@ class CosmeticProvider with ChangeNotifier {
 
   // --- Catalog Management ---
 
-  void addCatalogService(CosmeticCatalogService service) {
+  Future<void> addCatalogService(CosmeticCatalogService service) async {
     _catalogServices.add(service);
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    _api.createCosmeticCatalogService(clinicId: clinicId, serviceJson: service.toJson()).catchError((e) {
-      debugPrint('CosmeticProvider: create catalog service failed for ${service.id}: $e');
-      return <String, dynamic>{};
-    });
+    notifyListeners();
+    await _pushCatalogService(service, isCreate: true);
     _saveToLocalFile();
     notifyListeners();
   }
 
-  void updateCatalogService(CosmeticCatalogService service) {
+  Future<void> updateCatalogService(CosmeticCatalogService service) async {
     final index = _catalogServices.indexWhere((s) => s.id == service.id);
-    if (index != -1) {
-      _catalogServices[index] = service;
-      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-      _api.updateCosmeticCatalogService(clinicId: clinicId, serviceId: service.id, serviceJson: service.toJson()).catchError((e) {
-        debugPrint('CosmeticProvider: update catalog service failed for ${service.id}: $e');
-        return <String, dynamic>{};
-      });
-      _saveToLocalFile();
-      notifyListeners();
-    }
+    if (index == -1) return;
+
+    _catalogServices[index] = service;
+    notifyListeners();
+    await _pushCatalogService(service, isCreate: false);
+    _saveToLocalFile();
+    notifyListeners();
   }
 
-  void deleteCatalogService(String id) {
+  Future<void> deleteCatalogService(String id) async {
     _catalogServices.removeWhere((s) => s.id == id);
+    _pendingCatalogIds.remove(id);
+    await _localDb.deleteEntity(_catalogType, id);
+    notifyListeners();
+
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    _api.deleteCosmeticCatalogService(clinicId: clinicId, serviceId: id).catchError((e) {
+    try {
+      await _api.deleteCosmeticCatalogService(clinicId: clinicId, serviceId: id);
+    } catch (e) {
       debugPrint('CosmeticProvider: delete catalog service failed for $id: $e');
-    });
+    }
     _saveToLocalFile();
     notifyListeners();
   }
@@ -381,20 +560,48 @@ class CosmeticProvider with ChangeNotifier {
         }
       }
 
-      // Load Sessions
+      // Load Sessions — merge rather than replace so a pending local session (in
+      // _pendingSessionIds) doesn't get clobbered by a routine refresh before it's pushed.
       final sessionsData = await _api.listCosmeticSessions(clinicId);
-      _sessions.clear();
-      _sessions.addAll(sessionsData.map((data) => CosmeticSession.fromJson(ClinicSystemApiService.cosmeticSessionResponseToJson(data))));
+      for (final data in sessionsData) {
+        final session = CosmeticSession.fromJson(ClinicSystemApiService.cosmeticSessionResponseToJson(data));
+        if (_pendingSessionIds.contains(session.id)) continue;
+        final index = _sessions.indexWhere((s) => s.id == session.id);
+        if (index == -1) {
+          _sessions.add(session);
+        } else {
+          _sessions[index] = session;
+        }
+        await _localDb.saveEntity(_sessionsType, session.toJson(), isSynced: true);
+      }
 
       // Load Packages
       final packagesData = await _api.listCosmeticPackages(clinicId);
-      _packages.clear();
-      _packages.addAll(packagesData.map((data) => CosmeticPackage.fromJson(ClinicSystemApiService.cosmeticPackageResponseToJson(data))));
+      for (final data in packagesData) {
+        final package = CosmeticPackage.fromJson(ClinicSystemApiService.cosmeticPackageResponseToJson(data));
+        if (_pendingPackageIds.contains(package.id)) continue;
+        final index = _packages.indexWhere((p) => p.id == package.id);
+        if (index == -1) {
+          _packages.add(package);
+        } else {
+          _packages[index] = package;
+        }
+        await _localDb.saveEntity(_packagesType, package.toJson(), isSynced: true);
+      }
 
       // Load Catalog Services
       final catalogData = await _api.listCosmeticCatalogServices(clinicId);
-      _catalogServices.clear();
-      _catalogServices.addAll(catalogData.map((data) => CosmeticCatalogService.fromJson(ClinicSystemApiService.cosmeticCatalogServiceResponseToJson(data))));
+      for (final data in catalogData) {
+        final service = CosmeticCatalogService.fromJson(ClinicSystemApiService.cosmeticCatalogServiceResponseToJson(data));
+        if (_pendingCatalogIds.contains(service.id)) continue;
+        final index = _catalogServices.indexWhere((s) => s.id == service.id);
+        if (index == -1) {
+          _catalogServices.add(service);
+        } else {
+          _catalogServices[index] = service;
+        }
+        await _localDb.saveEntity(_catalogType, service.toJson(), isSynced: true);
+      }
 
       notifyListeners();
       _saveToLocalFile(); // Sync cloud -> local
@@ -447,8 +654,10 @@ class CosmeticProvider with ChangeNotifier {
         },
       );
       _lastSyncTime = DateTime.now();
+      _settingsDirty = false;
     } catch (e) {
       debugPrint('CosmeticProvider: settings sync failed: $e');
+      _settingsDirty = true;
     } finally {
       _isSyncing = false;
       notifyListeners();
@@ -530,5 +739,11 @@ class CosmeticProvider with ChangeNotifier {
     } catch (e) {
       debugPrint('CosmeticProviderError loading local backup: $e');
     }
+  }
+
+  @override
+  void dispose() {
+    _connectivitySub?.cancel();
+    super.dispose();
   }
 }
