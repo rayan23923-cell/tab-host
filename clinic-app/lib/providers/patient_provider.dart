@@ -88,6 +88,27 @@ class PatientProvider with ChangeNotifier {
     }
   }
 
+  /// The same local-first save [updatePatient] already does (write to SQLite as unsynced before
+  /// even trying the network, so the edit survives an app restart while offline, then retried
+  /// automatically by [_initConnectivityListener]/[syncUnsyncedPatients]) — factored out so every
+  /// smaller per-field mutator below (dental chart, ratings, follow-ups, treatment plans,
+  /// radiograph tags, ...) gets it too instead of the fire-and-forget `_syncPatientToApi` call
+  /// they used to make, which never touched the local DB and so was silently lost — not retried,
+  /// not even kept past the current app session — if it failed while offline.
+  Future<void> _persistAndSync(int index, Patient updatedPatient) async {
+    final unsyncedPatient = updatedPatient.copyWith(isSynced: false);
+    _patients[index] = unsyncedPatient;
+    await _localDb.savePatient(unsyncedPatient.toJson(), isSynced: false);
+    notifyListeners();
+
+    final success = await _syncPatientToApi(unsyncedPatient);
+    if (success) {
+      _patients[index] = unsyncedPatient.copyWith(isSynced: true);
+      await _localDb.updatePatientSyncStatus(unsyncedPatient.id, true);
+    }
+    notifyListeners();
+  }
+
   Future<void> syncUnsyncedPatients() async {
     final unsynced = _patients.where((p) => !p.isSynced).toList();
     if (unsynced.isEmpty) return;
@@ -393,21 +414,17 @@ class PatientProvider with ChangeNotifier {
       }
 
       final updatedPatient = patient.copyWith(ratings: newRatings);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
-  
+
   Future<void> addRating(String patientId, ServiceRating rating) async {
     final index = _patients.indexWhere((p) => p.id == patientId);
     if (index != -1) {
       final patient = _patients[index];
       final newRatings = List<ServiceRating>.from(patient.ratings)..add(rating);
       final updatedPatient = patient.copyWith(ratings: newRatings);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -417,9 +434,7 @@ class PatientProvider with ChangeNotifier {
       final patient = _patients[index];
       final newFollowUps = List<FollowUp>.from(patient.followUps)..add(followUp);
       final updatedPatient = patient.copyWith(followUps: newFollowUps);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -432,9 +447,7 @@ class PatientProvider with ChangeNotifier {
       if (fIndex != -1) {
         newFollowUps[fIndex] = followUp;
         final updatedPatient = patient.copyWith(followUps: newFollowUps);
-        _patients[index] = updatedPatient;
-        await _syncPatientToApi(updatedPatient);
-        notifyListeners();
+        await _persistAndSync(index, updatedPatient);
       }
     }
   }
@@ -445,9 +458,7 @@ class PatientProvider with ChangeNotifier {
       final patient = _patients[index];
       final newFollowUps = patient.followUps.where((f) => f.id != followUpId).toList();
       final updatedPatient = patient.copyWith(followUps: newFollowUps);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -457,9 +468,7 @@ class PatientProvider with ChangeNotifier {
       final patient = _patients[index];
       final newPlans = List<TreatmentPlan>.from(patient.treatmentPlans)..add(plan);
       final updatedPatient = patient.copyWith(treatmentPlans: newPlans);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -472,9 +481,7 @@ class PatientProvider with ChangeNotifier {
       if (pIndex != -1) {
         newPlans[pIndex] = plan;
         final updatedPatient = patient.copyWith(treatmentPlans: newPlans);
-        _patients[index] = updatedPatient;
-        await _syncPatientToApi(updatedPatient);
-        notifyListeners();
+        await _persistAndSync(index, updatedPatient);
       }
     }
   }
@@ -485,9 +492,7 @@ class PatientProvider with ChangeNotifier {
       final patient = _patients[index];
       final newPlans = patient.treatmentPlans.where((tp) => tp.id != planId).toList();
       final updatedPatient = patient.copyWith(treatmentPlans: newPlans);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -539,9 +544,7 @@ class PatientProvider with ChangeNotifier {
       final patient = _patients[index];
       final newRatings = patient.ratings.where((r) => r.id != ratingId).toList();
       final updatedPatient = patient.copyWith(ratings: newRatings);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -601,9 +604,7 @@ class PatientProvider with ChangeNotifier {
       if (caseTag != null) photoCaseTags[remoteUrl] = caseTag;
       updated = patient.copyWith(imagePaths: paths, photoTemplateTags: photoTemplateTags, photoCaseTags: photoCaseTags);
     }
-    _patients[index] = updated;
-    await _syncPatientToApi(updated);
-    notifyListeners();
+    await _persistAndSync(index, updated);
   }
 
   Future<void> replaceRadiograph(String patientId, String oldPath, File newFile) async {
@@ -619,9 +620,7 @@ class PatientProvider with ChangeNotifier {
         paths.add(newPath);
       }
       final updatedPatient = patient.copyWith(radiographPaths: paths);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
 
       final remoteUrl = await _uploadToServer(patientId, 'radiograph', newFile);
       if (remoteUrl != null) {
@@ -643,9 +642,7 @@ class PatientProvider with ChangeNotifier {
         paths.add(newPath);
       }
       final updatedPatient = patient.copyWith(imagePaths: paths);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
 
       final remoteUrl = await _uploadToServer(patientId, 'photo', newFile);
       if (remoteUrl != null) {
@@ -667,9 +664,7 @@ class PatientProvider with ChangeNotifier {
       await _deleteFileReference(path);
 
       final updatedPatient = patient.copyWith(radiographPaths: paths);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -682,9 +677,7 @@ class PatientProvider with ChangeNotifier {
       await _deleteFileReference(path);
 
       final updatedPatient = patient.copyWith(imagePaths: paths);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -731,9 +724,7 @@ class PatientProvider with ChangeNotifier {
         photoTemplateTags: photoTemplateTags,
         photoCaseTags: photoCaseTags,
       );
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
 
       final remoteUrl = await _uploadToServer(patientId, 'photo', file);
       if (remoteUrl != null) {
@@ -766,9 +757,7 @@ class PatientProvider with ChangeNotifier {
         radiographPaths: updatedPaths,
         radiographTags: updatedTags,
       );
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
 
       // The last sourcePaths.length entries of updatedPaths are exactly the ones just added
       // above, in the same order — upload each to make it visible on every device.
@@ -789,9 +778,7 @@ class PatientProvider with ChangeNotifier {
       final newPath = await _saveImageFile(file);
       final paths = List<String>.from(patient.radiographPaths)..add(newPath);
       final updatedPatient = patient.copyWith(radiographPaths: paths);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
 
       final remoteUrl = await _uploadToServer(patientId, 'radiograph', file);
       if (remoteUrl != null) {
@@ -894,9 +881,7 @@ class PatientProvider with ChangeNotifier {
       }
       
       final updatedPatient = patient.copyWith(radiographTags: newTags);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -911,9 +896,7 @@ class PatientProvider with ChangeNotifier {
         newChart[toothId] = status;
       }
       final updatedPatient = patient.copyWith(dentalChart: newChart);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -928,9 +911,7 @@ class PatientProvider with ChangeNotifier {
         newPrimaryTeeth.add(toothId);
       }
       final updatedPatient = patient.copyWith(primaryTeeth: newPrimaryTeeth);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -945,9 +926,7 @@ class PatientProvider with ChangeNotifier {
         newDoctors[toothId] = doctorName;
       }
       final updatedPatient = patient.copyWith(toothDoctors: newDoctors);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -956,20 +935,18 @@ class PatientProvider with ChangeNotifier {
     if (index != -1) {
       final patient = _patients[index];
       Map<String, Map<String, String>> newSurfaceStatuses = Map.from(patient.surfaceStatuses);
-      
+
       if (!newSurfaceStatuses.containsKey(toothId)) {
         newSurfaceStatuses[toothId] = {};
       }
-      
+
       // We need to copy the inner map too to be immutable-safe
       Map<String, String> toothSurfaces = Map.from(newSurfaceStatuses[toothId]!);
       toothSurfaces[surface] = status;
       newSurfaceStatuses[toothId] = toothSurfaces;
 
       final updatedPatient = patient.copyWith(surfaceStatuses: newSurfaceStatuses);
-      _patients[index] = updatedPatient;
-      await _syncPatientToApi(updatedPatient);
-      notifyListeners();
+      await _persistAndSync(index, updatedPatient);
     }
   }
 
@@ -989,9 +966,7 @@ class PatientProvider with ChangeNotifier {
          }
 
          final updatedPatient = patient.copyWith(surfaceStatuses: newSurfaceStatuses);
-         _patients[index] = updatedPatient;
-         await _syncPatientToApi(updatedPatient);
-         notifyListeners();
+         await _persistAndSync(index, updatedPatient);
       }
     }
   }
