@@ -68,6 +68,7 @@ import 'screens/profile_screen.dart';
 import 'screens/doctor_dashboard_screen.dart';
 import 'screens/pharmacy_screen.dart';
 import 'screens/departmental_finance_screen.dart';
+import 'screens/reports_screen.dart';
 import 'screens/main_shell.dart';
 import 'providers/pharmacy_provider.dart';
 import 'providers/update_provider.dart';
@@ -521,6 +522,7 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
         '/tv_setup': (context) => const TvSetupScreen(),
         '/laboratory': (context) => const LaboratoryScreen(),
         '/departmental_finance': (context) => const DepartmentalFinanceScreen(),
+        '/reports': (context) => const ReportsScreen(),
         '/cosmetic': (context) => const CosmeticScreen(),
         '/xray': (context) => const XRayScreen(),
         '/inventory_todo': (context) => const InventoryTodoScreen(),

@@ -780,6 +780,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _actionData(l10n.translate('expenses'), Icons.money_off, Colors.red.shade800, () => Navigator.pushNamed(context, '/expenses')),
       if (permissions.canAccess('cost'))
         _actionData(l10n.translate('dept_finance'), Icons.pie_chart, Colors.indigo, () => Navigator.pushNamed(context, '/departmental_finance')),
+      if (permissions.canAccess('cost'))
+        _actionData(l10n.translate('reports_title'), Icons.insert_chart, Colors.indigo.shade700, () => Navigator.pushNamed(context, '/reports')),
       // Also moved off the bottom nav bar, same reasoning as the clinical modules above.
       if (permissions.canAccess('cost'))
         _actionData(l10n.translate('accountant'), Icons.account_balance_wallet, Colors.brown.shade700, () => Navigator.pushNamed(context, '/accountant')),

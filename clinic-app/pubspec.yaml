@@ -90,6 +90,7 @@ dependencies:
   characters: ^1.4.0
   window_manager: ^0.5.1
   tray_manager: ^0.2.4
+  fl_chart: ^1.2.0
 
 dev_dependencies:
   flutter_test:
