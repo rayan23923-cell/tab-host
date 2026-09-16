@@ -1,18 +1,28 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import '../models/note.dart';
 import '../models/remote_command.dart';
 import '../services/remote_sync_service.dart';
 import '../services/clinic_system_api_service.dart';
+import '../services/local_db_service.dart';
 import '../models/clinic_user.dart';
 import 'dart:async';
 
 class NoteProvider with ChangeNotifier {
+  static const String _entityType = 'notes';
+
   List<Note> _notes = [];
   bool _isLoading = false;
   bool _hasMore = true;
   ClinicUser? _currentUser;
+
+  /// Ids of notes saved locally that haven't reached clinic-system yet (a failed
+  /// create/update, or one made while offline) — seeded from the local DB at load
+  /// time, drained as pushes succeed, and retried automatically once connectivity
+  /// returns (see [_initConnectivityListener]).
+  Set<String> _pendingSyncIds = {};
 
   void updateCurrentUser(ClinicUser? user) {
     if (_currentUser?.id != user?.id || _currentUser?.clinicId != user?.clinicId) {
@@ -29,12 +39,15 @@ class NoteProvider with ChangeNotifier {
 
   final RemoteSyncService _remoteService = RemoteSyncService();
   final ClinicSystemApiService _api = ClinicSystemApiService();
+  final LocalDbService _localDb = LocalDbService();
   StreamSubscription? _remoteSub;
   StreamSubscription? _cloudSub;
+  StreamSubscription? _connectivitySub;
 
   NoteProvider() {
     _loadNotes();
     _initRemoteListener();
+    _initConnectivityListener();
     // Cloud listener init moved to updateCurrentUser to ensure filter is applied
   }
 
@@ -44,8 +57,22 @@ class NoteProvider with ChangeNotifier {
         final List<dynamic> data = command.data['notes'];
         _notes = data.map((e) => Note.fromJson(e)).toList();
         _sortNotes();
-        _saveNotes();
+        for (final n in _notes) {
+          _localDb.saveEntity(_entityType, n.toJson(), isSynced: true);
+        }
         notifyListeners();
+      }
+    });
+  }
+
+  /// Same pattern as `PatientProvider._initConnectivityListener` — flush anything
+  /// that couldn't reach clinic-system the moment the network comes back, instead
+  /// of waiting for someone to open the Notes tab again.
+  void _initConnectivityListener() {
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
+      final hasConnection = results.any((r) => r != ConnectivityResult.none);
+      if (hasConnection) {
+        syncPendingNotes();
       }
     });
   }
@@ -74,6 +101,10 @@ class NoteProvider with ChangeNotifier {
     await _fetchNotes();
   }
 
+  /// Merges the server's list into [_notes] rather than replacing it outright —
+  /// a note with a pending local edit (in [_pendingSyncIds]) is left alone here so
+  /// a routine refresh can't clobber an offline edit before it's had a chance to
+  /// push (see [_reconcileWithServer], which pushes it).
   Future<void> _fetchNotes() async {
     try {
       final clinicId = _currentUser?.clinicId ?? 'main_clinic';
@@ -82,10 +113,19 @@ class NoteProvider with ChangeNotifier {
         return;
       }
       final raw = await _api.listNotes(clinicId);
-      _notes = raw.map((item) => Note.fromJson(ClinicSystemApiService.noteResponseToJson(item))).toList();
+      final fetched = raw.map((item) => Note.fromJson(ClinicSystemApiService.noteResponseToJson(item))).toList();
+      for (final n in fetched) {
+        if (_pendingSyncIds.contains(n.id)) continue;
+        final index = _notes.indexWhere((existing) => existing.id == n.id);
+        if (index == -1) {
+          _notes.add(n);
+        } else {
+          _notes[index] = n;
+        }
+        await _localDb.saveEntity(_entityType, n.toJson(), isSynced: true);
+      }
       _sortNotes();
       _hasMore = false;
-      await _saveNotes();
     } catch (e) {
       debugPrint('Error fetching notes: $e');
       _hasMore = false;
@@ -95,15 +135,21 @@ class NoteProvider with ChangeNotifier {
     }
   }
 
-  Future<String> syncWithCloudBidirectional() async {
+  /// Pulls clinic-system's note list and pushes any local note it's missing or
+  /// out of date on. Shared by the manual "sync now" action ([syncWithCloudBidirectional],
+  /// which shows a loading state) and the quiet automatic retry ([syncPendingNotes],
+  /// which doesn't).
+  Future<String> _reconcileWithServer({required bool showLoading}) async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic') {
+    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) {
       debugPrint('NoteProvider: Skipping Cloud Sync (Clinic not ready)');
       return 'Sync Skipped: Clinic Not Ready';
     }
 
-    _isLoading = true;
-    notifyListeners();
+    if (showLoading) {
+      _isLoading = true;
+      notifyListeners();
+    }
     int pulled = 0;
     int pushed = 0;
 
@@ -112,43 +158,70 @@ class NoteProvider with ChangeNotifier {
       final Set<String> serverIds = {};
 
       for (var item in raw) {
-         final serverNote = Note.fromJson(ClinicSystemApiService.noteResponseToJson(item));
-         serverIds.add(serverNote.id);
+        final serverNote = Note.fromJson(ClinicSystemApiService.noteResponseToJson(item));
+        serverIds.add(serverNote.id);
+        // A pending local edit is newer than whatever the server has — keep it and
+        // push it below instead of overwriting it with the stale server copy.
+        if (_pendingSyncIds.contains(serverNote.id)) continue;
 
-         final index = _notes.indexWhere((n) => n.id == serverNote.id);
-         if (index == -1) {
-           _notes.add(serverNote);
-           pulled++;
-         } else {
-           _notes[index] = serverNote;
-         }
+        final index = _notes.indexWhere((n) => n.id == serverNote.id);
+        if (index == -1) {
+          _notes.add(serverNote);
+          pulled++;
+        } else {
+          _notes[index] = serverNote;
+        }
+        await _localDb.saveEntity(_entityType, serverNote.toJson(), isSynced: true);
       }
 
       _sortNotes();
-      await _saveNotes();
 
-      for (var n in _notes) {
-        if (!serverIds.contains(n.id)) {
-          final noteToSync = n.clinicId.isEmpty ? n.copyWith(clinicId: clinicId) : n;
-          try {
+      for (final id in _pendingSyncIds.toList()) {
+        final index = _notes.indexWhere((n) => n.id == id);
+        if (index == -1) continue;
+        final note = _notes[index];
+        final noteToSync = note.clinicId.isEmpty ? note.copyWith(clinicId: clinicId) : note;
+        try {
+          if (serverIds.contains(id)) {
+            await _api.updateNote(clinicId: clinicId, noteId: id, title: noteToSync.title, content: noteToSync.content);
+          } else {
             await _api.createNote(clinicId: clinicId, noteJson: noteToSync.toJson());
-            pushed++;
-          } catch (e) {
-            debugPrint('NoteProvider: push failed for ${n.id}: $e');
           }
+          await _markSynced(id);
+          pushed++;
+        } catch (e) {
+          debugPrint('NoteProvider: push failed for $id: $e');
         }
       }
-
     } catch (e) {
       debugPrint('Bidirectional Cloud Sync Error (Notes): $e');
-      _isLoading = false;
-      notifyListeners();
+      if (showLoading) {
+        _isLoading = false;
+        notifyListeners();
+      }
       return 'Sync Error: $e';
     }
 
-    _isLoading = false;
+    if (showLoading) {
+      _isLoading = false;
+    }
     notifyListeners();
     return 'Notes Synced: pulled $pulled, pushed $pushed';
+  }
+
+  Future<String> syncWithCloudBidirectional() => _reconcileWithServer(showLoading: true);
+
+  /// Quiet counterpart of [syncWithCloudBidirectional] fired automatically when
+  /// connectivity returns — a no-op unless there's actually something pending.
+  Future<void> syncPendingNotes() async {
+    if (_pendingSyncIds.isEmpty) return;
+    debugPrint('NoteProvider: connectivity restored, retrying ${_pendingSyncIds.length} unsynced note(s)...');
+    await _reconcileWithServer(showLoading: false);
+  }
+
+  Future<void> _markSynced(String id) async {
+    _pendingSyncIds.remove(id);
+    await _localDb.updateEntitySyncStatus(_entityType, id, true);
   }
 
   void syncNotesRemote() {
@@ -161,30 +234,41 @@ class NoteProvider with ChangeNotifier {
   Future<void> _loadNotes() async {
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final String? data = prefs.getString('notes_$clinicId');
-      if (data != null) {
-        final List<dynamic> jsonList = jsonDecode(data);
-        _notes = jsonList.map((e) => Note.fromJson(e)).toList();
-        _sortNotes();
-        notifyListeners();
-      } else {
-        _notes = [];
-        notifyListeners();
-      }
+      await _migrateLegacyPrefsIfNeeded(clinicId);
+      final localData = await _localDb.getEntities(_entityType, clinicId);
+      _notes = localData.map((e) => Note.fromJson(e)).toList();
+      _sortNotes();
+      _pendingSyncIds = await _localDb.getUnsyncedEntityIds(_entityType, clinicId);
     } catch (e) {
       debugPrint('Error loading notes: $e');
+      _notes = [];
+    }
+    notifyListeners();
+  }
+
+  /// One-time import of the old whole-list `SharedPreferences` blob into the
+  /// per-record `entity_cache` table, for installs upgrading from before this
+  /// provider had per-note offline sync. Existing notes are trusted to have
+  /// already reached the server (that's what the old fire-and-forget API calls
+  /// were for) so they're marked synced rather than re-pushed as new.
+  Future<void> _migrateLegacyPrefsIfNeeded(String clinicId) async {
+    if (!await _localDb.isEntityCacheEmpty(_entityType, clinicId)) return;
+    final prefs = await SharedPreferences.getInstance();
+    final data = prefs.getString('notes_$clinicId');
+    if (data == null) return;
+    try {
+      final List<dynamic> jsonList = jsonDecode(data);
+      for (final e in jsonList) {
+        await _localDb.saveEntity(_entityType, Map<String, dynamic>.from(e as Map), isSynced: true);
+      }
+      await prefs.remove('notes_$clinicId');
+      debugPrint('NoteProvider: migrated ${jsonList.length} legacy note(s) from SharedPreferences');
+    } catch (e) {
+      debugPrint('NoteProvider: legacy migration failed: $e');
     }
   }
 
-  Future<void> _saveNotes() async {
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    final prefs = await SharedPreferences.getInstance();
-    final String data = jsonEncode(_notes.map((e) => e.toJson()).toList());
-    await prefs.setString('notes_$clinicId', data);
-  }
-
-  void addNote(String title, String content) {
+  Future<void> addNote(String title, String content) async {
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     final newNote = Note(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
@@ -194,45 +278,60 @@ class NoteProvider with ChangeNotifier {
       clinicId: clinicId,
     );
     _notes.insert(0, newNote);
-    _saveNotes();
-    _api.createNote(clinicId: clinicId, noteJson: newNote.toJson()).catchError((e) {
+    _pendingSyncIds.add(newNote.id);
+    await _localDb.saveEntity(_entityType, newNote.toJson(), isSynced: false);
+    notifyListeners();
+
+    try {
+      await _api.createNote(clinicId: clinicId, noteJson: newNote.toJson());
+      await _markSynced(newNote.id);
+    } catch (e) {
       debugPrint('NoteProvider: create failed for ${newNote.id}: $e');
-      return <String, dynamic>{};
-    });
+    }
     syncNotesRemote();
     notifyListeners();
   }
 
-  void updateNote(String id, String title, String content) {
+  Future<void> updateNote(String id, String title, String content) async {
     final index = _notes.indexWhere((n) => n.id == id);
-    if (index != -1) {
-      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-      final updated = Note(
-        id: id,
-        title: title,
-        content: content,
-        updatedAt: DateTime.now(),
-        clinicId: clinicId,
-      );
-      _notes[index] = updated;
-      _sortNotes();
-      _saveNotes();
-      _api.updateNote(clinicId: clinicId, noteId: id, title: title, content: content).catchError((e) {
-        debugPrint('NoteProvider: update failed for $id: $e');
-        return <String, dynamic>{};
-      });
-      syncNotesRemote();
-      notifyListeners();
+    if (index == -1) return;
+
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    final updated = Note(
+      id: id,
+      title: title,
+      content: content,
+      updatedAt: DateTime.now(),
+      clinicId: clinicId,
+    );
+    _notes[index] = updated;
+    _sortNotes();
+    _pendingSyncIds.add(id);
+    await _localDb.saveEntity(_entityType, updated.toJson(), isSynced: false);
+    notifyListeners();
+
+    try {
+      await _api.updateNote(clinicId: clinicId, noteId: id, title: title, content: content);
+      await _markSynced(id);
+    } catch (e) {
+      debugPrint('NoteProvider: update failed for $id: $e');
     }
+    syncNotesRemote();
+    notifyListeners();
   }
 
-  void deleteNote(String id) {
+  Future<void> deleteNote(String id) async {
     _notes.removeWhere((n) => n.id == id);
-    _saveNotes();
+    _pendingSyncIds.remove(id);
+    await _localDb.deleteEntity(_entityType, id);
+    notifyListeners();
+
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    _api.deleteNote(clinicId: clinicId, noteId: id).catchError((e) {
+    try {
+      await _api.deleteNote(clinicId: clinicId, noteId: id);
+    } catch (e) {
       debugPrint('NoteProvider: delete failed for $id: $e');
-    });
+    }
     syncNotesRemote();
     notifyListeners();
   }
@@ -245,6 +344,7 @@ class NoteProvider with ChangeNotifier {
   void dispose() {
     _remoteSub?.cancel();
     _cloudSub?.cancel();
+    _connectivitySub?.cancel();
     super.dispose();
   }
 }
