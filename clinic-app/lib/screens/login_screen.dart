@@ -268,16 +268,16 @@ class _LoginScreenState extends State<LoginScreen> {
       // Small delay for visual feedback
       await Future.delayed(const Duration(milliseconds: 300));
       
-      final List<ConnectivityResult> connectivityResult = await (Connectivity().checkConnectivity());
-      bool isOnline = !connectivityResult.contains(ConnectivityResult.none);
-
-      ClinicUser? effectiveUser;
-      if (isOnline) {
-        // clinic-system logs in by email — this saved-session card always
-        // has one on file (it's how the account was created in the first
-        // place), so there is no separate "email unknown" branch to handle.
-        effectiveUser = await authService.apiLogin(user.email, result);
-      }
+      // Always attempt the real server login first rather than gating it on connectivity_plus:
+      // on a same-device deployment (server and app on the same tablet) it reports "no network"
+      // whenever Wi-Fi/mobile data is off, even though loopback to localhost works fine.
+      // apiLogin already returns null (rather than throwing) on any failure — wrong password,
+      // unreachable server, or a real offline device — so it's always safe to try.
+      //
+      // clinic-system logs in by email — this saved-session card always has one on file (it's
+      // how the account was created in the first place), so there is no separate "email
+      // unknown" branch to handle.
+      ClinicUser? effectiveUser = await authService.apiLogin(user.email, result);
 
       // Fallback to local check
       if (effectiveUser == null) {
@@ -573,16 +573,18 @@ class _LoginScreenState extends State<LoginScreen> {
                                       final authService = AuthService();
                                       final permissions = context.read<PermissionProvider>();
                                       
-                                      // 0. Check Connectivity
-                                      final List<ConnectivityResult> connectivityResult = await (Connectivity().checkConnectivity());
-                                      bool isOnline = !connectivityResult.contains(ConnectivityResult.none);
-                                      
                                       // 1. Attempt login against clinic-system (replaces Firebase Auth).
+                                      // Always try this first rather than gating it on
+                                      // connectivity_plus: on a same-device deployment (server and
+                                      // app on the same tablet) it reports "no network" whenever
+                                      // Wi-Fi/mobile data is off, even though loopback to
+                                      // localhost works fine — apiLogin has its own timeout and
+                                      // returns null on any failure, so it's always safe to try.
                                       // clinic-system logs in by email; a bare username typed here
                                       // (e.g. "admin") won't resolve — the field still accepts either
                                       // visually, but only an email reaches the server.
                                       ClinicUser? cloudProfile;
-                                      if (isOnline && _userController.text.contains('@')) {
+                                      if (_userController.text.contains('@')) {
                                         cloudProfile = await authService.apiLogin(
                                           _userController.text.trim(),
                                           _passController.text,

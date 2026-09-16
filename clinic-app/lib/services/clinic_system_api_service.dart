@@ -136,11 +136,17 @@ class ClinicSystemApiService {
   /// from the response (`id`, `clinicId`, `username`, `email`, `defaultRole`,
   /// `permissions`, `isSuperAdmin`) for the caller to build a `ClinicUser`.
   Future<Map<String, dynamic>> login(String email, String password) async {
-    final response = await http.post(
-      _uri('/api/v1/auth/login'),
-      headers: _jsonHeaders,
-      body: jsonEncode({'email': email, 'password': password}),
-    );
+    // Callers now always attempt this before falling back to a local/offline login (see
+    // login_screen.dart) instead of gating it on connectivity_plus, which reports "no network"
+    // on a same-device deployment with Wi-Fi off even though loopback to localhost works fine.
+    // A bounded timeout keeps that fallback fast for callers who really are offline.
+    final response = await http
+        .post(
+          _uri('/api/v1/auth/login'),
+          headers: _jsonHeaders,
+          body: jsonEncode({'email': email, 'password': password}),
+        )
+        .timeout(const Duration(seconds: 6));
     final body = _decode(response) as Map<String, dynamic>;
     await _saveTokens(body['accessToken'] as String, body['refreshToken'] as String);
     return Map<String, dynamic>.from(body['user'] as Map);

@@ -996,7 +996,11 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                                  }
                                });
                              } else {
-                               _viewDicomFile(context, path, patient.imagePaths);
+                               // Patient photos are always plain images (never .dcm), unlike the
+                               // Radiographs tab — routing them through _viewDicomFile filtered
+                               // allPaths down to .dcm only, leaving an empty list and index -1,
+                               // so it always showed "Failed to load DICOM image" here.
+                               _showFullImage(context, path);
                              }
                           },
                           onLongPress: () {
