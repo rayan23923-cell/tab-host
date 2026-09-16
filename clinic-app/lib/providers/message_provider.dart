@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import '../models/chat_message.dart';
 import '../models/clinic_user.dart';
 import '../services/clinic_system_api_service.dart';
+import '../services/local_db_service.dart';
 import '../services/notification_service.dart';
 import '../services/realtime_service.dart';
 
@@ -10,9 +12,13 @@ import '../services/realtime_service.dart';
 /// endpoints for history and [RealtimeService]'s WebSocket for instant delivery while connected.
 /// See `clinic-system/README.md`'s realtime entry for why this doesn't use Firebase/FCM.
 class MessageProvider with ChangeNotifier {
+  static const String _outboxType = 'message_outbox';
+
   final ClinicSystemApiService _api = ClinicSystemApiService();
   final RealtimeService _realtime = RealtimeService();
+  final LocalDbService _localDb = LocalDbService();
   StreamSubscription<Map<String, dynamic>>? _realtimeSub;
+  StreamSubscription? _connectivitySub;
 
   ClinicUser? _currentUser;
   List<ChatMessage> _messages = [];
@@ -33,6 +39,17 @@ class MessageProvider with ChangeNotifier {
       .where((m) => m.recipientId == _currentUser?.id && m.senderId != _currentUser?.id && m.readAt == null)
       .length;
 
+  MessageProvider() {
+    // Same pattern as PatientProvider — a message typed while offline (see [send]) is queued
+    // locally instead of just failing, and gets flushed automatically the moment the network
+    // is back rather than waiting for the user to notice and hit send again.
+    _connectivitySub = Connectivity().onConnectivityChanged.listen((results) {
+      if (results.any((r) => r != ConnectivityResult.none)) {
+        unawaited(flushOutbox());
+      }
+    });
+  }
+
   void updateCurrentUser(ClinicUser? user) {
     if (_currentUser?.id == user?.id && _currentUser?.clinicId == user?.clinicId) return;
     _currentUser = user;
@@ -47,6 +64,7 @@ class MessageProvider with ChangeNotifier {
       _realtimeSub = _realtime.events.listen(_onRealtimeEvent);
       _realtime.connect(clinicId: user.clinicId);
       unawaited(refresh());
+      unawaited(flushOutbox());
     }
     notifyListeners();
   }
@@ -69,14 +87,72 @@ class MessageProvider with ChangeNotifier {
     }
   }
 
-  /// [recipientId] null sends a broadcast to the whole clinic.
+  /// [recipientId] null sends a broadcast to the whole clinic. On failure (typically offline),
+  /// the message is queued to a local outbox and retried automatically — see [flushOutbox] —
+  /// in addition to rethrowing so the caller can still show its usual "failed to send" feedback
+  /// for this attempt.
   Future<void> send({String? recipientId, required String body}) async {
     final user = _currentUser;
     if (user == null || body.trim().isEmpty) return;
-    final raw = await _api.sendMessage(clinicId: user.clinicId, recipientId: recipientId, body: body.trim());
-    final message = ChatMessage.fromJson(raw);
-    if (_messages.every((m) => m.id != message.id)) {
-      _messages.add(message);
+    final trimmedBody = body.trim();
+    try {
+      final raw = await _api.sendMessage(clinicId: user.clinicId, recipientId: recipientId, body: trimmedBody);
+      final message = ChatMessage.fromJson(raw);
+      if (_messages.every((m) => m.id != message.id)) {
+        _messages.add(message);
+        notifyListeners();
+      }
+    } catch (e) {
+      await _queueOutbound(clinicId: user.clinicId, recipientId: recipientId, body: trimmedBody);
+      rethrow;
+    }
+  }
+
+  Future<void> _queueOutbound({required String clinicId, String? recipientId, required String body}) async {
+    final localId = 'pending_${DateTime.now().microsecondsSinceEpoch}';
+    await _localDb.saveEntity(
+      _outboxType,
+      {
+        'id': localId,
+        'clinicId': clinicId,
+        'recipientId': recipientId,
+        'body': body,
+      },
+      isSynced: false,
+    );
+  }
+
+  /// Retries every message queued by a failed [send], oldest first, stopping at the first one
+  /// that still fails (still offline, or the server itself is down) rather than reordering the
+  /// conversation by skipping ahead.
+  Future<void> flushOutbox() async {
+    final user = _currentUser;
+    if (user == null || !_api.isLoggedIn) return;
+    final pending = await _localDb.getEntities(_outboxType, user.clinicId);
+    if (pending.isEmpty) return;
+
+    debugPrint('MessageProvider: retrying ${pending.length} queued message(s)...');
+    var sentAny = false;
+    for (final item in pending) {
+      try {
+        final raw = await _api.sendMessage(
+          clinicId: user.clinicId,
+          recipientId: item['recipientId'] as String?,
+          body: item['body'] as String,
+        );
+        final message = ChatMessage.fromJson(raw);
+        if (_messages.every((m) => m.id != message.id)) {
+          _messages.add(message);
+        }
+        await _localDb.deleteEntity(_outboxType, item['id'] as String);
+        sentAny = true;
+      } catch (e) {
+        debugPrint('MessageProvider: outbox retry failed, will try again later: $e');
+        break;
+      }
+    }
+    if (sentAny) {
+      _messages.sort((a, b) => a.createdAt.compareTo(b.createdAt));
       notifyListeners();
     }
   }
@@ -199,6 +275,7 @@ class MessageProvider with ChangeNotifier {
   @override
   void dispose() {
     _realtimeSub?.cancel();
+    _connectivitySub?.cancel();
     _realtime.disconnect();
     super.dispose();
   }
