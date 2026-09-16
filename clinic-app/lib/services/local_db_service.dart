@@ -25,7 +25,7 @@ class LocalDbService {
 
     return await openDatabase(
       path,
-      version: 7, // Incremented version for patient clinicId column
+      version: 8, // Incremented version for the generic entity_cache table
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE audio_cache (
@@ -138,6 +138,19 @@ class LocalDbService {
             id TEXT PRIMARY KEY,
             name TEXT,
             isSynced INTEGER DEFAULT 0
+          )
+        ''');
+        // Generic cache (V8) — one shared table for any entity type instead of a bespoke
+        // table per provider; see saveEntity/getEntities/etc. below.
+        await db.execute('''
+          CREATE TABLE entity_cache (
+            entityType TEXT NOT NULL,
+            id TEXT NOT NULL,
+            clinicId TEXT,
+            jsonContent TEXT,
+            lastUpdated TEXT,
+            isSynced INTEGER DEFAULT 0,
+            PRIMARY KEY (entityType, id)
           )
         ''');
       },
@@ -274,6 +287,21 @@ class LocalDbService {
           } catch (e) {
             debugPrint('LocalDb: Info - clinicId column might already exist in patients table: $e');
           }
+        }
+        if (oldVersion < 8) {
+          // Version 8: generic entity cache, shared by any provider that doesn't have
+          // (or doesn't need) its own bespoke table.
+          await db.execute('''
+            CREATE TABLE entity_cache (
+              entityType TEXT NOT NULL,
+              id TEXT NOT NULL,
+              clinicId TEXT,
+              jsonContent TEXT,
+              lastUpdated TEXT,
+              isSynced INTEGER DEFAULT 0,
+              PRIMARY KEY (entityType, id)
+            )
+          ''');
         }
       },
     );
@@ -659,5 +687,77 @@ class LocalDbService {
       where: 'clinicId = ? AND isSynced = 1 AND id NOT IN ($idList)',
       whereArgs: [clinicId],
     );
+  }
+
+  // --- Generic Entity Cache (V8) ---
+  //
+  // A single shared table for any provider's local-first cache instead of a bespoke
+  // `CREATE TABLE` + save/get/delete trio per data type (see patients/xray_requests/
+  // cost_entries/etc. above for the older, per-entity version of this same pattern).
+  // [entityType] is a short constant per provider (e.g. 'notes', 'todos').
+
+  Future<void> saveEntity(String entityType, Map<String, dynamic> json, {bool isSynced = false}) async {
+    final db = await database;
+    await db.insert(
+      'entity_cache',
+      {
+        'entityType': entityType,
+        'id': json['id'],
+        'clinicId': json['clinicId'] ?? 'main_clinic',
+        'jsonContent': jsonEncode(json),
+        'lastUpdated': DateTime.now().toIso8601String(),
+        'isSynced': isSynced ? 1 : 0,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getEntities(String entityType, String clinicId) async {
+    final db = await database;
+    final maps = await db.query(
+      'entity_cache',
+      where: 'entityType = ? AND clinicId = ?',
+      whereArgs: [entityType, clinicId],
+    );
+    return maps.map((m) => jsonDecode(m['jsonContent'] as String) as Map<String, dynamic>).toList();
+  }
+
+  /// Ids of [entityType] rows still waiting to reach the server — the seed for a
+  /// provider's in-memory pending-sync set at startup.
+  Future<Set<String>> getUnsyncedEntityIds(String entityType, String clinicId) async {
+    final db = await database;
+    final maps = await db.query(
+      'entity_cache',
+      columns: ['id'],
+      where: 'entityType = ? AND clinicId = ? AND isSynced = 0',
+      whereArgs: [entityType, clinicId],
+    );
+    return maps.map((m) => m['id'] as String).toSet();
+  }
+
+  Future<void> updateEntitySyncStatus(String entityType, String id, bool isSynced) async {
+    final db = await database;
+    await db.update(
+      'entity_cache',
+      {'isSynced': isSynced ? 1 : 0},
+      where: 'entityType = ? AND id = ?',
+      whereArgs: [entityType, id],
+    );
+  }
+
+  Future<void> deleteEntity(String entityType, String id) async {
+    final db = await database;
+    await db.delete('entity_cache', where: 'entityType = ? AND id = ?', whereArgs: [entityType, id]);
+  }
+
+  Future<bool> isEntityCacheEmpty(String entityType, String clinicId) async {
+    final db = await database;
+    final res = await db.query(
+      'entity_cache',
+      where: 'entityType = ? AND clinicId = ?',
+      whereArgs: [entityType, clinicId],
+      limit: 1,
+    );
+    return res.isEmpty;
   }
 }
