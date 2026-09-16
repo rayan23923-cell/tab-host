@@ -56,6 +56,29 @@ class ServerSettingsStore(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_AUTO_BACKUP, value).apply()
 
     /**
+     * The server-side opt-in for AI features (see [com.clinicsystem.core.config.AppConfig.aiEnabled]).
+     * Off by default; also needs [anthropicApiKey] set before AI actually does anything.
+     */
+    var aiEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AI_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_AI_ENABLED, value).apply()
+
+    /**
+     * Same encrypted store as [jwtSecret]/[adminPassword] — appropriate since, like those, this
+     * key lives on a device a patient could physically pick up in the waiting room. Null means
+     * AI stays unavailable regardless of [aiEnabled]; see [com.clinicsystem.ai.AiService].
+     */
+    var anthropicApiKey: String?
+        get() = prefs.getString(KEY_ANTHROPIC_API_KEY, null)
+        set(value) = prefs.edit().putString(KEY_ANTHROPIC_API_KEY, value?.trim()?.takeIf { it.isNotEmpty() }).apply()
+
+    /** See [com.clinicsystem.core.config.AppConfig.aiMockMode] — lets AI be tried out with fake,
+     * clearly-labeled responses before [anthropicApiKey] is provisioned. */
+    var aiMockMode: Boolean
+        get() = prefs.getBoolean(KEY_AI_MOCK_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_AI_MOCK_MODE, value).apply()
+
+    /**
      * Which dashboard this device's owner sees: the doctor-facing simple view (status, storage,
      * backups, connecting a device — no jargon) or the full technical view (port, hotspot, SMS
      * test, raw settings). Defaults to simple since most installs are run by clinic staff, not
@@ -116,6 +139,9 @@ class ServerSettingsStore(context: Context) {
         private const val KEY_AUTO_START = "auto_start_on_boot"
         private const val KEY_ADMIN_EMAIL = "admin_email"
         private const val KEY_AUTO_BACKUP = "auto_backup_enabled"
+        private const val KEY_AI_ENABLED = "ai_enabled"
+        private const val KEY_ANTHROPIC_API_KEY = "anthropic_api_key"
+        private const val KEY_AI_MOCK_MODE = "ai_mock_mode"
         private const val KEY_SIMPLE_MODE = "simple_mode"
         private const val KEY_JWT_SECRET = "jwt_secret"
         private const val KEY_ADMIN_PASSWORD = "admin_password"

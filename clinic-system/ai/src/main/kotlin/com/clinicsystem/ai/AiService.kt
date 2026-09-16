@@ -41,14 +41,22 @@ class AiService(
 ) {
     val model: String = config.aiModel
 
-    private val available: Boolean = config.aiEnabled && config.anthropicApiKey != null
-    private val dentalNoteExtractor: DentalNoteExtractor? =
-        if (available) dentalNoteExtractorFactory(config.anthropicApiKey!!, model) else null
-    private val systemAssistant: SystemAssistant? =
-        if (available) systemAssistantFactory(config.anthropicApiKey!!, model) else null
+    private val mockMode: Boolean = config.aiMockMode
+    private val available: Boolean = config.aiEnabled && (mockMode || config.anthropicApiKey != null)
+    private val dentalNoteExtractor: DentalNoteExtractor? = when {
+        !available -> null
+        mockMode -> MockDentalNoteExtractor()
+        else -> dentalNoteExtractorFactory(config.anthropicApiKey!!, model)
+    }
+    private val systemAssistant: SystemAssistant? = when {
+        !available -> null
+        mockMode -> MockSystemAssistant()
+        else -> systemAssistantFactory(config.anthropicApiKey!!, model)
+    }
 
     init {
         when {
+            config.aiEnabled && mockMode -> logger.info("AI features enabled in MOCK mode — responses are fake, for demo purposes only.")
             config.aiEnabled && config.anthropicApiKey == null ->
                 logger.warn("AI_ENABLED is true but ANTHROPIC_API_KEY is not set — AI features stay unavailable.")
             !config.aiEnabled && config.anthropicApiKey != null ->
