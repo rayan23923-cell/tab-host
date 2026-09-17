@@ -94,7 +94,11 @@ fun Route.patientFileRoutes(patientFiles: PatientFileService, clinicUsers: Clini
 }
 
 private suspend fun ApplicationCall.findFileInClinic(patientFiles: PatientFileService, clinicId: String): PatientFile {
-    val id = parameters["fileId"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing file id")
+    val rawId = parameters["fileId"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing file id")
+    // toResponse() below appends the original extension to the id for the client's benefit (see
+    // its own comment) — Ids.newId() itself never contains '.', so stripping everything from the
+    // first '.' onward recovers the real id regardless of whether the caller's URL has one.
+    val id = rawId.substringBefore('.')
     val file = patientFiles.getFile(id)
     if (file.clinicId != clinicId) throw AppException.NotFound(code = "PATIENT_FILE_NOT_FOUND", message = "Patient file not found")
     return file
@@ -106,14 +110,26 @@ private fun ApplicationCall.clinicId(): String =
 private fun ApplicationCall.patientId(): String =
     parameters["patientId"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing patient id")
 
-private fun PatientFile.toResponse() = PatientFileResponse(
-    id = id,
-    clinicId = clinicId,
-    patientId = patientId,
-    kind = kind,
-    originalFileName = originalFileName,
-    contentType = contentType,
-    sizeBytes = sizeBytes,
-    url = "/api/v1/clinics/$clinicId/files/$id",
-    createdAt = createdAt,
-)
+/**
+ * The Flutter client has no other way to tell a remote file's type (e.g. `.dcm` vs `.jpg`) once
+ * it's a URL instead of a local path — it string-matches the extension the same way it already
+ * does for on-device files (see `patient_details_screen.dart`'s `_openRadiographFile`). Without
+ * this, an uploaded DICOM radiograph would render as a plain image forever after its first sync
+ * and silently fail (confirmed on-device: `Image.file` on raw DICOM bytes just shows nothing).
+ * `findFileInClinic` above strips this back off before looking the id up.
+ */
+private fun PatientFile.toResponse(): PatientFileResponse {
+    val extension = originalFileName.substringAfterLast('.', "")
+    val urlId = if (extension.isNotEmpty()) "$id.$extension" else id
+    return PatientFileResponse(
+        id = id,
+        clinicId = clinicId,
+        patientId = patientId,
+        kind = kind,
+        originalFileName = originalFileName,
+        contentType = contentType,
+        sizeBytes = sizeBytes,
+        url = "/api/v1/clinics/$clinicId/files/$urlId",
+        createdAt = createdAt,
+    )
+}
