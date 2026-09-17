@@ -377,8 +377,14 @@ class _DicomViewerWidgetState extends State<DicomViewerWidget> {
                   transformationController: _zoomController,
                   maxScale: 10.0,
                   minScale: 0.1,
-                  panEnabled: true, 
-                  scaleEnabled: true,
+                  // Only the Pan/Zoom tool should let InteractiveViewer's own gesture recognizer
+                  // touch the image — otherwise it competes in the same gesture arena as the
+                  // GestureDetector below (used to draw rulers, drag handles, place labels, and
+                  // sketch), which is what made those tools misfire (the drag either panned/zoomed
+                  // the image instead of drawing, or landed at the wrong point). The zoom +/-
+                  // buttons still work in any tool since they drive _zoomController directly.
+                  panEnabled: _currentTool == ViewerTool.pan,
+                  scaleEnabled: _currentTool == ViewerTool.pan,
                   child: Center(
                     child: AbsorbPointer(
                       absorbing: _currentTool == ViewerTool.pan,
