@@ -818,6 +818,10 @@ class QueueProvider with ChangeNotifier {
     if (next == null) return null;
 
     await markAsCalled(next.id);
+    // The server assigns the called entry to this window too (it may have come from the
+    // unassigned pool) — mirror that locally so the ticket list's window filter/badge is
+    // correct immediately, not just after the next realtime refetch.
+    next.windowId = windowId;
 
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     final index = _windows.indexWhere((w) => w.id == windowId);

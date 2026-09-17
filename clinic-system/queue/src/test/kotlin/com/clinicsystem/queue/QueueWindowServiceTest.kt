@@ -90,7 +90,9 @@ class QueueWindowServiceTest {
 
         assertEquals(entry.id, updated.currentEntryId)
         assertEquals("serving", updated.status)
-        assertTrue(entries.getEntry(entry.id).isCalled)
+        val calledEntry = entries.getEntry(entry.id)
+        assertTrue(calledEntry.isCalled)
+        assertEquals(window.id, calledEntry.windowId)
     }
 
     @Test

@@ -827,7 +827,7 @@ class _QueueScreenState extends State<QueueScreen> {
   Widget _buildWindowsRow(QueueProvider provider, L10nProvider l10n) {
     final canModify = context.read<PermissionProvider>().canModifyData;
     return SizedBox(
-      height: 140,
+      height: 172,
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -873,7 +873,7 @@ class _QueueScreenState extends State<QueueScreen> {
                   },
                   itemBuilder: (_) => [
                     PopupMenuItem(value: 'rename', child: Text(l10n.translate('rename'))),
-                    PopupMenuItem(value: 'status', child: Text(l10n.translate('window_status_note'))),
+                    PopupMenuItem(value: 'status', child: Text(l10n.translate('window_status_title'))),
                     PopupMenuItem(value: 'delete', child: Text(l10n.translate('delete'))),
                   ],
                 ),
@@ -912,12 +912,12 @@ class _QueueScreenState extends State<QueueScreen> {
 
   Widget _buildAddWindowCard(QueueProvider provider, L10nProvider l10n) {
     return SizedBox(
-      width: 100,
+      width: 160,
       child: Center(
         child: OutlinedButton.icon(
           onPressed: () => _showCreateWindowDialog(provider, l10n),
           icon: const Icon(Icons.add),
-          label: Text(l10n.translate('add_window')),
+          label: Text(l10n.translate('add_window'), overflow: TextOverflow.ellipsis, maxLines: 1),
         ),
       ),
     );
@@ -973,7 +973,7 @@ class _QueueScreenState extends State<QueueScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(l10n.translate('window_status_note')),
+          title: Text(l10n.translate('window_status_title')),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
