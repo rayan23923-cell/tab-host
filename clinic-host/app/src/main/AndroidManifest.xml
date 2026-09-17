@@ -18,6 +18,17 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Android 11+ package visibility: without this, getPackageInfo("com.tailscale.ipn", ...)
+         throws NameNotFoundException even when Tailscale is actually installed, and the
+         market://details intent below can fail to resolve. See TailscaleStatus.kt. -->
+    <queries>
+        <package android:name="com.tailscale.ipn" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="market" />
+        </intent>
+    </queries>
+
     <application
         android:name=".ClinicHostApplication"
         android:allowBackup="false"

@@ -42,6 +42,7 @@ import com.clinichost.app.service.ServerSettingsStore
 import com.clinichost.app.service.ServerStatus
 import com.clinichost.app.service.SmsResult
 import com.clinichost.app.service.SmsReminderSender
+import com.clinichost.app.service.TailscaleStatus
 import com.clinicsystem.core.monitoring.ConnectedClientsTracker
 import java.text.DateFormat
 import java.time.Duration
@@ -257,6 +258,17 @@ private fun AdvancedDashboard(
         )
         HotspotCredentialsSection(settings = settings, enabled = hotspotStatus is HotspotState.Off || hotspotStatus is HotspotState.Failed)
         HotspotSection(hotspotStatus = hotspotStatus, onStart = onStartHotspot, onStop = onStopHotspot)
+
+        HorizontalDivider()
+
+        Text("Remote access (Tailscale)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "Lets a device outside this Wi-Fi network (a doctor's phone, another location) " +
+                "reach this server securely over the internet, using the exact address this " +
+                "device gets assigned below.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        RemoteAccessSection(settings = settings)
 
         HorizontalDivider()
 
@@ -933,6 +945,72 @@ private fun HotspotSection(hotspotStatus: HotspotState, onStart: () -> Unit, onS
                 color = MaterialTheme.colorScheme.error,
             )
             is HotspotState.Off -> {}
+        }
+    }
+}
+
+/**
+ * Surfaces whether Tailscale is installed and connected, without leaving this dashboard —
+ * [TailscaleStatus.connectedAddress] is what a remote device should type into clinic-app's own
+ * "Find server" manual-entry field (see login_screen.dart), so showing it here saves a trip to
+ * Tailscale's own app just to read it off its device list.
+ */
+@Composable
+private fun RemoteAccessSection(settings: ServerSettingsStore) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var installed by remember { mutableStateOf(TailscaleStatus.isInstalled(context)) }
+    var address by remember { mutableStateOf(TailscaleStatus.connectedAddress()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            installed = TailscaleStatus.isInstalled(context)
+            address = TailscaleStatus.connectedAddress()
+            kotlinx.coroutines.delay(3_000)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when {
+            !installed -> {
+                Text(
+                    "⚠ Tailscale is not installed on this device",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Text(
+                    "1. Install Tailscale (free) below\n" +
+                        "2. Open it and sign in with any Google/Microsoft/email account\n" +
+                        "3. Install Tailscale on the remote device too, signed in with the SAME account\n" +
+                        "4. Come back here for the address to enter on that remote device",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Button(onClick = { TailscaleStatus.openInPlayStore(context) }) { Text("Install Tailscale") }
+            }
+            address == null -> {
+                Text(
+                    "⚠ Installed, but not connected right now",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Text(
+                    "Open Tailscale and make sure it's signed in and the switch at the top is on.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Button(onClick = { TailscaleStatus.openApp(context) }) { Text("Open Tailscale") }
+            }
+            else -> {
+                Text(
+                    "✓ Connected",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    "On the remote device's clinic-app, tap \"Find server\" → \"Enter address " +
+                        "manually\" and type:",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text("http://$address:${settings.port}", fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
