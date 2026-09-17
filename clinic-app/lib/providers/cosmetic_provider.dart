@@ -14,6 +14,7 @@ class CosmeticProvider with ChangeNotifier {
   static const String _sessionsType = 'cosmetic_sessions';
   static const String _packagesType = 'cosmetic_packages';
   static const String _catalogType = 'cosmetic_catalog_services';
+  static const String _settingsType = 'cosmetic_settings';
 
   final List<CosmeticSession> _sessions = [];
   final List<CosmeticPackage> _packages = [];
@@ -74,6 +75,13 @@ class CosmeticProvider with ChangeNotifier {
   /// server round-trip completes.
   Future<void> _loadLocalCosmeticData(String clinicId) async {
     try {
+      final settingsRows = await _localDb.getEntities(_settingsType, clinicId);
+      if (settingsRows.isNotEmpty) _applySettingsJson(settingsRows.first);
+      // Restores whether an offline settings edit is still waiting to reach the server — without
+      // this, an app restart while offline would silently drop it the moment loadData() next
+      // succeeds and overwrites these fields with the (stale) server copy.
+      _settingsDirty = (await _localDb.getUnsyncedEntityIds(_settingsType, clinicId)).isNotEmpty;
+
       final sessions = await _localDb.getEntities(_sessionsType, clinicId);
       _sessions
         ..clear()
@@ -535,29 +543,14 @@ class CosmeticProvider with ChangeNotifier {
     if (clinicId == null || clinicId == 'main_clinic') return;
 
     try {
-      // Load Settings
+      // Load Settings — skipped when _settingsDirty, same reasoning as skipping pending
+      // sessions/packages/catalog items below: a routine refresh must not clobber an offline
+      // settings edit that hasn't reached the server yet.
       final settings = await _api.getCosmeticSettings(clinicId);
-      if (settings != null) {
+      if (settings != null && !_settingsDirty) {
         final data = ClinicSystemApiService.cosmeticSettingsResponseToJson(settings);
-        if (data.containsKey('exchangeRate')) _exchangeRate = (data['exchangeRate'] as num).toDouble();
-        if (data['laserMachineSettings'] != null) {
-          final loadedSettings = Map<String, dynamic>.from(data['laserMachineSettings']);
-          loadedSettings.forEach((key, value) {
-            _laserMachineSettings[key] = LaserMachine.fromJson(Map<String, dynamic>.from(value));
-          });
-        }
-        if (data['botoxBrands'] != null) _botoxBrands = List<String>.from(data['botoxBrands']);
-        if (data['fillerBrands'] != null) _fillerBrands = List<String>.from(data['fillerBrands']);
-        if (data['skinCareTreatments'] != null) _skinCareTreatments = List<String>.from(data['skinCareTreatments']);
-        if (data['skinCareSerums'] != null) _skinCareSerums = List<String>.from(data['skinCareSerums']);
-        if (data['patientLaserDefaults'] != null) {
-          _patientLaserDefaults.clear();
-          (data['patientLaserDefaults'] as Map).forEach((patientId, machines) {
-            _patientLaserDefaults[patientId as String] = (machines as Map).map(
-              (machine, value) => MapEntry(machine as String, Map<String, dynamic>.from(value)),
-            );
-          });
-        }
+        _applySettingsJson(data);
+        await _localDb.saveEntity(_settingsType, _settingsToJson(clinicId), isSynced: true);
       }
 
       // Load Sessions — merge rather than replace so a pending local session (in
@@ -634,9 +627,53 @@ class CosmeticProvider with ChangeNotifier {
     }
   }
 
+  /// The full settings blob as stored both locally (via `saveEntity`) and on the server (via
+  /// `upsertCosmeticSettings`) — one row per clinic, keyed by [clinicId] as its "id" since there's
+  /// no separate settings id.
+  Map<String, dynamic> _settingsToJson(String clinicId) => {
+    'id': clinicId,
+    'clinicId': clinicId,
+    'exchangeRate': _exchangeRate,
+    'laserMachineSettings': _laserMachineSettings.map((k, v) => MapEntry(k, v.toJson())),
+    'botoxBrands': _botoxBrands,
+    'fillerBrands': _fillerBrands,
+    'skinCareTreatments': _skinCareTreatments,
+    'skinCareSerums': _skinCareSerums,
+    'patientLaserDefaults': _patientLaserDefaults,
+  };
+
+  /// Shared by [loadData] (applying the server's copy) and [_loadLocalCosmeticData] (applying the
+  /// local cache) so the two can't drift into parsing the same JSON shape differently.
+  void _applySettingsJson(Map<String, dynamic> data) {
+    if (data.containsKey('exchangeRate')) _exchangeRate = (data['exchangeRate'] as num).toDouble();
+    if (data['laserMachineSettings'] != null) {
+      final loadedSettings = Map<String, dynamic>.from(data['laserMachineSettings']);
+      loadedSettings.forEach((key, value) {
+        _laserMachineSettings[key] = LaserMachine.fromJson(Map<String, dynamic>.from(value));
+      });
+    }
+    if (data['botoxBrands'] != null) _botoxBrands = List<String>.from(data['botoxBrands']);
+    if (data['fillerBrands'] != null) _fillerBrands = List<String>.from(data['fillerBrands']);
+    if (data['skinCareTreatments'] != null) _skinCareTreatments = List<String>.from(data['skinCareTreatments']);
+    if (data['skinCareSerums'] != null) _skinCareSerums = List<String>.from(data['skinCareSerums']);
+    if (data['patientLaserDefaults'] != null) {
+      _patientLaserDefaults.clear();
+      (data['patientLaserDefaults'] as Map).forEach((patientId, machines) {
+        _patientLaserDefaults[patientId as String] = (machines as Map).map(
+          (machine, value) => MapEntry(machine as String, Map<String, dynamic>.from(value)),
+        );
+      });
+    }
+  }
+
   Future<void> _syncSettings() async {
     final clinicId = _currentUser?.clinicId;
     if (clinicId == null || clinicId == 'main_clinic') return;
+
+    // Local-first, same as sessions/packages/catalog: this survives an app restart while offline,
+    // where an in-memory-only _settingsDirty flag would otherwise be silently lost and the next
+    // successful loadData() would overwrite this edit with the server's stale copy.
+    await _localDb.saveEntity(_settingsType, _settingsToJson(clinicId), isSynced: false);
 
     _isSyncing = true;
     notifyListeners();
@@ -655,6 +692,7 @@ class CosmeticProvider with ChangeNotifier {
       );
       _lastSyncTime = DateTime.now();
       _settingsDirty = false;
+      await _localDb.updateEntitySyncStatus(_settingsType, clinicId, true);
     } catch (e) {
       debugPrint('CosmeticProvider: settings sync failed: $e');
       _settingsDirty = true;
