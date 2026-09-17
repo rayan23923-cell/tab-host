@@ -106,23 +106,30 @@ class _DicomViewerWidgetState extends State<DicomViewerWidget> {
           }
 
           // LOG ALL TAGS for debugging to identify available spacing metadata
+          //
+          // NOTE: TagModel (from package:dicom_parser) has no `.tag` property — only `.group`,
+          // `.element`, and a getTag() method returning "$group,$element". Every `t.tag` access
+          // below used to throw NoSuchMethodError on the very first tag, which the outer catch
+          // swallowed silently — aborting spacing/magnification/rows/cols parsing entirely and
+          // leaving every measurement to fall back to a hardcoded, physically meaningless
+          // 0.1-mm-per-screen-pixel guess (see the early-return in _calculateDistanceMm).
           for (var t in tags) {
-            debugPrint('DICOM TAG: ${t.tag} = ${t.value}');
+            debugPrint('DICOM TAG: ${t.getTag()} = ${t.value}');
           }
 
           // Search spacing tags in priority order
           dynamic findTag(String identifier) {
-            return tags.firstWhere((t) => t.tag == identifier || (t.tag is String && t.tag.contains(identifier)), orElse: () => null);
+            return tags.firstWhere((t) => t.getTag() == identifier, orElse: () => null);
           }
 
           parseSpacing(findTag("0028,0030"));
           if (_pixelSpacingX == 0.1) parseSpacing(findTag("0018,1164"));
           if (_pixelSpacingX == 0.1) parseSpacing(findTag("0018,2010"));
-          
+
           debugPrint('Parsed Spacing: $_pixelSpacingX, $_pixelSpacingY');
-          
+
           // Apply magnification factor if found (0018,1114)
-          final magTag = tags.firstWhere((t) => t.tag == "0018,1114", orElse: () => null);
+          final magTag = tags.firstWhere((t) => t.getTag() == "0018,1114", orElse: () => null);
           if (magTag != null && magTag.value != null) {
             final mag = double.tryParse(magTag.value.toString()) ?? 1.0;
             debugPrint('Magnification Tag Found: $mag');
@@ -142,8 +149,8 @@ class _DicomViewerWidgetState extends State<DicomViewerWidget> {
           } catch (_) {}
 
           // Refine with tags if possible
-          final rowsTag = tags.firstWhere((t) => t.tag == "0028,0010" || t.tag.contains("Rows"), orElse: () => null);
-          final colsTag = tags.firstWhere((t) => t.tag == "0028,0011" || t.tag.contains("Columns"), orElse: () => null);
+          final rowsTag = tags.firstWhere((t) => t.getTag() == "0028,0010" || (t.tagDescription as String).contains("Rows"), orElse: () => null);
+          final colsTag = tags.firstWhere((t) => t.getTag() == "0028,0011" || (t.tagDescription as String).contains("Columns"), orElse: () => null);
           if (rowsTag != null) _sourceRows = int.tryParse(rowsTag.value.toString()) ?? _sourceRows;
           if (colsTag != null) _sourceCols = int.tryParse(colsTag.value.toString()) ?? _sourceCols;
         } catch (_) {}
