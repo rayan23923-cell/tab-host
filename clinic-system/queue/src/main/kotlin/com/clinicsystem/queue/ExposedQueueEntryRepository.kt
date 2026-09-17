@@ -24,6 +24,7 @@ class ExposedQueueEntryRepository(private val database: Database) : QueueEntryRe
                 it[timestamp] = entry.timestamp
                 it[sequenceNumber] = entry.sequenceNumber
                 it[isCalled] = entry.isCalled
+                it[windowId] = entry.windowId
                 it[base64Audio] = entry.base64Audio
                 it[createdAt] = entry.createdAt
                 it[updatedAt] = entry.updatedAt
@@ -50,6 +51,7 @@ class ExposedQueueEntryRepository(private val database: Database) : QueueEntryRe
                 it[timestamp] = entry.timestamp
                 it[sequenceNumber] = entry.sequenceNumber
                 it[isCalled] = entry.isCalled
+                it[windowId] = entry.windowId
                 it[base64Audio] = entry.base64Audio
                 it[updatedAt] = entry.updatedAt
             }
@@ -71,6 +73,7 @@ class ExposedQueueEntryRepository(private val database: Database) : QueueEntryRe
         timestamp = row[QueueEntriesTable.timestamp],
         sequenceNumber = row[QueueEntriesTable.sequenceNumber],
         isCalled = row[QueueEntriesTable.isCalled],
+        windowId = row[QueueEntriesTable.windowId],
         base64Audio = row[QueueEntriesTable.base64Audio],
         createdAt = row[QueueEntriesTable.createdAt],
         updatedAt = row[QueueEntriesTable.updatedAt],

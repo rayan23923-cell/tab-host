@@ -33,6 +33,7 @@ import com.clinicsystem.api.routes.notesRoutes
 import com.clinicsystem.api.routes.cosmeticRoutes
 import com.clinicsystem.api.routes.pharmacyRoutes
 import com.clinicsystem.api.routes.queueRoutes
+import com.clinicsystem.api.routes.queueWindowRoutes
 import com.clinicsystem.api.routes.xrayRoutes
 import com.clinicsystem.core.config.AppConfig
 import com.clinicsystem.database.DataSourceFactory
@@ -113,8 +114,10 @@ import com.clinicsystem.laboratory.LabRequestService
 import com.clinicsystem.laboratory.LabTestService
 import com.clinicsystem.laboratory.LaboratoryMigrations
 import com.clinicsystem.queue.ExposedQueueEntryRepository
+import com.clinicsystem.queue.ExposedQueueWindowRepository
 import com.clinicsystem.queue.QueueEntryService
 import com.clinicsystem.queue.QueueMigrations
+import com.clinicsystem.queue.QueueWindowService
 import com.clinicsystem.xray.ExposedXRayRequestRepository
 import com.clinicsystem.xray.ExposedXRayTypeRepository
 import com.clinicsystem.xray.XRayMigrations
@@ -253,7 +256,9 @@ fun Application.module(
     val prescriptionService = PrescriptionService(ExposedPrescriptionRepository(database))
     val costEntryService = CostEntryService(ExposedCostEntryRepository(database))
     val expenseEntryService = ExpenseEntryService(ExposedExpenseEntryRepository(database))
-    val queueEntryService = QueueEntryService(ExposedQueueEntryRepository(database))
+    val queueEntryRepository = ExposedQueueEntryRepository(database)
+    val queueEntryService = QueueEntryService(queueEntryRepository)
+    val queueWindowService = QueueWindowService(ExposedQueueWindowRepository(database), queueEntryRepository)
     val labTestService = LabTestService(ExposedLabTestRepository(database))
     val labGroupService = LabGroupService(ExposedLabGroupRepository(database))
     val labRequestService = LabRequestService(ExposedLabRequestRepository(database))
@@ -306,6 +311,7 @@ fun Application.module(
         appointmentRoutes(appointmentService, clinicUsers, jwtService)
         financeRoutes(costEntryService, expenseEntryService, clinicUsers, jwtService)
         queueRoutes(queueEntryService, clinicUsers, jwtService)
+        queueWindowRoutes(queueWindowService, clinicUsers, jwtService)
         laboratoryRoutes(labTestService, labGroupService, labRequestService, clinicUsers, jwtService)
         xrayRoutes(xrayTypeService, xrayRequestService, clinicUsers, jwtService)
         pharmacyRoutes(

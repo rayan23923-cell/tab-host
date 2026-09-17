@@ -14,6 +14,7 @@ class QueueEntryService(private val entries: QueueEntryRepository) {
         sequenceNumber: Int,
         base64Audio: String?,
         id: String? = null,
+        windowId: String? = null,
     ): QueueEntry {
         if (id != null && entries.findById(id) != null) {
             throw AppException.Conflict(code = "QUEUE_ENTRY_ID_TAKEN", message = "A queue entry with this id already exists")
@@ -27,6 +28,7 @@ class QueueEntryService(private val entries: QueueEntryRepository) {
             timestamp = timestamp,
             sequenceNumber = sequenceNumber,
             isCalled = false,
+            windowId = windowId,
             base64Audio = base64Audio,
             createdAt = now,
             updatedAt = now,
@@ -43,6 +45,13 @@ class QueueEntryService(private val entries: QueueEntryRepository) {
     suspend fun markAsCalled(id: String): QueueEntry {
         val existing = getEntry(id)
         val updated = existing.copy(isCalled = true, updatedAt = Instant.now().toString())
+        entries.update(updated)
+        return updated
+    }
+
+    suspend fun assignWindow(id: String, windowId: String?): QueueEntry {
+        val existing = getEntry(id)
+        val updated = existing.copy(windowId = windowId, updatedAt = Instant.now().toString())
         entries.update(updated)
         return updated
     }

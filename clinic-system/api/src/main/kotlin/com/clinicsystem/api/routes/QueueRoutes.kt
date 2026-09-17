@@ -1,5 +1,6 @@
 package com.clinicsystem.api.routes
 
+import com.clinicsystem.api.dto.AssignQueueWindowRequest
 import com.clinicsystem.api.dto.CreateQueueEntryRequest
 import com.clinicsystem.api.dto.QueueEntryResponse
 import com.clinicsystem.api.plugins.requireClinicAccess
@@ -51,6 +52,7 @@ fun Route.queueRoutes(queue: QueueEntryService, clinicUsers: ClinicUserRepositor
                 sequenceNumber = request.sequenceNumber,
                 base64Audio = request.base64Audio,
                 id = request.id,
+                windowId = request.windowId,
             )
             broadcastRefresh(clinicId, "queue_updated")
             call.respond(HttpStatusCode.Created, entry.toResponse())
@@ -62,6 +64,17 @@ fun Route.queueRoutes(queue: QueueEntryService, clinicUsers: ClinicUserRepositor
             call.requireClinicAccess(caller, clinicId)
             val existing = call.findQueueEntryInClinic(queue, clinicId)
             val updated = queue.markAsCalled(existing.id)
+            broadcastRefresh(clinicId, "queue_updated")
+            call.respond(updated.toResponse())
+        }
+
+        put("/{id}/window") {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_QUEUE)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val existing = call.findQueueEntryInClinic(queue, clinicId)
+            val request = call.receive<AssignQueueWindowRequest>()
+            val updated = queue.assignWindow(existing.id, request.windowId)
             broadcastRefresh(clinicId, "queue_updated")
             call.respond(updated.toResponse())
         }
@@ -96,6 +109,7 @@ private fun QueueEntry.toResponse() = QueueEntryResponse(
     timestamp = timestamp,
     sequenceNumber = sequenceNumber,
     isCalled = isCalled,
+    windowId = windowId,
     base64Audio = base64Audio,
     createdAt = createdAt,
     updatedAt = updatedAt,

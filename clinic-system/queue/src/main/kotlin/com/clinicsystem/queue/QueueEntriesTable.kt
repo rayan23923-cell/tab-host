@@ -10,6 +10,7 @@ object QueueEntriesTable : Table("queue_entries") {
     val timestamp = varchar("timestamp", 64)
     val sequenceNumber = integer("sequence_number")
     val isCalled = bool("is_called").default(false)
+    val windowId = varchar("window_id", 36).nullable()
     val base64Audio = text("base64_audio").nullable()
     val createdAt = varchar("created_at", 64)
     val updatedAt = varchar("updated_at", 64)

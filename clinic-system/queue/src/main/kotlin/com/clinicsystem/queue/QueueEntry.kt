@@ -9,6 +9,8 @@ data class QueueEntry(
     val timestamp: String,
     val sequenceNumber: Int,
     val isCalled: Boolean,
+    /** Which [QueueWindow] this ticket is assigned to, if any — null means the unassigned pool. */
+    val windowId: String?,
     /** Base64-encoded TTS announcement audio the client generated for this ticket, round-tripped
      * as-is — the server never decodes or interprets it. */
     val base64Audio: String?,
