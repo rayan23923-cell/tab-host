@@ -6,6 +6,8 @@ import 'package:dicom_parser/dicom_parser.dart';
 import 'package:image/image.dart' as img;
 import 'package:azo_clinic/services/dental_ai_service.dart';
 import 'package:azo_clinic/services/system_service.dart';
+import 'package:azo_clinic/services/clinic_system_api_service.dart';
+import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 import 'package:vector_math/vector_math_64.dart' hide Colors;
 import 'package:azo_clinic/utils/image_utils.dart';
@@ -76,9 +78,19 @@ class _DicomViewerWidgetState extends State<DicomViewerWidget> {
   Future<void> _loadDicom() async {
     setState(() => _isLoading = true);
     try {
-      final file = File(widget.paths[_currentIndex]);
-      final model = await DICOMParser().parseDICOMFile(await file.readAsBytes());
-      
+      final pathOrUrl = widget.paths[_currentIndex];
+      // A synced file's "path" is actually a server-relative URL (see _patientFileImage's own
+      // isRemoteFileRef check) — File() can't open that, so fetch its bytes over HTTP instead of
+      // reading straight off disk whenever it isn't a local path.
+      final Uint8List rawBytes = ClinicSystemApiService.isRemoteFileRef(pathOrUrl)
+          ? await () async {
+              final api = ClinicSystemApiService();
+              final response = await http.get(Uri.parse(api.absoluteFileUrl(pathOrUrl)), headers: api.fileAuthHeaders);
+              return response.bodyBytes;
+            }()
+          : await File(pathOrUrl).readAsBytes();
+      final model = await DICOMParser().parseDICOMFile(rawBytes);
+
       if (model != null) {
         _imageBytes = model.imageBytes;
         
@@ -117,9 +129,21 @@ class _DicomViewerWidgetState extends State<DicomViewerWidget> {
             debugPrint('DICOM TAG: ${t.getTag()} = ${t.value}');
           }
 
-          // Search spacing tags in priority order
+          // Search spacing tags in priority order.
+          //
+          // NOT tags.firstWhere(orElse: () => null): `tags` is cast to List<dynamic> above, but
+          // that cast doesn't change the list's actual runtime type (still List<TagModel>), so
+          // firstWhere's generated `orElse` parameter type is still `TagModel Function()?` —
+          // TagModel is non-nullable, so `() => null` (inferred as `Null Function()`) throws
+          // "type '() => Null' is not a subtype of type '(() => TagModel)?'" the moment any tag
+          // is missing. That exception was silently swallowed by this block's outer catch,
+          // aborting spacing/magnification/rows/cols parsing entirely — the same failure mode as
+          // the `t.tag` bug noted below, just one layer deeper. A plain loop sidesteps generics.
           dynamic findTag(String identifier) {
-            return tags.firstWhere((t) => t.getTag() == identifier, orElse: () => null);
+            for (final t in tags) {
+              if (t.getTag() == identifier) return t;
+            }
+            return null;
           }
 
           parseSpacing(findTag("0028,0030"));
@@ -129,7 +153,7 @@ class _DicomViewerWidgetState extends State<DicomViewerWidget> {
           debugPrint('Parsed Spacing: $_pixelSpacingX, $_pixelSpacingY');
 
           // Apply magnification factor if found (0018,1114)
-          final magTag = tags.firstWhere((t) => t.getTag() == "0018,1114", orElse: () => null);
+          final magTag = findTag("0018,1114");
           if (magTag != null && magTag.value != null) {
             final mag = double.tryParse(magTag.value.toString()) ?? 1.0;
             debugPrint('Magnification Tag Found: $mag');
@@ -149,8 +173,14 @@ class _DicomViewerWidgetState extends State<DicomViewerWidget> {
           } catch (_) {}
 
           // Refine with tags if possible
-          final rowsTag = tags.firstWhere((t) => t.getTag() == "0028,0010" || (t.tagDescription as String).contains("Rows"), orElse: () => null);
-          final colsTag = tags.firstWhere((t) => t.getTag() == "0028,0011" || (t.tagDescription as String).contains("Columns"), orElse: () => null);
+          dynamic findTagWhere(bool Function(dynamic) test) {
+            for (final t in tags) {
+              if (test(t)) return t;
+            }
+            return null;
+          }
+          final rowsTag = findTagWhere((t) => t.getTag() == "0028,0010" || (t.tagDescription as String).contains("Rows"));
+          final colsTag = findTagWhere((t) => t.getTag() == "0028,0011" || (t.tagDescription as String).contains("Columns"));
           if (rowsTag != null) _sourceRows = int.tryParse(rowsTag.value.toString()) ?? _sourceRows;
           if (colsTag != null) _sourceCols = int.tryParse(colsTag.value.toString()) ?? _sourceCols;
         } catch (_) {}
@@ -160,7 +190,7 @@ class _DicomViewerWidgetState extends State<DicomViewerWidget> {
         });
       } else {
         // Fallback for non-DICOM
-        _imageBytes = await file.readAsBytes();
+        _imageBytes = rawBytes;
         try {
           final decoded = img.decodeImage(_imageBytes!);
           if (decoded != null) {
