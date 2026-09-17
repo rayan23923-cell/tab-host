@@ -2,4 +2,5 @@
     <string name="app_name">Clinic Host</string>
     <string name="notification_channel_name">Clinic Server</string>
     <string name="notification_channel_description">Keeps the clinic server running in the background</string>
+    <string name="tailscale_reconnect_service_description">Taps Tailscale\'s own "Connect" button whenever it shows disconnected (e.g. after this tablet reboots), since Android has no other way for one app to start another app\'s VPN. Only ever looks at Tailscale\'s screen — never any other app.</string>
 </resources>

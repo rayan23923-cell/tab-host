@@ -2,8 +2,10 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:azo_clinic/models/image_markup_data.dart';
 import 'package:azo_clinic/utils/image_utils.dart';
+import 'package:azo_clinic/services/clinic_system_api_service.dart';
 import 'package:path/path.dart' as p;
 import 'dart:convert';
 
@@ -56,9 +58,24 @@ class _ImageMarkupScreenState extends State<ImageMarkupScreen> {
     _loadMarkup();
   }
 
+  /// Where markup annotations are persisted. [widget.imagePath] is a real filesystem path for a
+  /// not-yet-synced photo, but once `PatientProvider` promotes it to a remote file ref (see
+  /// `_promoteToRemoteFile`), it becomes a server URL/path that can't be used as a local file
+  /// path directly (and isn't guaranteed to still exist on disk here) — so the sidecar always
+  /// lives in this app's own storage, keyed by a filename-safe version of [widget.imagePath].
+  Future<File> _markupSidecarFile() async {
+    final appDir = await getApplicationDocumentsDirectory();
+    final dir = Directory('${appDir.path}/patient_images/markups');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    final safeName = widget.imagePath.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    return File('${dir.path}/$safeName.json');
+  }
+
   Future<void> _loadMarkup() async {
     try {
-      final markupFile = File('${widget.imagePath}.json');
+      final markupFile = await _markupSidecarFile();
       if (await markupFile.exists()) {
         final content = await markupFile.readAsString();
         final data = ImageMarkupData.fromJson(jsonDecode(content));
@@ -198,6 +215,28 @@ class _ImageMarkupScreenState extends State<ImageMarkupScreen> {
     );
   }
   
+  /// Mirrors `_patientFileImage`'s local-vs-synced check (see `patient_details_screen.dart`):
+  /// once a photo is uploaded, `widget.imagePath` becomes a remote file ref, not a real path on
+  /// this device, so `Image.file` on it just fails silently and the canvas stays blank.
+  Widget _buildBaseImage() {
+    if (ClinicSystemApiService.isRemoteFileRef(widget.imagePath)) {
+      final api = ClinicSystemApiService();
+      return Image.network(
+        api.absoluteFileUrl(widget.imagePath),
+        headers: api.fileAuthHeaders,
+        fit: BoxFit.contain,
+        width: 1000,
+        height: 1000,
+      );
+    }
+    return Image.file(
+      File(widget.imagePath),
+      fit: BoxFit.contain,
+      width: 1000,
+      height: 1000,
+    );
+  }
+
   Widget _buildCanvas() {
     return RepaintBoundary(
       key: _canvasKey,
@@ -211,14 +250,7 @@ class _ImageMarkupScreenState extends State<ImageMarkupScreen> {
             alignment: Alignment.center,
             children: [
               // 1. Image
-              Center(
-                child: Image.file(
-                  File(widget.imagePath),
-                  fit: BoxFit.contain,
-                  width: 1000,
-                  height: 1000,
-                ),
-              ),
+              Center(child: _buildBaseImage()),
               
               // 2. Interaction Layer
               Positioned.fill(
@@ -413,7 +445,7 @@ class _ImageMarkupScreenState extends State<ImageMarkupScreen> {
         rotationQuarter: _rotationQuarter,
       );
 
-      final markupFile = File('${widget.imagePath}.json');
+      final markupFile = await _markupSidecarFile();
       await markupFile.writeAsString(jsonEncode(data.toJson()));
 
       if (mounted) Navigator.pop(context, true);

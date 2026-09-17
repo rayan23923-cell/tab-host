@@ -42,6 +42,7 @@ import com.clinichost.app.service.ServerSettingsStore
 import com.clinichost.app.service.ServerStatus
 import com.clinichost.app.service.SmsResult
 import com.clinichost.app.service.SmsReminderSender
+import com.clinichost.app.service.TailscaleStatus
 import com.clinicsystem.core.monitoring.ConnectedClientsTracker
 import java.text.DateFormat
 import java.time.Duration
@@ -257,6 +258,17 @@ private fun AdvancedDashboard(
         )
         HotspotCredentialsSection(settings = settings, enabled = hotspotStatus is HotspotState.Off || hotspotStatus is HotspotState.Failed)
         HotspotSection(hotspotStatus = hotspotStatus, onStart = onStartHotspot, onStop = onStopHotspot)
+
+        HorizontalDivider()
+
+        Text("Remote access (Tailscale)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "Lets a device outside this Wi-Fi network (a doctor's phone, another location) " +
+                "reach this server securely over the internet, using the exact address this " +
+                "device gets assigned below.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        RemoteAccessSection(settings = settings)
 
         HorizontalDivider()
 
@@ -933,6 +945,120 @@ private fun HotspotSection(hotspotStatus: HotspotState, onStart: () -> Unit, onS
                 color = MaterialTheme.colorScheme.error,
             )
             is HotspotState.Off -> {}
+        }
+    }
+}
+
+/**
+ * Surfaces whether Tailscale is installed and connected, without leaving this dashboard —
+ * [TailscaleStatus.connectedAddress] is what a remote device should type into clinic-app's own
+ * "Find server" manual-entry field (see login_screen.dart), so showing it here saves a trip to
+ * Tailscale's own app just to read it off its device list.
+ */
+@Composable
+private fun RemoteAccessSection(settings: ServerSettingsStore) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var installed by remember { mutableStateOf(TailscaleStatus.isInstalled(context)) }
+    var address by remember { mutableStateOf(TailscaleStatus.connectedAddress()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            installed = TailscaleStatus.isInstalled(context)
+            address = TailscaleStatus.connectedAddress()
+            kotlinx.coroutines.delay(3_000)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when {
+            !installed -> {
+                Text(
+                    "⚠ Tailscale is not installed on this device",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Text(
+                    "1. Install Tailscale (free) below\n" +
+                        "2. Open it and sign in with any Google/Microsoft/email account\n" +
+                        "3. Install Tailscale on the remote device too, signed in with the SAME account\n" +
+                        "4. Come back here for the address to enter on that remote device",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Button(onClick = { TailscaleStatus.openInPlayStore(context) }) { Text("Install Tailscale") }
+            }
+            address == null -> {
+                Text(
+                    "⚠ Installed, but not connected right now",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Text(
+                    "Open Tailscale and make sure it's signed in and the switch at the top is on.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Button(onClick = { TailscaleStatus.openApp(context) }) { Text("Open Tailscale") }
+            }
+            else -> {
+                Text(
+                    "✓ Connected",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    "On the remote device's clinic-app, tap \"Find server\" → \"Enter address " +
+                        "manually\" and type:",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text("http://$address:${settings.port}", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        if (installed) {
+            HorizontalDivider()
+            AutoReconnectSection()
+        }
+    }
+}
+
+/**
+ * Android's own "Always-on VPN" toggle — the OS-native fix for this — is locked out by the
+ * manufacturer on this hardware (confirmed directly in Settings → Network → VPN → Tailscale →
+ * edit: both switches there are greyed out). This accessibility service is the fallback: see
+ * [TailscaleReconnectAccessibilityService]'s own doc comment for why it's the only remaining
+ * lever, and why it's scoped so it can only ever act on Tailscale's own screen.
+ */
+@Composable
+private fun AutoReconnectSection() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var enabled by remember { mutableStateOf(TailscaleStatus.isAccessibilityServiceEnabled(context)) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            enabled = TailscaleStatus.isAccessibilityServiceEnabled(context)
+            kotlinx.coroutines.delay(3_000)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Auto-reconnect after reboot", fontWeight = FontWeight.Bold)
+        Text(
+            "Android's own \"Always-on VPN\" setting — the normal fix for this — is disabled by " +
+                "this tablet's manufacturer, so Tailscale needs one manual tap after every " +
+                "reboot to reconnect. This lets a background accessibility service do that tap " +
+                "for you: it only ever reads Tailscale's own screen and taps its \"Connect\" " +
+                "button, nothing else.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (enabled) {
+            Text("✓ Enabled", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+        } else {
+            Button(onClick = { TailscaleStatus.openAccessibilitySettings(context) }) {
+                Text("Enable auto-reconnect")
+            }
+            Text(
+                "Opens Settings → Accessibility. Find \"Clinic Host\" and turn it on there.",
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }

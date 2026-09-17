@@ -1351,10 +1351,14 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                             enabled: context.watch<PermissionProvider>().canModifyData,
                             onSelected: (val) async {
                               if (val == 'edit') {
-                                Navigator.push(
-                                  context, 
-                                  MaterialPageRoute(builder: (context) => DicomViewerWidget(paths: [path], initialIndex: 0))
+                                final result = await Navigator.push(
+                                  context,
+                                  MaterialPageRoute(builder: (context) => ImageMarkupScreen(imagePath: path)),
                                 );
+                                if (result == true) {
+                                  await FileImage(File(path)).evict();
+                                  setState(() {});
+                                }
                               } else if (val == 'crop') {
                                 final croppedFile = await ImageCropper().cropImage(
                                   sourcePath: path,
