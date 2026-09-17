@@ -11,6 +11,8 @@ class QueueItem {
   bool isCalled;
   String? base64Audio;
   final String clinicId;
+  /// Which QueueWindow this ticket is assigned to, if any — null means the unassigned pool.
+  String? windowId;
 
   QueueItem({
     required this.id,
@@ -21,6 +23,7 @@ class QueueItem {
     this.isCalled = false,
     this.base64Audio,
     this.clinicId = 'main_clinic',
+    this.windowId,
   });
 
   Map<String, dynamic> toJson() => {
@@ -32,6 +35,7 @@ class QueueItem {
     'isCalled': isCalled,
     'base64Audio': base64Audio,
     'clinicId': clinicId,
+    'windowId': windowId,
   };
 
   factory QueueItem.fromJson(Map<String, dynamic> json) => QueueItem(
@@ -43,6 +47,7 @@ class QueueItem {
     isCalled: json['isCalled'] ?? false,
     base64Audio: json['base64Audio'],
     clinicId: json['clinicId'] ?? 'main_clinic',
+    windowId: json['windowId'],
   );
 
   QueueItem copyWith({
@@ -53,6 +58,7 @@ class QueueItem {
     bool? isCalled,
     String? base64Audio,
     String? clinicId,
+    String? windowId,
   }) {
     return QueueItem(
       id: this.id,
@@ -63,6 +69,7 @@ class QueueItem {
       isCalled: isCalled ?? this.isCalled,
       base64Audio: base64Audio ?? this.base64Audio,
       clinicId: clinicId ?? this.clinicId,
+      windowId: windowId ?? this.windowId,
     );
   }
 }

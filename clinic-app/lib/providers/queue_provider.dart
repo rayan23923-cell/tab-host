@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/queue_item.dart';
+import '../models/queue_window.dart';
 import '../services/remote_sync_service.dart';
 import '../services/realtime_service.dart';
 import '../services/clinic_system_api_service.dart';
@@ -19,9 +20,12 @@ import '../services/native_tts_service.dart';
 class QueueProvider with ChangeNotifier {
   List<QueueItem> _queue = [];
   List<QueueItem> _history = [];
+  List<QueueWindow> _windows = [];
   bool _isLoading = true;
   bool _hasMore = true;
   ClinicUser? _currentUser;
+  /// Which window's standalone TV display to show; null = shared/all-windows mode.
+  String? _tvDisplayWindowId;
 
   void updateCurrentUser(ClinicUser? user) {
     if (_currentUser?.id != user?.id || _currentUser?.clinicId != user?.clinicId) {
@@ -92,6 +96,8 @@ class QueueProvider with ChangeNotifier {
 
   List<QueueItem> get queue => _queue;
   List<QueueItem> get history => _history;
+  List<QueueWindow> get windows => _windows;
+  String? get tvDisplayWindowId => _tvDisplayWindowId;
   bool get isLoading => _isLoading;
   bool get hasMore => _hasMore;
   int get repeatCount => _repeatCount;
@@ -193,6 +199,11 @@ class QueueProvider with ChangeNotifier {
       final raw = await _api.listQueueEntries(clinicId);
       _queue = raw.map((item) => QueueItem.fromJson(ClinicSystemApiService.queueEntryResponseToJson(item))).toList();
       _queue.sort((a, b) => a.sequenceNumber.compareTo(b.sequenceNumber));
+
+      final rawWindows = await _api.listQueueWindows(clinicId);
+      _windows = rawWindows.map((item) => QueueWindow.fromJson(ClinicSystemApiService.queueWindowResponseToJson(item))).toList();
+      _windows.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+
       _hasMore = false;
       await _saveHistory();
     } catch (e) {
@@ -238,6 +249,10 @@ class QueueProvider with ChangeNotifier {
       } else if (command.type == RemoteCommandType.syncQueue) {
         final List<dynamic> queueData = command.data['queue'];
         _queue = queueData.map((item) => QueueItem.fromJson(item)).toList();
+        final List<dynamic>? windowsData = command.data['windows'];
+        if (windowsData != null) {
+          _windows = windowsData.map((item) => QueueWindow.fromJson(item)).toList();
+        }
         _saveHistory();
         notifyListeners();
       } else if (command.type == RemoteCommandType.standby) {
@@ -502,6 +517,8 @@ class QueueProvider with ChangeNotifier {
     _announceSuffix = prefs.getString('queue_announce_suffix') ?? '';
     _selectedTtsEngine = prefs.getString('queue_selected_tts_engine') ?? '';
     _sendAudioData = prefs.getBool('queue_send_audio_data') ?? false;
+    final tvDisplayWindowId = prefs.getString('queue_tv_display_window_id');
+    _tvDisplayWindowId = (tvDisplayWindowId == null || tvDisplayWindowId.isEmpty) ? null : tvDisplayWindowId;
 
     debugPrint('QueueProvider: Settings loaded. ReceiverMode: $_isReceiverMode');
 
@@ -581,6 +598,13 @@ class QueueProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setTvDisplayWindowId(String? windowId) async {
+    _tvDisplayWindowId = windowId;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('queue_tv_display_window_id', windowId ?? '');
+    notifyListeners();
+  }
+
   Future<void> _saveHistory() async {
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
     final prefs = await SharedPreferences.getInstance();
@@ -591,10 +615,10 @@ class QueueProvider with ChangeNotifier {
     await prefs.setString('patient_queue_history_$clinicId', encodedHistory);
   }
 
-  Future<void> addToQueue(String name, String service) async {
+  Future<void> addToQueue(String name, String service, {String? windowId}) async {
     final int nextSeq = _queue.isEmpty ? 1 : _queue.map((e) => e.sequenceNumber).reduce((a, b) => a > b ? a : b) + 1;
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    
+
     final newItem = QueueItem(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       patientName: name,
@@ -602,6 +626,7 @@ class QueueProvider with ChangeNotifier {
       timestamp: DateTime.now(),
       sequenceNumber: nextSeq,
       clinicId: clinicId,
+      windowId: windowId,
     );
 
     // Generate audio immediately when adding to queue
@@ -686,6 +711,129 @@ class QueueProvider with ChangeNotifier {
     await _saveHistory();
     syncQueueRemote(); // Sync after clear
     notifyListeners();
+  }
+
+  // --- Queue Windows (multi-window/per-doctor queue + TV display) ---
+
+  Future<void> createWindow(String name) async {
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    final nextSortOrder = _windows.isEmpty ? 0 : _windows.map((w) => w.sortOrder).reduce((a, b) => a > b ? a : b) + 1;
+    try {
+      final response = await _api.createQueueWindow(clinicId: clinicId, name: name, sortOrder: nextSortOrder);
+      _windows.add(QueueWindow.fromJson(ClinicSystemApiService.queueWindowResponseToJson(response)));
+      _windows.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    } catch (e) {
+      debugPrint('QueueProvider: create window failed for $name: $e');
+    }
+    syncQueueRemote();
+    notifyListeners();
+  }
+
+  Future<void> renameWindow(String windowId, String newName) async {
+    final index = _windows.indexWhere((w) => w.id == windowId);
+    if (index == -1) return;
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      final response = await _api.updateQueueWindow(
+        clinicId: clinicId,
+        windowId: windowId,
+        name: newName,
+        sortOrder: _windows[index].sortOrder,
+      );
+      _windows[index] = QueueWindow.fromJson(ClinicSystemApiService.queueWindowResponseToJson(response));
+    } catch (e) {
+      debugPrint('QueueProvider: rename window failed for $windowId: $e');
+    }
+    syncQueueRemote();
+    notifyListeners();
+  }
+
+  Future<void> reorderWindow(String windowId, int newSortOrder) async {
+    final index = _windows.indexWhere((w) => w.id == windowId);
+    if (index == -1) return;
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      final response = await _api.updateQueueWindow(
+        clinicId: clinicId,
+        windowId: windowId,
+        name: _windows[index].name,
+        sortOrder: newSortOrder,
+      );
+      _windows[index] = QueueWindow.fromJson(ClinicSystemApiService.queueWindowResponseToJson(response));
+      _windows.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    } catch (e) {
+      debugPrint('QueueProvider: reorder window failed for $windowId: $e');
+    }
+    syncQueueRemote();
+    notifyListeners();
+  }
+
+  Future<void> setWindowStatus(String windowId, QueueWindowStatus status, {String? statusNote}) async {
+    final index = _windows.indexWhere((w) => w.id == windowId);
+    if (index == -1) return;
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      final response = await _api.updateQueueWindowStatus(
+        clinicId: clinicId,
+        windowId: windowId,
+        status: queueWindowStatusToWire(status),
+        statusNote: statusNote,
+      );
+      _windows[index] = QueueWindow.fromJson(ClinicSystemApiService.queueWindowResponseToJson(response));
+    } catch (e) {
+      debugPrint('QueueProvider: set window status failed for $windowId: $e');
+    }
+    syncQueueRemote();
+    notifyListeners();
+  }
+
+  Future<void> deleteWindow(String windowId) async {
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    _windows.removeWhere((w) => w.id == windowId);
+    for (final item in _queue) {
+      if (item.windowId == windowId) item.windowId = null;
+    }
+    if (_tvDisplayWindowId == windowId) await setTvDisplayWindowId(null);
+    try {
+      await _api.deleteQueueWindow(clinicId: clinicId, windowId: windowId);
+    } catch (e) {
+      debugPrint('QueueProvider: delete window failed for $windowId: $e');
+    }
+    await _saveHistory();
+    syncQueueRemote();
+    notifyListeners();
+  }
+
+  /// The "Call Next" action clinic staff take at a window: finds the next uncalled entry assigned
+  /// to [windowId] (falling back to the unassigned pool if the window has none), marks it called
+  /// through the existing single-entry flow, then records it as the window's current entry.
+  /// Returns the called item so the caller can feed it into the same TTS flow the per-item call
+  /// button already uses, or null if there was nothing left to call.
+  Future<QueueItem?> callNextAtWindow(String windowId) async {
+    final assigned = _queue.where((q) => !q.isCalled && q.windowId == windowId).toList()
+      ..sort((a, b) => a.sequenceNumber.compareTo(b.sequenceNumber));
+    final unassigned = _queue.where((q) => !q.isCalled && q.windowId == null).toList()
+      ..sort((a, b) => a.sequenceNumber.compareTo(b.sequenceNumber));
+    final next = assigned.isNotEmpty ? assigned.first : (unassigned.isNotEmpty ? unassigned.first : null);
+    if (next == null) return null;
+
+    await markAsCalled(next.id);
+
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    final index = _windows.indexWhere((w) => w.id == windowId);
+    try {
+      final response = await _api.callAtQueueWindow(clinicId: clinicId, windowId: windowId, entryId: next.id);
+      if (index != -1) _windows[index] = QueueWindow.fromJson(ClinicSystemApiService.queueWindowResponseToJson(response));
+    } catch (e) {
+      debugPrint('QueueProvider: call-at-window failed for $windowId: $e');
+      if (index != -1) {
+        _windows[index].currentEntryId = next.id;
+        _windows[index].status = QueueWindowStatus.serving;
+      }
+    }
+    syncQueueRemote();
+    notifyListeners();
+    return next;
   }
 
   // --- Remote Control Methods ---
@@ -964,7 +1112,10 @@ class QueueProvider with ChangeNotifier {
   void syncQueueRemote() {
     _remoteService.sendCommand(RemoteCommand(
       type: RemoteCommandType.syncQueue,
-      data: {'queue': _queue.map((item) => item.toJson()).toList()},
+      data: {
+        'queue': _queue.map((item) => item.toJson()).toList(),
+        'windows': _windows.map((w) => w.toJson()).toList(),
+      },
     ));
   }
 

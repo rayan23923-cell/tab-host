@@ -537,8 +537,20 @@ class ClinicSystemApiService {
         'timestamp': queueItemJson['timestamp'],
         'sequenceNumber': queueItemJson['sequenceNumber'],
         'base64Audio': queueItemJson['base64Audio'],
+        'windowId': queueItemJson['windowId'],
       };
       final response = await http.post(_uri('/api/v1/clinics/$clinicId/queue'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> assignQueueEntryWindow({required String clinicId, required String queueEntryId, required String? windowId}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/queue/$queueEntryId/window'),
+        headers: _authHeaders,
+        body: jsonEncode({'windowId': windowId}),
+      );
       return _decode(response) as Map<String, dynamic>;
     });
   }
@@ -561,6 +573,64 @@ class ClinicSystemApiService {
   /// clinic-system's `QueueEntryResponse` returns, so no key remapping is
   /// needed here (unlike patients/expenses).
   static Map<String, dynamic> queueEntryResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  Future<List<Map<String, dynamic>>> listQueueWindows(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/queue-windows'), headers: _authHeaders);
+      final body = _decode(response) as List;
+      return body.cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> createQueueWindow({required String clinicId, required String name, int sortOrder = 0}) {
+    return _authorized(() async {
+      final body = {'name': name, 'sortOrder': sortOrder};
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/queue-windows'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateQueueWindow({required String clinicId, required String windowId, required String name, required int sortOrder}) {
+    return _authorized(() async {
+      final body = {'name': name, 'sortOrder': sortOrder};
+      final response = await http.put(_uri('/api/v1/clinics/$clinicId/queue-windows/$windowId'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> updateQueueWindowStatus({required String clinicId, required String windowId, required String status, String? statusNote}) {
+    return _authorized(() async {
+      final body = {'status': status, 'statusNote': statusNote};
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/queue-windows/$windowId/status'),
+        headers: _authHeaders,
+        body: jsonEncode(body),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> callAtQueueWindow({required String clinicId, required String windowId, required String entryId}) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/queue-windows/$windowId/call'),
+        headers: _authHeaders,
+        body: jsonEncode({'entryId': entryId}),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<void> deleteQueueWindow({required String clinicId, required String windowId}) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/clinics/$clinicId/queue-windows/$windowId'), headers: _authHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  /// `QueueWindow.fromJson`/`toJson` already use the same flat field names clinic-system's
+  /// `QueueWindowResponse` returns, so no key remapping is needed here.
+  static Map<String, dynamic> queueWindowResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
 
   // --- Laboratory ---
 

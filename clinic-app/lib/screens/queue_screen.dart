@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import '../providers/printer_provider.dart';
 import '../providers/permission_provider.dart';
 import '../providers/l10n_provider.dart';
 import '../models/queue_item.dart';
+import '../models/queue_window.dart';
 import '../models/ticket_template.dart';
 import '../providers/ticket_provider.dart';
 import '../widgets/ticket_renderer.dart';
@@ -33,6 +35,11 @@ class _QueueScreenState extends State<QueueScreen> {
   final AudioPlayer _audioPlayer = AudioPlayer();
   String _selectedService = 'Consultation';
   final List<String> _services = ['Consultation', 'Checkup', 'Emergency', 'Surgery', 'Other'];
+
+  /// Sentinel for the "Unassigned" filter chip — distinct from any real window id (a UUID).
+  static const String _unassignedFilterValue = '__unassigned__';
+  String? _selectedWindowFilter; // null = All
+  String? _selectedAddWindowId; // null = unassigned pool
   
   final GlobalKey _printKey = GlobalKey();
   QueueItem? _currentPrintItem;
@@ -451,6 +458,17 @@ class _QueueScreenState extends State<QueueScreen> {
                   onChanged: (val) => provider.setReceiverWaiting(val),
                 ),
                 const Divider(),
+                Text(l10n.translate('tv_display_mode'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                DropdownButton<String?>(
+                  value: provider.tvDisplayWindowId,
+                  isExpanded: true,
+                  items: [
+                    DropdownMenuItem(value: null, child: Text(l10n.translate('tv_display_all_windows'))),
+                    ...provider.windows.map((w) => DropdownMenuItem(value: w.id, child: Text(w.name))),
+                  ],
+                  onChanged: (val) => provider.setTvDisplayWindowId(val),
+                ),
+                const Divider(),
                 Text(l10n.translate('alert_type'), style: const TextStyle(fontWeight: FontWeight.bold)),
                 DropdownButton<String>(
                   value: provider.ringtone,
@@ -611,6 +629,22 @@ class _QueueScreenState extends State<QueueScreen> {
                         items: _services.map((s) => DropdownMenuItem(value: s, child: Text(l10n.translate(s.toLowerCase())))).toList(),
                         onChanged: (val) => setState(() => _selectedService = val!),
                       ),
+                      if (queueProvider.windows.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<String?>(
+                          value: _selectedAddWindowId,
+                          decoration: InputDecoration(
+                            labelText: l10n.translate('assign_window'),
+                            prefixIcon: const Icon(Icons.meeting_room),
+                            border: const OutlineInputBorder(),
+                          ),
+                          items: [
+                            DropdownMenuItem(value: null, child: Text(l10n.translate('unassigned'))),
+                            ...queueProvider.windows.map((w) => DropdownMenuItem(value: w.id, child: Text(w.name))),
+                          ],
+                          onChanged: (val) => setState(() => _selectedAddWindowId = val),
+                        ),
+                      ],
                       const SizedBox(height: 16),
                       SizedBox(
                         width: double.infinity,
@@ -630,6 +664,10 @@ class _QueueScreenState extends State<QueueScreen> {
                 ),
               ),
 
+              // Queue Windows Section (multi-window/per-doctor queue)
+              if (queueProvider.windows.isNotEmpty || context.read<PermissionProvider>().canModifyData)
+                _buildWindowsRow(queueProvider, l10n),
+
               // Queue List Section
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -639,13 +677,14 @@ class _QueueScreenState extends State<QueueScreen> {
                   ],
                 ),
               ),
+              if (queueProvider.windows.isNotEmpty) _buildWindowFilterChips(queueProvider, l10n),
               Expanded(
                 child: queueProvider.isLoading
                     ? const Center(child: CircularProgressIndicator())
                     : ListView.builder(
-                        itemCount: queueProvider.queue.length,
+                        itemCount: _filteredQueue(queueProvider).length,
                         itemBuilder: (context, index) {
-                          final item = queueProvider.queue[index];
+                          final item = _filteredQueue(queueProvider)[index];
                           return Card(
                             margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                             color: item.isCalled ? Colors.grey[200] : Colors.white,
@@ -743,6 +782,254 @@ class _QueueScreenState extends State<QueueScreen> {
     );
   }
 
+  List<QueueItem> _filteredQueue(QueueProvider provider) {
+    if (_selectedWindowFilter == null) return provider.queue;
+    if (_selectedWindowFilter == _unassignedFilterValue) {
+      return provider.queue.where((q) => q.windowId == null).toList();
+    }
+    return provider.queue.where((q) => q.windowId == _selectedWindowFilter).toList();
+  }
+
+  Widget _buildWindowFilterChips(QueueProvider provider, L10nProvider l10n) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                label: Text(l10n.translate('all')),
+                selected: _selectedWindowFilter == null,
+                onSelected: (_) => setState(() => _selectedWindowFilter = null),
+              ),
+            ),
+            ...provider.windows.map((w) => Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(
+                label: Text(w.name),
+                selected: _selectedWindowFilter == w.id,
+                onSelected: (_) => setState(() => _selectedWindowFilter = w.id),
+              ),
+            )),
+            ChoiceChip(
+              label: Text(l10n.translate('unassigned')),
+              selected: _selectedWindowFilter == _unassignedFilterValue,
+              onSelected: (_) => setState(() => _selectedWindowFilter = _unassignedFilterValue),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWindowsRow(QueueProvider provider, L10nProvider l10n) {
+    final canModify = context.read<PermissionProvider>().canModifyData;
+    return SizedBox(
+      height: 140,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        children: [
+          ...provider.windows.map((w) => _buildWindowCard(provider, l10n, w, canModify)),
+          if (canModify) _buildAddWindowCard(provider, l10n),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWindowCard(QueueProvider provider, L10nProvider l10n, QueueWindow window, bool canModify) {
+    final current = window.currentEntryId == null
+        ? null
+        : provider.queue.cast<QueueItem?>().firstWhere((q) => q?.id == window.currentEntryId, orElse: () => null);
+    final visuals = _windowStatusVisuals(window.status);
+
+    return Container(
+      width: 190,
+      margin: const EdgeInsets.only(right: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.shade300),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(window.name, style: const TextStyle(fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
+              ),
+              if (canModify)
+                PopupMenuButton<String>(
+                  iconSize: 18,
+                  padding: EdgeInsets.zero,
+                  onSelected: (value) {
+                    if (value == 'rename') _showRenameWindowDialog(provider, l10n, window);
+                    if (value == 'status') _showWindowStatusDialog(provider, l10n, window);
+                    if (value == 'delete') _confirmDeleteWindow(provider, l10n, window);
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: 'rename', child: Text(l10n.translate('rename'))),
+                    PopupMenuItem(value: 'status', child: Text(l10n.translate('window_status_note'))),
+                    PopupMenuItem(value: 'delete', child: Text(l10n.translate('delete'))),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(color: visuals.$1.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(12)),
+            child: Text(
+              l10n.translate(visuals.$2),
+              style: TextStyle(color: visuals.$1, fontSize: 11, fontWeight: FontWeight.bold),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: Text(
+              current != null ? '#${current.sequenceNumber} ${current.patientName}' : l10n.translate('no_current_ticket'),
+              style: const TextStyle(fontSize: 12),
+              overflow: TextOverflow.ellipsis,
+              maxLines: 2,
+            ),
+          ),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: canModify ? () => _callNextAtWindow(provider, window) : null,
+              style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 4)),
+              child: Text(l10n.translate('call_next'), style: const TextStyle(fontSize: 12)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAddWindowCard(QueueProvider provider, L10nProvider l10n) {
+    return SizedBox(
+      width: 100,
+      child: Center(
+        child: OutlinedButton.icon(
+          onPressed: () => _showCreateWindowDialog(provider, l10n),
+          icon: const Icon(Icons.add),
+          label: Text(l10n.translate('add_window')),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _callNextAtWindow(QueueProvider provider, QueueWindow window) async {
+    final item = await provider.callNextAtWindow(window.id);
+    if (item != null && !provider.isReceiverMode) {
+      _speak(item.id, item.patientName, item.sequenceNumber);
+    }
+  }
+
+  Future<void> _showCreateWindowDialog(QueueProvider provider, L10nProvider l10n) async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('add_window')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(labelText: l10n.translate('window_name')),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.translate('cancel'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, controller.text.trim()), child: Text(l10n.translate('save'))),
+        ],
+      ),
+    );
+    if (name != null && name.isNotEmpty) await provider.createWindow(name);
+  }
+
+  Future<void> _showRenameWindowDialog(QueueProvider provider, L10nProvider l10n, QueueWindow window) async {
+    final controller = TextEditingController(text: window.name);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('rename')),
+        content: TextField(controller: controller, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.translate('cancel'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, controller.text.trim()), child: Text(l10n.translate('save'))),
+        ],
+      ),
+    );
+    if (name != null && name.isNotEmpty && name != window.name) await provider.renameWindow(window.id, name);
+  }
+
+  Future<void> _showWindowStatusDialog(QueueProvider provider, L10nProvider l10n, QueueWindow window) async {
+    QueueWindowStatus selected = window.status;
+    final noteController = TextEditingController(text: window.statusNote ?? '');
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(l10n.translate('window_status_note')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: QueueWindowStatus.values.map((s) {
+                    final visuals = _windowStatusVisuals(s);
+                    return ChoiceChip(
+                      label: Text(l10n.translate(visuals.$2)),
+                      selected: selected == s,
+                      onSelected: (_) => setDialogState(() => selected = s),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: noteController,
+                  decoration: InputDecoration(labelText: l10n.translate('window_status_note')),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.translate('cancel'))),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.translate('save'))),
+          ],
+        ),
+      ),
+    );
+    if (result == true) {
+      final note = noteController.text.trim();
+      await provider.setWindowStatus(window.id, selected, statusNote: note.isEmpty ? null : note);
+    }
+  }
+
+  Future<void> _confirmDeleteWindow(QueueProvider provider, L10nProvider l10n, QueueWindow window) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('delete_window_confirm')),
+        content: Text(window.name),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.translate('cancel'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.translate('delete'))),
+        ],
+      ),
+    );
+    if (confirm == true) {
+      await provider.deleteWindow(window.id);
+      if (_selectedWindowFilter == window.id && mounted) setState(() => _selectedWindowFilter = null);
+    }
+  }
+
   Future<void> _addToQueue(QueueProvider provider) async {
     if (_nameController.text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please enter patient name')));
@@ -750,13 +1037,16 @@ class _QueueScreenState extends State<QueueScreen> {
     }
 
     final name = _nameController.text;
-    await provider.addToQueue(name, _selectedService);
-    
+    await provider.addToQueue(name, _selectedService, windowId: _selectedAddWindowId);
+
     // Get the newly added item (it's the last one)
     final newItem = provider.queue.last;
-    
+
     _nameController.clear();
-    setState(() => _currentPrintItem = newItem);
+    setState(() {
+      _currentPrintItem = newItem;
+      _selectedAddWindowId = null;
+    });
     
     // Delay to let the widget render
     await Future.delayed(const Duration(milliseconds: 500));
@@ -842,10 +1132,197 @@ class _QueueScreenState extends State<QueueScreen> {
     );
   }
 
+  /// Dispatches to the window-aware TV displays when the clinic has set up windows, falling back
+  /// to the original single-ticket display (driven by `currentAnnouncing`) for clinics that
+  /// haven't adopted the multi-window feature yet — so existing setups see no behavior change.
   Widget _buildFullscreenReceiver(BuildContext context, QueueProvider provider) {
     final l10n = context.watch<L10nProvider>();
+
+    final tvWindowId = provider.tvDisplayWindowId;
+    if (tvWindowId != null) {
+      final window = provider.windows.cast<QueueWindow?>().firstWhere((w) => w?.id == tvWindowId, orElse: () => null);
+      if (window != null) return _buildStandaloneWindowDisplay(provider, l10n, window);
+      // The configured window was deleted elsewhere — fall through to shared/legacy below.
+    }
+
+    if (provider.windows.isNotEmpty) return _buildSharedWindowsDisplay(provider, l10n);
+
+    return _buildLegacyReceiverDisplay(context, provider, l10n);
+  }
+
+  Widget _buildStandaloneWindowDisplay(QueueProvider provider, L10nProvider l10n, QueueWindow window) {
+    final current = window.currentEntryId == null
+        ? null
+        : provider.queue.cast<QueueItem?>().firstWhere((q) => q?.id == window.currentEntryId, orElse: () => null);
+    final waiting = provider.queue.where((q) => !q.isCalled && q.windowId == window.id).toList()
+      ..sort((a, b) => a.sequenceNumber.compareTo(b.sequenceNumber));
+    final visuals = _windowStatusVisuals(window.status);
+
+    return Container(
+      width: double.infinity,
+      height: double.infinity,
+      color: Color(provider.backgroundColor),
+      child: Stack(
+        children: [
+          Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  window.name,
+                  style: const TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  decoration: BoxDecoration(color: visuals.$1, borderRadius: BorderRadius.circular(20)),
+                  child: Text(
+                    (window.statusNote?.isNotEmpty ?? false)
+                        ? '${l10n.translate(visuals.$2)} • ${window.statusNote}'
+                        : l10n.translate(visuals.$2),
+                    style: const TextStyle(color: Colors.white, fontSize: 18),
+                  ),
+                ),
+                const SizedBox(height: 30),
+                if (current != null) ...[
+                  Text(
+                    l10n.translate('ticket_number'),
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 32, fontWeight: FontWeight.w300),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    current.sequenceNumber.toString(),
+                    style: const TextStyle(color: Colors.white, fontSize: 200, fontWeight: FontWeight.bold, height: 1.0),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    current.patientName,
+                    style: const TextStyle(color: Colors.white, fontSize: 48, fontWeight: FontWeight.w500),
+                    textAlign: TextAlign.center,
+                  ),
+                ] else ...[
+                  const Icon(Icons.hourglass_empty, size: 80, color: Colors.white54),
+                  const SizedBox(height: 20),
+                  Text(
+                    l10n.translate('please_wait'),
+                    style: const TextStyle(color: Colors.white, fontSize: 48, fontWeight: FontWeight.bold),
+                  ),
+                ],
+                const SizedBox(height: 50),
+                if (waiting.isNotEmpty) _WaitingCarousel(items: waiting, l10n: l10n),
+              ],
+            ),
+          ),
+          Positioned(
+            top: 40,
+            right: 20,
+            child: IconButton(
+              icon: const Icon(Icons.close, color: Colors.white54, size: 40),
+              onPressed: () => provider.setReceiverWaiting(false),
+            ),
+          ),
+          if (provider.isReceiverMode)
+            Positioned(
+              bottom: 40,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: Text(
+                  provider.deviceName,
+                  style: TextStyle(color: Colors.white.withValues(alpha: 0.3), fontSize: 18),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSharedWindowsDisplay(QueueProvider provider, L10nProvider l10n) {
+    return Container(
+      width: double.infinity,
+      height: double.infinity,
+      color: Color(provider.backgroundColor),
+      child: Stack(
+        children: [
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
+              child: GridView.builder(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: provider.windows.length <= 2 ? provider.windows.length : 3,
+                  mainAxisSpacing: 16,
+                  crossAxisSpacing: 16,
+                  childAspectRatio: 1.05,
+                ),
+                itemCount: provider.windows.length,
+                itemBuilder: (context, index) {
+                  final window = provider.windows[index];
+                  final current = window.currentEntryId == null
+                      ? null
+                      : provider.queue.cast<QueueItem?>().firstWhere((q) => q?.id == window.currentEntryId, orElse: () => null);
+                  final waiting = provider.queue.where((q) => !q.isCalled && q.windowId == window.id).toList()
+                    ..sort((a, b) => a.sequenceNumber.compareTo(b.sequenceNumber));
+                  final visuals = _windowStatusVisuals(window.status);
+
+                  return Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: visuals.$1, width: 2),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          window.name,
+                          style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(l10n.translate(visuals.$2), style: TextStyle(color: visuals.$1, fontSize: 14, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 16),
+                        if (current != null) ...[
+                          Text(
+                            current.sequenceNumber.toString(),
+                            style: const TextStyle(color: Colors.white, fontSize: 64, fontWeight: FontWeight.bold, height: 1.0),
+                          ),
+                          Text(
+                            current.patientName,
+                            style: const TextStyle(color: Colors.white, fontSize: 20),
+                            textAlign: TextAlign.center,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ] else
+                          Text(l10n.translate('please_wait'), style: const TextStyle(color: Colors.white54, fontSize: 18)),
+                        if (waiting.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          _WaitingCarousel(items: waiting, l10n: l10n, compact: true),
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          Positioned(
+            top: 20,
+            right: 20,
+            child: IconButton(
+              icon: const Icon(Icons.close, color: Colors.white54, size: 32),
+              onPressed: () => provider.setReceiverWaiting(false),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLegacyReceiverDisplay(BuildContext context, QueueProvider provider, L10nProvider l10n) {
     final current = provider.currentAnnouncing;
-    
+
     return Container(
       width: double.infinity,
       height: double.infinity,
@@ -942,5 +1419,74 @@ class _QueueScreenState extends State<QueueScreen> {
     _flutterTts.stop();
     _audioPlayer.dispose();
     super.dispose();
+  }
+}
+
+/// Color + l10n key for a window's status badge — shared by the window cards, the status-editing
+/// dialog's choice chips, and both TV display layouts so they can't drift out of sync.
+(Color, String) _windowStatusVisuals(QueueWindowStatus status) => switch (status) {
+  QueueWindowStatus.serving => (Colors.green, 'window_status_serving'),
+  QueueWindowStatus.cleaning => (Colors.orange, 'window_status_cleaning'),
+  QueueWindowStatus.onBreak => (Colors.blueGrey, 'window_status_break'),
+  QueueWindowStatus.closed => (Colors.red, 'window_status_closed'),
+  QueueWindowStatus.waiting => (Colors.blue, 'window_status_waiting'),
+};
+
+/// Auto-advancing "next in line" strip for a window's TV display — the "animation for flipping
+/// between patients" the multi-window plan asked for. Cycles through [items] every 4s.
+class _WaitingCarousel extends StatefulWidget {
+  final List<QueueItem> items;
+  final L10nProvider l10n;
+  final bool compact;
+
+  const _WaitingCarousel({required this.items, required this.l10n, this.compact = false});
+
+  @override
+  State<_WaitingCarousel> createState() => _WaitingCarouselState();
+}
+
+class _WaitingCarouselState extends State<_WaitingCarousel> {
+  int _index = 0;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!mounted || widget.items.isEmpty) return;
+      setState(() => _index = (_index + 1) % widget.items.length);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.items.isEmpty) return const SizedBox.shrink();
+    final item = widget.items[_index % widget.items.length];
+    final fontSize = widget.compact ? 14.0 : 22.0;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          widget.l10n.translate('next_in_line'),
+          style: TextStyle(color: Colors.white54, fontSize: fontSize * 0.6),
+        ),
+        const SizedBox(height: 4),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 400),
+          child: Text(
+            '#${item.sequenceNumber} ${item.patientName}',
+            key: ValueKey(item.id),
+            style: TextStyle(color: Colors.white70, fontSize: fontSize, fontWeight: FontWeight.w500),
+          ),
+        ),
+      ],
+    );
   }
 }
