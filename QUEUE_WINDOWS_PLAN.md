@@ -1,6 +1,9 @@
 # Multi-window (per-doctor) queue + TV display — implementation plan
 
-> Status: **planned, not yet implemented.** Written up for later execution.
+> Status: **implemented** (backend + frontend, see the commits adding `QueueWindow*` to
+> `clinic-system` and `queue_window.dart`/the window UI to `clinic-app`). Backend verified with
+> `./gradlew test`; on-device testing per the Verification section below (steps 2-5) still needs a
+> real device/tablet pass — not possible from this sandboxed environment.
 
 ## Context
 
