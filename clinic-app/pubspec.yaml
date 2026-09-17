@@ -181,3 +181,11 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+# pub.dev's dicom_parser 0.0.14 has a bug where every 8-bit-per-sample MONOCHROME pixel is
+# discarded and re-read as 16-bit regardless of BitsAllocated, which also reads one byte past
+# the pixel buffer on the last pixel (RangeError). Fixed locally in third_party/dicom_parser
+# pending a fix upstream (https://github.com/Gunasekhar0027/dicom_parser).
+dependency_overrides:
+  dicom_parser:
+    path: third_party/dicom_parser
