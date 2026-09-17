@@ -1012,6 +1012,54 @@ private fun RemoteAccessSection(settings: ServerSettingsStore) {
                 Text("http://$address:${settings.port}", fontWeight = FontWeight.Bold)
             }
         }
+
+        if (installed) {
+            HorizontalDivider()
+            AutoReconnectSection()
+        }
+    }
+}
+
+/**
+ * Android's own "Always-on VPN" toggle — the OS-native fix for this — is locked out by the
+ * manufacturer on this hardware (confirmed directly in Settings → Network → VPN → Tailscale →
+ * edit: both switches there are greyed out). This accessibility service is the fallback: see
+ * [TailscaleReconnectAccessibilityService]'s own doc comment for why it's the only remaining
+ * lever, and why it's scoped so it can only ever act on Tailscale's own screen.
+ */
+@Composable
+private fun AutoReconnectSection() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var enabled by remember { mutableStateOf(TailscaleStatus.isAccessibilityServiceEnabled(context)) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            enabled = TailscaleStatus.isAccessibilityServiceEnabled(context)
+            kotlinx.coroutines.delay(3_000)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Auto-reconnect after reboot", fontWeight = FontWeight.Bold)
+        Text(
+            "Android's own \"Always-on VPN\" setting — the normal fix for this — is disabled by " +
+                "this tablet's manufacturer, so Tailscale needs one manual tap after every " +
+                "reboot to reconnect. This lets a background accessibility service do that tap " +
+                "for you: it only ever reads Tailscale's own screen and taps its \"Connect\" " +
+                "button, nothing else.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (enabled) {
+            Text("✓ Enabled", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+        } else {
+            Button(onClick = { TailscaleStatus.openAccessibilitySettings(context) }) {
+                Text("Enable auto-reconnect")
+            }
+            Text(
+                "Opens Settings → Accessibility. Find \"Clinic Host\" and turn it on there.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     }
 }
 

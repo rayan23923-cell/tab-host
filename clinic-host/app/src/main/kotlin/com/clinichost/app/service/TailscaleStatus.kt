@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
+import android.text.TextUtils
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -65,5 +67,29 @@ object TailscaleStatus {
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launchIntent)
         return true
+    }
+
+    /**
+     * Whether [TailscaleReconnectAccessibilityService] is enabled — it needs a one-time manual
+     * grant under Settings → Accessibility like any accessibility service; there is no API for
+     * an app to enable its own. Checked the standard way: this service's component name must
+     * appear in the colon-separated ENABLED_ACCESSIBILITY_SERVICES system setting.
+     */
+    fun isAccessibilityServiceEnabled(context: Context): Boolean {
+        val expected = "${context.packageName}/${TailscaleReconnectAccessibilityService::class.java.name}"
+        val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?: return false
+        val splitter = TextUtils.SimpleStringSplitter(':')
+        splitter.setString(enabled)
+        for (componentName in splitter) {
+            if (componentName.equals(expected, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    fun openAccessibilitySettings(context: Context) {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
     }
 }
