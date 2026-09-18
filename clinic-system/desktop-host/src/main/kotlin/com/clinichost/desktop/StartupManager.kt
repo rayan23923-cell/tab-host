@@ -31,11 +31,18 @@ object StartupManager {
             launcher.delete()
             return
         }
-        val info = ProcessHandle.current().info()
-        val command = info.command().orElse(null) ?: return
-        val args = info.arguments().orElse(emptyArray())
-        val quotedArgs = args.joinToString(" ") { "\"$it\"" }
+        // ProcessHandle.current().info().arguments() looked like the more direct way to do this,
+        // but on real Windows JVMs it comes back empty (the OS doesn't expose a live process's
+        // argument vector the way it does on Linux/macOS) — confirmed by hand: it produced a
+        // launcher that just ran bare `java.exe` with no classpath or main class, silently doing
+        // nothing. `java.home`/`java.class.path` are ordinary JVM system properties, always
+        // populated however this process was started (installDist's .bat or a jpackage exe), so
+        // they don't have that gap.
+        val javaBin = File(File(System.getProperty("java.home"), "bin"), "java.exe")
+        val classpath = System.getProperty("java.class.path") ?: return
         launcher.parentFile?.mkdirs()
-        launcher.writeText("@echo off\r\nstart \"\" \"$command\" $quotedArgs\r\n")
+        launcher.writeText(
+            "@echo off\r\nstart \"\" \"${javaBin.absolutePath}\" -cp \"$classpath\" com.clinichost.desktop.MainKt\r\n",
+        )
     }
 }
