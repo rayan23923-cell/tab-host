@@ -109,7 +109,7 @@ class ClinicHostForegroundService : Service() {
     private suspend fun startServerOnce(config: AppConfig): Boolean {
         status.value = ServerStatus.Starting
         return try {
-            handle = startServer(config)
+            handle = startServer(config, smsSender = AndroidSmsSender(applicationContext))
             val addresses = NetworkUtils.currentLanAddresses()
             status.value = ServerStatus.Running(port = config.serverPort, lanAddresses = addresses, startedAt = java.time.Instant.now())
             DiscoveryResponder.start(applicationContext, config.serverPort)
