@@ -771,7 +771,11 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                       ),
                       IconButton(
                         icon: const Icon(Icons.sms, color: Colors.blue),
-                        onPressed: () => showMessageComposeDialog(context, phoneNumber: patient.phone),
+                        onPressed: () => showMessageComposeDialog(
+                          context,
+                          phoneNumber: patient.phone,
+                          clinicId: patient.clinicId.isEmpty ? 'main_clinic' : patient.clinicId,
+                        ),
                         tooltip: 'Send SMS',
                       ),
                     ],

@@ -1879,6 +1879,42 @@ class ClinicSystemApiService {
     });
   }
 
+  // --- Server-side SMS (optional, hardware-gated — see clinic-system's SmsSender) ---
+
+  /// Whether this clinic-host install can send SMS through its own cellular radio. Only true on
+  /// an Android device with telephony hardware (and, in practice, an active SIM); every other
+  /// deployment — a Wi-Fi-only tablet, a plain-JVM/docker server — reports false. Same
+  /// "additive, never blocking" contract as [getAiStatus]: callers should treat a thrown
+  /// exception (offline, server too old to have this route) the same as `false` and fall back to
+  /// the device-local compose flow in [MessagingService].
+  Future<bool> getSmsStatus(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/sms/status'), headers: _authHeaders);
+      final body = _decode(response) as Map<String, dynamic>;
+      return body['available'] == true;
+    });
+  }
+
+  /// Asks the server to send [message] to [phoneNumber] over its own SIM. Returns the raw
+  /// `status` string from the response (`"sent"`, `"failed"`, or `"unavailable"`); a `"failed"`
+  /// status carries a human-readable `reason` alongside it. Only call this after [getSmsStatus]
+  /// has reported `true` — the route itself already answers `"unavailable"` gracefully otherwise,
+  /// but there's no point round-tripping to find that out.
+  Future<Map<String, dynamic>> sendServerSms({
+    required String clinicId,
+    required String phoneNumber,
+    required String message,
+  }) {
+    return _authorized(() async {
+      final response = await http.post(
+        _uri('/api/v1/clinics/$clinicId/sms/send'),
+        headers: _authHeaders,
+        body: jsonEncode({'phoneNumber': phoneNumber, 'message': message}),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
   /// Sends a doctor's free-text note (e.g. "upper right molar has occlusal caries") to Claude and
   /// gets back structured suggestions shaped like [Patient.dentalChart]/[Patient.dentalSurfaces]
   /// entries — one map per tooth, with `toothId`/`condition`/`surfaces`/`note` keys. Nothing is

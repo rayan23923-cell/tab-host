@@ -243,6 +243,7 @@ class _AppointmentsScreenState extends State<AppointmentsScreen> {
                                   phoneNumber: patient.phone,
                                   title: l10n.translate('send_reminder'),
                                   initialMessage: _buildReminderMessage(l10n, patient, scheduledTime, context.read<ClinicProvider>().name),
+                                  clinicId: patient.clinicId.isEmpty ? 'main_clinic' : patient.clinicId,
                                 ),
                               ),
 
