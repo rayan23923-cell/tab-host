@@ -53,8 +53,9 @@ class QueueWindowService(
         return updated
     }
 
-    /** The "Call Next" action clinic staff take at a window: marks [entryId] called and records it
-     * as the ticket currently being served here, in one operation. */
+    /** The "Call Next" action clinic staff take at a window: marks [entryId] called, assigns it
+     * to this window (it may have come from the unassigned pool), and records it as the ticket
+     * currently being served here, in one operation. */
     suspend fun callEntry(id: String, entryId: String): QueueWindow {
         val existing = getWindow(id)
         val entry = entries.findById(entryId)
@@ -63,7 +64,7 @@ class QueueWindowService(
             throw AppException.Validation(code = "QUEUE_ENTRY_WRONG_CLINIC", message = "Queue entry does not belong to this clinic")
         }
 
-        entries.update(entry.copy(isCalled = true, updatedAt = Instant.now().toString()))
+        entries.update(entry.copy(isCalled = true, windowId = id, updatedAt = Instant.now().toString()))
         val updated = existing.copy(currentEntryId = entry.id, status = "serving", updatedAt = Instant.now().toString())
         windows.update(updated)
         return updated
