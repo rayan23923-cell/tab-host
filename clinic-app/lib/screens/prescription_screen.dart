@@ -1159,7 +1159,10 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
         pageFormat: format,
         margin: const pw.EdgeInsets.all(20), // Standard margin for content
         theme: theme,
-        textDirection: isArabic ? pw.TextDirection.rtl : pw.TextDirection.ltr,
+        // Always ltr: PdfUtils.reshape() already reverses Arabic runs itself for an ltr
+        // container (see its doc comment) — pairing that with an rtl page direction here
+        // double-reverses the text, which is what made Arabic PDFs render backwards.
+        textDirection: pw.TextDirection.ltr,
         header: (pw.Context context) => PdfUtils.buildHeader(
           clinicName: clinic.name,
           clinicAddress: clinic.address,

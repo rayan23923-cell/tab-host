@@ -90,7 +90,10 @@ class LabReportGenerator {
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         theme: theme,
-        textDirection: isArabic ? pw.TextDirection.rtl : pw.TextDirection.ltr,
+        // Always ltr: PdfUtils.reshape() already reverses Arabic runs itself for an ltr
+        // container (see its doc comment) — pairing that with an rtl page direction here
+        // double-reverses the text, which is what made Arabic PDFs render backwards.
+        textDirection: pw.TextDirection.ltr,
         margin: const pw.EdgeInsets.all(32),
         header: (pw.Context context) => _buildHeader(context, clinicProvider, doctorHeaderImage ?? logoImage, isArabic),
         footer: (pw.Context context) => _buildFooter(context, clinicProvider, doctorFooterImage ?? footerImage, isArabic, l10n),

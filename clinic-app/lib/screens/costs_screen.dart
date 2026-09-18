@@ -189,7 +189,10 @@ class _CostsScreenState extends State<CostsScreen> {
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         theme: theme,
-        textDirection: l10n.isArabic ? pw.TextDirection.rtl : pw.TextDirection.ltr,
+        // Always ltr: PdfUtils.reshape() already reverses Arabic runs itself for an ltr
+        // container (see its doc comment) — pairing that with an rtl page direction here
+        // double-reverses the text, which is what made Arabic PDFs render backwards.
+        textDirection: pw.TextDirection.ltr,
         build: (pw.Context context) => [
           pw.Header(level: 0, child: pw.Text(PdfUtils.reshape(l10n.isArabic ? 'تقرير الإيرادات المالية' : 'Financial Revenue Report', reverse: l10n.isArabic), style: pw.TextStyle(fontSize: 24, fontWeight: pw.FontWeight.bold))),
           pw.SizedBox(height: 20),

@@ -15,7 +15,11 @@ class PdfUtils {
   static pw.Font? _arabicBoldFont;
 
   static pw.ThemeData? _pdfTheme;
-  static bool useCustomFonts = false; // DISABLED FOR DEBUGGING
+  // Must stay true: pw.Font.helvetica() (the fallback below) has zero Arabic glyph coverage, so
+  // disabling this makes every Arabic PDF render blank/missing-glyph boxes rather than text.
+  // Cairo loads from local assets (assets/fonts/Cairo-{Regular,Bold}.ttf, bundled in pubspec.yaml)
+  // if the PdfGoogleFonts network fetch fails, so this works offline too.
+  static bool useCustomFonts = true;
 
   /// Loads fonts from assets. Should be called at app startup or first use.
   static Future<void> init() async {
