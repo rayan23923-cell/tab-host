@@ -10,6 +10,7 @@ import com.clinicsystem.api.plugins.configureRequestLimits
 import com.clinicsystem.api.plugins.configureSerialization
 import com.clinicsystem.api.plugins.configureWebSockets
 import com.clinicsystem.api.routes.aiRoutes
+import com.clinicsystem.api.routes.smsRoutes
 import com.clinicsystem.api.routes.apiV1Routes
 import com.clinicsystem.api.routes.messagingRoutes
 import com.clinicsystem.api.routes.realtimeRoutes
@@ -36,6 +37,8 @@ import com.clinicsystem.api.routes.queueRoutes
 import com.clinicsystem.api.routes.queueWindowRoutes
 import com.clinicsystem.api.routes.xrayRoutes
 import com.clinicsystem.core.config.AppConfig
+import com.clinicsystem.core.sms.NoOpSmsSender
+import com.clinicsystem.core.sms.SmsSender
 import com.clinicsystem.database.DataSourceFactory
 import com.clinicsystem.database.DatabaseFactory
 import com.clinicsystem.database.migration.DatabaseMigrations
@@ -187,8 +190,10 @@ fun main() {
     shutdownLatch.await()
 }
 
-/** Builds the database, runs pending migrations, and starts the Ktor engine (non-blocking). */
-fun startServer(config: AppConfig): ServerHandle {
+/** Builds the database, runs pending migrations, and starts the Ktor engine (non-blocking).
+ * [smsSender] defaults to [NoOpSmsSender] — only a host that actually has SMS-capable hardware
+ * (clinic-host, on a device with a SIM) passes a real implementation in. */
+fun startServer(config: AppConfig, smsSender: SmsSender = NoOpSmsSender): ServerHandle {
     logger.info("Starting {} on {}:{}", config.serverName, config.serverHost, config.serverPort)
     validateProductionSafety(config)
 
@@ -208,7 +213,7 @@ fun startServer(config: AppConfig): ServerHandle {
     runBlocking { AdminBootstrap.ensureAdminExists(clinics, clinicUsers, config.adminBootstrapEmail, config.adminBootstrapPassword) }
 
     val engine = embeddedServer(CIO, host = config.serverHost, port = config.serverPort) {
-        module(dataSource, database, config, clinics, clinicUsers)
+        module(dataSource, database, config, clinics, clinicUsers, smsSender)
     }
     engine.start(wait = false)
     logger.info("SERVER_STARTED")
@@ -235,6 +240,7 @@ fun Application.module(
     config: AppConfig,
     clinics: ClinicRepository,
     clinicUsers: ClinicUserRepository,
+    smsSender: SmsSender = NoOpSmsSender,
 ) {
     val refreshTokens = ExposedRefreshTokenRepository(database)
     val jwtService = JwtService(config.jwtSecret)
@@ -337,6 +343,7 @@ fun Application.module(
         cosmeticSessionFileRoutes(cosmeticSessionFileService, clinicUsers, jwtService)
         messagingRoutes(messageService, clinicUsers, jwtService)
         aiRoutes(aiService, clinicUsers, jwtService, patientService)
+        smsRoutes(smsSender, clinicUsers, jwtService)
         realtimeRoutes(clinicUsers, jwtService)
     }
 }

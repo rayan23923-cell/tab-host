@@ -21,6 +21,8 @@ import com.clinicsystem.queue.QueueMigrations
 import com.clinicsystem.xray.XRayMigrations
 import com.clinicsystem.prescriptions.PrescriptionMigrations
 import com.clinicsystem.appointments.AppointmentMigrations
+import com.clinicsystem.core.sms.NoOpSmsSender
+import com.clinicsystem.core.sms.SmsSender
 import io.ktor.server.testing.ApplicationTestBuilder
 import java.io.File
 import java.nio.file.Files
@@ -40,7 +42,11 @@ object TestSupport {
         return file
     }
 
-    fun ApplicationTestBuilder.installTestApp(dbFile: File, extraEnv: Map<String, String> = emptyMap()): AppConfig {
+    fun ApplicationTestBuilder.installTestApp(
+        dbFile: File,
+        extraEnv: Map<String, String> = emptyMap(),
+        smsSender: SmsSender = NoOpSmsSender,
+    ): AppConfig {
         val uploadsDir = Files.createTempDirectory("clinicsystem-api-test-uploads").toFile()
         uploadsDir.deleteOnExit()
         val config = AppConfig.load(
@@ -66,7 +72,7 @@ object TestSupport {
         val clinicUsers = ExposedClinicUserRepository(database)
         runBlocking { AdminBootstrap.ensureAdminExists(clinics, clinicUsers, config.adminBootstrapEmail, config.adminBootstrapPassword) }
 
-        application { module(dataSource, database, config, clinics, clinicUsers) }
+        application { module(dataSource, database, config, clinics, clinicUsers, smsSender) }
         return config
     }
 }
