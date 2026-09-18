@@ -23,7 +23,9 @@ object TailscaleManager {
         val connected: Boolean get() = tailscaleIp != null
     }
 
-    private fun candidateCommands(): List<String> {
+    /** Not private: [TailscaleInstaller] reuses this exact resolution to invoke `tailscale up`
+     * after installing, so both classes agree on how the CLI is found. */
+    internal fun candidateCommands(): List<String> {
         val programFiles = System.getenv("ProgramFiles")
         return listOfNotNull(
             "tailscale", // resolved via PATH if present — true on Linux/macOS too, not just Windows
