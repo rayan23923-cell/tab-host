@@ -17,6 +17,9 @@ dependencies {
     implementation(project(":core"))
     implementation("org.slf4j:slf4j-api:2.0.19")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+    // Pure-Java mDNS responder — advertises this machine as clinic-host.local (see
+    // MdnsAdvertiser). No native Bonjour/Avahi binding needed.
+    implementation("org.jmdns:jmdns:3.5.9")
     runtimeOnly("ch.qos.logback:logback-classic:1.6.3")
 
     testImplementation(kotlin("test"))

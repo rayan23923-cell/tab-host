@@ -43,6 +43,21 @@ class DesktopSettingsStore(private val baseDir: File) {
         }
 
     /**
+     * Defaults to true: a clinic station is meant to be always-on, so launching automatically
+     * when the PC starts (or whoever runs the clinic logs in) is the behavior clinic staff
+     * actually want out of the box, not an opt-in — unlike clinic-host's Android
+     * `autoStartOnBoot` default of `true` behind a boot receiver that still needs the app opened
+     * once first, this one is applied proactively by [main] on every launch (see its own
+     * comment), so a fresh install is already registered after its very first run.
+     */
+    var autoStartOnBoot: Boolean
+        get() = props.getProperty(KEY_AUTO_START)?.toBooleanStrictOrNull() ?: true
+        set(value) {
+            props.setProperty(KEY_AUTO_START, value.toString())
+            save()
+        }
+
+    /**
      * Master switch for AI features — off by default; also needs [anthropicApiKey] set before AI
      * actually does anything (see `com.clinicsystem.core.config.AppConfig.aiEnabled`).
      */
@@ -93,6 +108,7 @@ class DesktopSettingsStore(private val baseDir: File) {
     companion object {
         private const val KEY_PORT = "port"
         private const val KEY_ADMIN_EMAIL = "admin_email"
+        private const val KEY_AUTO_START = "auto_start_on_boot"
         private const val KEY_AI_ENABLED = "ai_enabled"
         private const val KEY_ANTHROPIC_API_KEY = "anthropic_api_key"
         private const val KEY_AI_MOCK_MODE = "ai_mock_mode"

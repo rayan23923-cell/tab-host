@@ -95,11 +95,22 @@ fun main() {
     }
 
     DiscoveryResponder.start(config.serverPort)
+    NetworkUtils.currentLanAddresses().firstOrNull()?.let { MdnsAdvertiser.start(it, config.serverPort) }
+
+    // Applied on every launch, not just the first: a fresh install has no config.properties yet,
+    // so DesktopSettingsStore.autoStartOnBoot's default of true takes effect right here, with no
+    // extra step for whoever set the PC up. Re-checking isEnabled() each time also makes this
+    // self-healing if the Startup-folder launcher was ever deleted externally while the
+    // preference itself stayed true (e.g. a Windows profile reset).
+    if (StartupManager.isSupported() && settings.autoStartOnBoot && !StartupManager.isEnabled()) {
+        StartupManager.setEnabled(true)
+    }
 
     val shutdownLatch = CountDownLatch(1)
     Runtime.getRuntime().addShutdownHook(
         Thread {
             logger.info("Shutdown signal received, stopping gracefully")
+            MdnsAdvertiser.stop()
             DiscoveryResponder.stop()
             handle.stop()
             shutdownLatch.countDown()
@@ -110,8 +121,14 @@ fun main() {
         runTrayUi(settings, config, shutdownLatch)
     } else {
         // No desktop session available (e.g. launched under a service wrapper or over SSH) —
-        // fall back to exactly the behavior of clinic-system's own plain-JVM `main()`.
-        logger.info("No system tray available; running headless on port {}", config.serverPort)
+        // fall back to exactly the behavior of clinic-system's own plain-JVM `main()`. The log
+        // line is this mode's only "dashboard".
+        logger.info(
+            "No system tray available; running headless on port {} (also reachable at http://{}:{})",
+            config.serverPort,
+            MdnsAdvertiser.hostname,
+            config.serverPort,
+        )
         shutdownLatch.await()
     }
 }
@@ -126,6 +143,10 @@ private fun runTrayUi(settings: DesktopSettingsStore, config: AppConfig, shutdow
 
     val popup = PopupMenu()
     popup.add(MenuItem("Clinic Host — running on $addressLabel").apply { isEnabled = false })
+    // The fixed mDNS name — unlike addressLabel above, this keeps working after a DHCP lease
+    // changes this PC's IP, so it's worth showing alongside the current address, not instead of
+    // it (mDNS resolution isn't guaranteed on every LAN — see MdnsAdvertiser's doc comment).
+    popup.add(MenuItem("Static address: http://${MdnsAdvertiser.hostname}:${config.serverPort}").apply { isEnabled = false })
     popup.addSeparator()
     popup.add(
         MenuItem("Copy admin login").apply {
@@ -143,8 +164,14 @@ private fun runTrayUi(settings: DesktopSettingsStore, config: AppConfig, shutdow
     )
     if (StartupManager.isSupported()) {
         popup.add(
-            CheckboxMenuItem("Start with Windows", StartupManager.isEnabled()).apply {
-                addItemListener { StartupManager.setEnabled(state) }
+            // Reflects settings.autoStartOnBoot (the persisted preference, defaulted to true and
+            // already applied by main() above), not just the Startup folder's current filesystem
+            // state — toggling it here updates both, keeping them in sync.
+            CheckboxMenuItem("Start with Windows", settings.autoStartOnBoot).apply {
+                addItemListener {
+                    settings.autoStartOnBoot = state
+                    StartupManager.setEnabled(state)
+                }
             },
         )
     }

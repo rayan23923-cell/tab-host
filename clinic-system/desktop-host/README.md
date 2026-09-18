@@ -32,9 +32,20 @@ What this module *does* add, matching clinic-host's polish level instead of clin
   which isn't justified for a PC kept in a back office rather than a tablet in a waiting room).
 - **`DiscoveryResponder`** — a byte-for-byte match of clinic-host's Android UDP discovery
   responder (port 47811, `CLINIC_HOST_DISCOVER_V1` magic string, same JSON reply shape).
-- **`StartupManager`** — an opt-in "Start with Windows" tray checkbox, implemented by dropping a
-  `.bat` launcher in the per-user Startup folder (no admin rights needed, unlike a real Windows
-  Service).
+- **`MdnsAdvertiser`** — advertises this machine as `clinic-host.local` over multicast DNS (via
+  [JmDNS](https://github.com/jmdns/jmdns), pure Java, no native Bonjour/Avahi binding needed).
+  `DiscoveryResponder` answers "what's your current IP" each time a client asks, which is right
+  for first-time setup but doesn't help anyone who bookmarked an old IP directly after a DHCP
+  lease changed it — the fixed `.local` hostname is the "static DNS" counterpart to that, and is
+  shown in the tray menu (and the headless-mode log line) next to the current LAN address.
+  Verified with a real multicast DNS query on the wire, not just a log line — see below.
+- **`StartupManager`** — a "Start with Windows" tray checkbox, implemented by dropping a `.bat`
+  launcher in the per-user Startup folder (no admin rights needed, unlike a real Windows
+  Service). **Defaults to on**: `DesktopSettingsStore.autoStartOnBoot` defaults to `true`, and
+  `main()` applies it on every launch (registering the launcher immediately on a fresh install,
+  and re-registering it if it was ever externally removed while the preference stayed on) — a
+  clinic station is meant to be always-on, so this is the out-of-the-box behavior, not an opt-in
+  step someone has to remember.
 - **SMS**: defaults to `NoOpSmsSender`. A typical PC has no SIM/cellular radio, so server-side SMS
   (see `:core`'s `SmsSender`) always reports unavailable here, same as any other clinic-host
   install without a SIM — the Flutter client already falls back to device-local SMS/WhatsApp in
@@ -68,10 +79,13 @@ Verified end-to-end on Linux (this repo's sandbox has no Windows/GUI environment
 started via the generated `installDist` launcher, ran real migrations against a real SQLite file
 through real HikariCP pooling, bootstrapped the default admin account, served an authenticated
 API request correctly, responded to a UDP discovery probe with the exact JSON clinic-app expects,
-and correctly fell back to headless mode with no display attached.
+correctly fell back to headless mode with no display attached, and answered a real raw mDNS query
+for `clinic-host.local` sent over actual multicast UDP (not just a log line claiming success).
 
 **Not verified**: the actual system tray icon/menu, the Swing settings dialog, the
-"Start with Windows" `.bat` launcher, and the `jpackageWindows` MSI output — none of these can be
-exercised without a real Windows desktop session, which this environment doesn't have. Review
+"Start with Windows" `.bat` launcher (`StartupManager.isSupported()` correctly no-ops on Linux
+since there's no `APPDATA`, but the launcher it would write was never exercised on a real Windows
+Startup folder), and the `jpackageWindows` MSI output — none of these can be exercised without a
+real Windows desktop session, which this environment doesn't have. Review
 `Main.kt`/`StartupManager.kt` before relying on them, and test on a real Windows machine before
 rolling this out to a clinic.
