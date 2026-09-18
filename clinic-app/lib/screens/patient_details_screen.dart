@@ -17,6 +17,8 @@ import 'package:azo_clinic/providers/laboratory_provider.dart';
 import 'package:azo_clinic/providers/l10n_provider.dart';
 import 'package:azo_clinic/providers/cost_provider.dart';
 import 'package:azo_clinic/providers/permission_provider.dart';
+import '../providers/message_provider.dart';
+import '../models/chat_message.dart';
 import '../models/cost.dart';
 import 'package:intl/intl.dart';
 import '../models/treatment_plan.dart';
@@ -268,6 +270,9 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                       case 'queue':
                         _showAddToQueueDialog(context, patient);
                         break;
+                      case 'share':
+                        _showShareCaseDialog(context, provider, patient);
+                        break;
                       case 'report':
                         Navigator.push(
                           context,
@@ -303,6 +308,27 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                             children: [Icon(Icons.queue, color: permissions.canModifyData ? Colors.blue : Colors.grey), const SizedBox(width: 12), Text(l10n.translate('add_to_queue_btn'))],
                           ),
                           Text(l10n.translate('add_to_queue_desc'), style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem<String>(
+                      value: 'share',
+                      enabled: permissions.canModifyData,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.groups, color: permissions.canModifyData ? Colors.teal : Colors.grey),
+                              const SizedBox(width: 12),
+                              Text(l10n.translate('share_case')),
+                              if (patient.sharedWithDoctorIds.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                CircleAvatar(radius: 9, backgroundColor: Colors.teal, child: Text('${patient.sharedWithDoctorIds.length}', style: const TextStyle(fontSize: 10, color: Colors.white))),
+                              ],
+                            ],
+                          ),
+                          Text(l10n.translate('share_case_desc'), style: const TextStyle(fontSize: 10, color: Colors.grey)),
                         ],
                       ),
                     ),
@@ -4052,6 +4078,99 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Lets a doctor grant one or more colleagues collaborative access to this patient's case —
+  /// the doctor-scoped patient list filter (`PatientProvider._fetchPatients`) already treats a
+  /// shared doctor the same as the assigned/creating one, so this is a real access grant, not
+  /// just a cosmetic tag. The target doctor gets a notification the moment it happens (see
+  /// `PatientProvider._handleCaseShared`) — no need to tell them separately.
+  void _showShareCaseDialog(BuildContext context, PatientProvider provider, Patient patient) {
+    final l10n = context.read<L10nProvider>();
+    final currentUserId = context.read<PermissionProvider>().currentUser?.id;
+    final staff = context.read<MessageProvider>().staff;
+    final doctors = staff.where((s) =>
+        (s.defaultRole == 'DOCTOR' || s.defaultRole == 'DENTIST') && s.id != currentUserId).toList();
+
+    final Set<String> selected = {};
+
+    showDialog(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setModalState) {
+          final alreadyShared = doctors.where((d) => patient.sharedWithDoctorIds.contains(d.id)).toList();
+          final notYetShared = doctors.where((d) => !patient.sharedWithDoctorIds.contains(d.id)).toList();
+
+          return AlertDialog(
+            title: Text(l10n.translate('share_case')),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(l10n.translate('share_case_desc'), style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                    const SizedBox(height: 12),
+                    if (alreadyShared.isNotEmpty) ...[
+                      Text(l10n.translate('shared_with'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      ...alreadyShared.map((d) => ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.check_circle, color: Colors.teal, size: 20),
+                            title: Text(d.username),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.close, size: 18, color: Colors.red),
+                              tooltip: l10n.translate('unshare'),
+                              onPressed: () {
+                                provider.unshareWithDoctor(patient.id, d.id);
+                                setModalState(() {});
+                              },
+                            ),
+                          )),
+                      const Divider(),
+                    ],
+                    if (notYetShared.isEmpty && alreadyShared.isEmpty)
+                      Text(l10n.translate('no_other_doctors'), style: const TextStyle(color: Colors.grey))
+                    else if (notYetShared.isNotEmpty) ...[
+                      Text(l10n.translate('select_doctors'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      ...notYetShared.map((d) => CheckboxListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(d.username),
+                            value: selected.contains(d.id),
+                            onChanged: (checked) => setModalState(() {
+                              if (checked == true) {
+                                selected.add(d.id);
+                              } else {
+                                selected.remove(d.id);
+                              }
+                            }),
+                          )),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: Text(l10n.translate('cancel'))),
+              ElevatedButton(
+                onPressed: selected.isEmpty
+                    ? null
+                    : () {
+                        provider.shareWithDoctors(patient.id, selected.toList());
+                        Navigator.pop(dialogContext);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(l10n.translate('case_shared_confirmation'))),
+                        );
+                      },
+                child: Text(l10n.translate('share')),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

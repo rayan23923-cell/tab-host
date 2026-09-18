@@ -259,6 +259,31 @@ class NotificationService {
     await _notifications.show(id, title, body, notificationDetails, payload: payload);
   }
 
+  /// A case shared with this device's doctor by another staff member — own channel (separate from
+  /// [showMessageNotification]'s), same LAN-only realtime path (no FCM/internet involved): fired
+  /// straight off the `case_shared` WebSocket event, see `PatientProvider`'s realtime listener.
+  static Future<void> showCaseSharedNotification({
+    required int id,
+    required String title,
+    required String body,
+    String? payload,
+  }) async {
+    if (!_initialized) await initialize();
+
+    const androidDetails = AndroidNotificationDetails(
+      'case_shared_channel',
+      'Shared Cases',
+      channelDescription: 'A colleague shared a patient case with you',
+      importance: Importance.max,
+      priority: Priority.high,
+      showWhen: true,
+    );
+
+    const notificationDetails = NotificationDetails(android: androidDetails);
+
+    await _notifications.show(id, title, body, notificationDetails, payload: payload);
+  }
+
   /// Dismisses one still-showing notification — removes it from the notification panel and,
   /// since it's no longer "active", drops it out of whatever badge count the launcher is summing
   /// (see [showMessageNotification]'s doc comment). Safe to call for an id that was already

@@ -286,6 +286,36 @@ class ClinicSystemApiService {
     });
   }
 
+  /// Grants [doctorIds] collaborative access to this case, additive to whoever already has it.
+  Future<Map<String, dynamic>> shareCaseWithDoctors({
+    required String clinicId,
+    required String patientId,
+    required List<String> doctorIds,
+  }) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/patients/$patientId/share'),
+        headers: _authHeaders,
+        body: jsonEncode({'doctorIds': doctorIds}),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> unshareCaseWithDoctor({
+    required String clinicId,
+    required String patientId,
+    required String doctorId,
+  }) {
+    return _authorized(() async {
+      final response = await http.delete(
+        _uri('/api/v1/clinics/$clinicId/patients/$patientId/share/$doctorId'),
+        headers: _authHeaders,
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
   Future<Map<String, dynamic>> getPatient(String clinicId, String patientId) {
     return _authorized(() async {
       final response = await http.get(

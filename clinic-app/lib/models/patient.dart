@@ -58,6 +58,9 @@ class Patient {
   final bool isArchived;
   final String clinicId;
   final String? createdById; // Track who registered the patient
+  /// Doctors (other than the assigned/creating doctor) explicitly granted collaborative access to
+  /// this case — see `PatientProvider.shareWithDoctors`.
+  final List<String> sharedWithDoctorIds;
   final bool isSynced;
 
   Patient({
@@ -109,6 +112,7 @@ class Patient {
     this.isArchived = false,
     this.clinicId = 'main_clinic',
     this.createdById,
+    this.sharedWithDoctorIds = const [],
     this.isSynced = false,
   });
 
@@ -161,6 +165,7 @@ class Patient {
     'isArchived': isArchived,
     'clinicId': clinicId,
     'createdById': createdById,
+    'sharedWithDoctorIds': sharedWithDoctorIds,
     'isSynced': isSynced,
   };
 
@@ -230,6 +235,7 @@ class Patient {
     isArchived: json['isArchived'] ?? false,
     clinicId: json['clinicId'] ?? 'main_clinic',
     createdById: json['createdById'],
+    sharedWithDoctorIds: List<String>.from(json['sharedWithDoctorIds'] ?? []),
     isSynced: json['isSynced'] ?? false,
   );
 
@@ -280,6 +286,7 @@ class Patient {
     bool? isArchived,
     String? clinicId,
     String? createdById,
+    List<String>? sharedWithDoctorIds,
     bool? isSynced,
   }) {
     return Patient(
@@ -331,6 +338,7 @@ class Patient {
       isArchived: isArchived ?? this.isArchived,
       clinicId: clinicId ?? this.clinicId,
       createdById: createdById ?? this.createdById,
+      sharedWithDoctorIds: sharedWithDoctorIds ?? this.sharedWithDoctorIds,
       isSynced: isSynced ?? this.isSynced,
     );
   }

@@ -151,12 +151,25 @@ class _PatientListScreenState extends State<PatientListScreen> {
                   }
                   
                   final patient = filteredPatients[index];
+                  final myId = context.read<PermissionProvider>().currentUser?.id;
+                  final isSharedWithMe = myId != null && patient.sharedWithDoctorIds.contains(myId);
                   return Card(
                     margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     elevation: 2,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     child: ListTile(
-                      title: Text(patient.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                      title: Row(
+                        children: [
+                          Flexible(child: Text(patient.name, style: const TextStyle(fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis)),
+                          if (isSharedWithMe) ...[
+                            const SizedBox(width: 6),
+                            Tooltip(
+                              message: context.read<L10nProvider>().translate('shared_with_you'),
+                              child: const Icon(Icons.groups, size: 16, color: Colors.teal),
+                            ),
+                          ],
+                        ],
+                      ),
                       subtitle: Text('${patient.phone} | Age: ${patient.age}'),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,

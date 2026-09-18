@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'permission_provider.dart';
 import '../services/clinic_system_api_service.dart';
 import '../services/realtime_service.dart';
@@ -13,6 +14,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import '../services/local_db_service.dart';
+import '../services/notification_service.dart';
 
 class PatientProvider with ChangeNotifier {
   List<Patient> _patients = [];
@@ -157,11 +159,48 @@ class PatientProvider with ChangeNotifier {
   /// updates a patient. `GET /clinics/{id}/patients` has no pagination and always returns the
   /// whole clinic's list anyway (see `_fetchPatients`'s own doc comment), so a full re-fetch on
   /// that signal is simplest and keeps this list current with other devices without polling.
+  ///
+  /// `"case_shared"` is the same refresh signal plus enough inline data
+  /// (patientName/sharedByName/sharedWithDoctorIds) to also raise a local notification when this
+  /// device's own doctor is one of the newly shared-with ids — see `NotificationService
+  /// .showCaseSharedNotification`. Checked before refetching so the notification fires exactly
+  /// once per share, not once per doctor-scoped filter recompute.
   void _initPatientCloudListener() {
     _patientCloudSub?.cancel();
     _patientCloudSub = _realtime.events.listen((event) {
-      if (event['type'] == 'patient_updated') _fetchPatients();
+      if (event['type'] == 'patient_updated') {
+        _fetchPatients();
+      } else if (event['type'] == 'case_shared') {
+        _handleCaseShared(event);
+        _fetchPatients();
+      }
     });
+  }
+
+  Future<void> _handleCaseShared(Map<String, dynamic> event) async {
+    final myId = _currentUser?.id;
+    if (myId == null) return;
+    final sharedWithDoctorIds = (event['sharedWithDoctorIds'] as List<dynamic>?)?.cast<String>() ?? const [];
+    if (!sharedWithDoctorIds.contains(myId)) return;
+
+    final patientName = event['patientName'] as String? ?? '';
+    final sharedByName = event['sharedByName'] as String? ?? '';
+    final patientId = event['patientId'] as String?;
+
+    // No BuildContext/L10nProvider reachable from a provider, so this reads the same
+    // SharedPreferences key L10nProvider itself persists the chosen language under, matching its
+    // own default ('en' when unset — see L10nProvider._locale's initial value).
+    final prefs = await SharedPreferences.getInstance();
+    final isArabic = prefs.getString('language_code') == 'ar';
+
+    NotificationService.showCaseSharedNotification(
+      id: (patientId ?? patientName).hashCode,
+      title: isArabic ? 'تمت مشاركة حالة معك' : 'A case was shared with you',
+      body: isArabic
+          ? (sharedByName.isNotEmpty ? 'شارك $sharedByName حالة $patientName معك' : 'تمت مشاركة حالة $patientName معك')
+          : (sharedByName.isNotEmpty ? '$sharedByName shared $patientName\'s case with you' : '$patientName\'s case was shared with you'),
+      payload: patientId,
+    );
   }
 
   Future<void> _loadFromLocalDb() async {
@@ -239,7 +278,10 @@ class PatientProvider with ChangeNotifier {
          filteredNew = newPatients.where((p) =>
           p.appointmentDoctorId == _currentUser!.id ||
           p.createdById == _currentUser!.id ||
-          p.appointmentDoctor == _currentUser!.username
+          p.appointmentDoctor == _currentUser!.username ||
+          // A case explicitly shared with this doctor for collaborative work (see
+          // shareWithDoctors below) is visible the same as one they're assigned to or created.
+          p.sharedWithDoctorIds.contains(_currentUser!.id)
          ).toList();
       }
 
@@ -272,6 +314,57 @@ class PatientProvider with ChangeNotifier {
     } catch (e) {
       return null;
     }
+  }
+
+  /// Grants [doctorIds] collaborative access to [patientId]'s case, additive to whoever already
+  /// has it. Goes through the dedicated `/share` endpoint rather than the general
+  /// `_persistAndSync`/`updatePatient` path — that one never sends `sharedWithDoctorIds` at all
+  /// (see `ClinicSystemApiService.updatePatient`), so reusing it here would silently drop the
+  /// share the moment any other edit's routine sync round-tripped this patient.
+  Future<void> shareWithDoctors(String patientId, List<String> doctorIds) async {
+    final index = _patients.indexWhere((p) => p.id == patientId);
+    if (index == -1 || doctorIds.isEmpty) return;
+
+    final merged = {..._patients[index].sharedWithDoctorIds, ...doctorIds}.toList();
+    _patients[index] = _patients[index].copyWith(sharedWithDoctorIds: merged);
+    await _localDb.savePatient(_patients[index].toJson(), isSynced: false);
+    notifyListeners();
+
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      final response = await _api.shareCaseWithDoctors(clinicId: clinicId, patientId: patientId, doctorIds: doctorIds);
+      _applyServerPatientResponse(response);
+    } catch (e) {
+      debugPrint('PatientProvider: share failed for $patientId: $e');
+    }
+    notifyListeners();
+  }
+
+  Future<void> unshareWithDoctor(String patientId, String doctorId) async {
+    final index = _patients.indexWhere((p) => p.id == patientId);
+    if (index == -1) return;
+
+    _patients[index] = _patients[index].copyWith(
+      sharedWithDoctorIds: _patients[index].sharedWithDoctorIds.where((id) => id != doctorId).toList(),
+    );
+    await _localDb.savePatient(_patients[index].toJson(), isSynced: false);
+    notifyListeners();
+
+    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    try {
+      final response = await _api.unshareCaseWithDoctor(clinicId: clinicId, patientId: patientId, doctorId: doctorId);
+      _applyServerPatientResponse(response);
+    } catch (e) {
+      debugPrint('PatientProvider: unshare failed for $patientId/$doctorId: $e');
+    }
+    notifyListeners();
+  }
+
+  void _applyServerPatientResponse(Map<String, dynamic> response) {
+    final serverPatient = Patient.fromJson(ClinicSystemApiService.patientResponseToJson(response));
+    final freshIndex = _patients.indexWhere((p) => p.id == serverPatient.id);
+    if (freshIndex != -1) _patients[freshIndex] = serverPatient;
+    _localDb.savePatient(serverPatient.toJson(), isSynced: true);
   }
 
   Future<void> addPatient(Patient patient) async {
