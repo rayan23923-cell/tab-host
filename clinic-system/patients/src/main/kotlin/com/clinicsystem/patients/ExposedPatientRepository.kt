@@ -42,6 +42,7 @@ class ExposedPatientRepository(private val database: Database) : PatientReposito
                 it[appointmentRoom] = patient.appointmentRoom
                 it[isArchived] = patient.isArchived
                 it[createdById] = patient.createdById
+                it[sharedWithDoctorIds] = encodeDoctorIds(patient.sharedWithDoctorIds)
                 it[nextVisit] = patient.nextVisit
                 it[nextVisitEnd] = patient.nextVisitEnd
                 it[clinicalDataJson] = patient.clinicalDataJson
@@ -90,6 +91,7 @@ class ExposedPatientRepository(private val database: Database) : PatientReposito
                 it[appointmentNotes] = patient.appointmentNotes
                 it[appointmentRoom] = patient.appointmentRoom
                 it[isArchived] = patient.isArchived
+                it[sharedWithDoctorIds] = encodeDoctorIds(patient.sharedWithDoctorIds)
                 it[nextVisit] = patient.nextVisit
                 it[nextVisitEnd] = patient.nextVisitEnd
                 it[clinicalDataJson] = patient.clinicalDataJson
@@ -128,6 +130,7 @@ class ExposedPatientRepository(private val database: Database) : PatientReposito
         appointmentRoom = row[PatientsTable.appointmentRoom],
         isArchived = row[PatientsTable.isArchived],
         createdById = row[PatientsTable.createdById],
+        sharedWithDoctorIds = decodeDoctorIds(row[PatientsTable.sharedWithDoctorIds]),
         nextVisit = row[PatientsTable.nextVisit],
         nextVisitEnd = row[PatientsTable.nextVisitEnd],
         clinicalDataJson = row[PatientsTable.clinicalDataJson],
@@ -135,3 +138,8 @@ class ExposedPatientRepository(private val database: Database) : PatientReposito
         updatedAt = row[PatientsTable.updatedAt],
     )
 }
+
+private fun encodeDoctorIds(ids: List<String>): String = ids.joinToString(",")
+
+private fun decodeDoctorIds(raw: String): List<String> =
+    if (raw.isBlank()) emptyList() else raw.split(",").filter { it.isNotBlank() }

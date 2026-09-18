@@ -89,4 +89,41 @@ class PatientServiceTest {
         assertEquals(listOf("PATIENT_UPDATED", "PATIENT_CREATED"), history.map { it.action })
         assertTrue(history.all { it.ipAddress == "10.0.0.5" })
     }
+
+    @Test
+    fun `shareWithDoctors grants access additively without duplicating existing doctors`() = runTest {
+        val service = newService()
+        val patient = service.createPatient(clinicId = "c1", name = "Sam", age = "40", sex = "male", createdById = "u1", actorUserId = "u1", ipAddress = "127.0.0.1")
+
+        val afterFirst = service.shareWithDoctors(patient.id, listOf("doc-2"), actorUserId = "u1", ipAddress = "127.0.0.1")
+        assertEquals(listOf("doc-2"), afterFirst.sharedWithDoctorIds)
+
+        val afterSecond = service.shareWithDoctors(patient.id, listOf("doc-2", "doc-3"), actorUserId = "u1", ipAddress = "127.0.0.1")
+        assertEquals(listOf("doc-2", "doc-3"), afterSecond.sharedWithDoctorIds)
+    }
+
+    @Test
+    fun `unshareWithDoctor removes only the given doctor`() = runTest {
+        val service = newService()
+        val patient = service.createPatient(clinicId = "c1", name = "Sam", age = "40", sex = "male", createdById = "u1", actorUserId = "u1", ipAddress = "127.0.0.1")
+        service.shareWithDoctors(patient.id, listOf("doc-2", "doc-3"), actorUserId = "u1", ipAddress = "127.0.0.1")
+
+        val updated = service.unshareWithDoctor(patient.id, "doc-2", actorUserId = "u1", ipAddress = "127.0.0.1")
+
+        assertEquals(listOf("doc-3"), updated.sharedWithDoctorIds)
+    }
+
+    @Test
+    fun `sharing and unsharing write their own audit entries`() = runTest {
+        val db = PatientsTestSupport.freshDatabase()
+        val auditLog = ExposedAuditLogRepository(db)
+        val service = PatientService(ExposedPatientRepository(db), auditLog)
+        val patient = service.createPatient(clinicId = "c1", name = "Sam", age = "40", sex = "male", createdById = "u1", actorUserId = "u1", ipAddress = "127.0.0.1")
+
+        service.shareWithDoctors(patient.id, listOf("doc-2"), actorUserId = "u1", ipAddress = "127.0.0.1")
+        service.unshareWithDoctor(patient.id, "doc-2", actorUserId = "u1", ipAddress = "127.0.0.1")
+
+        val history = auditLog.findForEntity("c1", "patient", patient.id)
+        assertEquals(listOf("PATIENT_UNSHARED", "PATIENT_SHARED", "PATIENT_CREATED"), history.map { it.action })
+    }
 }

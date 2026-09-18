@@ -29,6 +29,9 @@ object PatientsTable : Table("patients") {
     val appointmentRoom = varchar("appointment_room", 64).nullable()
     val isArchived = bool("is_archived").default(false)
     val createdById = varchar("created_by_id", 36).nullable()
+    /** Comma-joined doctor ids — always simple UUIDs, so no escaping/JSON needed (see
+     * [encodeDoctorIds]/[decodeDoctorIds] in ExposedPatientRepository). */
+    val sharedWithDoctorIds = text("shared_with_doctor_ids").default("")
     val nextVisit = varchar("next_visit", 64).nullable()
     val nextVisitEnd = varchar("next_visit_end", 64).nullable()
     val clinicalDataJson = text("clinical_data_json").default("{}")

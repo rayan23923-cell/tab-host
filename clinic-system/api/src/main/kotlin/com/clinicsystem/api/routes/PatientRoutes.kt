@@ -2,9 +2,11 @@ package com.clinicsystem.api.routes
 
 import com.clinicsystem.api.dto.CreatePatientRequest
 import com.clinicsystem.api.dto.PatientResponse
+import com.clinicsystem.api.dto.ShareCaseRequest
 import com.clinicsystem.api.dto.UpdatePatientRequest
 import com.clinicsystem.api.plugins.requireClinicAccess
 import com.clinicsystem.api.plugins.requirePermission
+import com.clinicsystem.api.realtime.broadcastCaseShared
 import com.clinicsystem.api.realtime.broadcastRefresh
 import com.clinicsystem.core.error.AppException
 import com.clinicsystem.identity.auth.JwtService
@@ -16,6 +18,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
@@ -107,6 +110,51 @@ fun Route.patientRoutes(patients: PatientService, clinicUsers: ClinicUserReposit
             broadcastRefresh(clinicId, "patient_updated", patientId = updated.id)
             call.respond(updated.toResponse())
         }
+
+        put("/{id}/share") {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PATIENTS)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val existing = call.findPatientInClinic(patients, clinicId)
+            val request = call.receive<ShareCaseRequest>()
+
+            if (request.doctorIds.isEmpty()) {
+                throw AppException.Validation(code = "INVALID_DOCTOR_IDS", message = "At least one doctor id is required")
+            }
+
+            val updated = patients.shareWithDoctors(
+                id = existing.id,
+                doctorIds = request.doctorIds,
+                actorUserId = caller.id,
+                ipAddress = call.remoteAddress(),
+            )
+            broadcastCaseShared(
+                clinicId = clinicId,
+                patientId = updated.id,
+                patientName = updated.name,
+                sharedByName = caller.username,
+                sharedWithDoctorIds = request.doctorIds,
+            )
+            call.respond(updated.toResponse())
+        }
+
+        delete("/{id}/share/{doctorId}") {
+            val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PATIENTS)
+            val clinicId = call.clinicId()
+            call.requireClinicAccess(caller, clinicId)
+            val existing = call.findPatientInClinic(patients, clinicId)
+            val doctorId = call.parameters["doctorId"]
+                ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing doctor id")
+
+            val updated = patients.unshareWithDoctor(
+                id = existing.id,
+                doctorId = doctorId,
+                actorUserId = caller.id,
+                ipAddress = call.remoteAddress(),
+            )
+            broadcastRefresh(clinicId, "patient_updated", patientId = updated.id)
+            call.respond(updated.toResponse())
+        }
     }
 }
 
@@ -151,6 +199,7 @@ private fun Patient.toResponse() = PatientResponse(
     appointmentRoom = appointmentRoom,
     isArchived = isArchived,
     createdById = createdById,
+    sharedWithDoctorIds = sharedWithDoctorIds,
     nextVisit = nextVisit,
     nextVisitEnd = nextVisitEnd,
     clinicalData = Json.parseToJsonElement(clinicalDataJson),

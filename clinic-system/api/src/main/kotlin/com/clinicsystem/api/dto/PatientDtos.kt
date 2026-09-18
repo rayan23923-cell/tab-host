@@ -77,9 +77,14 @@ data class PatientResponse(
     val appointmentRoom: String?,
     val isArchived: Boolean,
     val createdById: String?,
+    val sharedWithDoctorIds: List<String>,
     val nextVisit: String?,
     val nextVisitEnd: String?,
     val clinicalData: JsonElement,
     val createdAt: String,
     val updatedAt: String,
 )
+
+/** At least one doctor id is required — validated in the route. */
+@Serializable
+data class ShareCaseRequest(val doctorIds: List<String>)

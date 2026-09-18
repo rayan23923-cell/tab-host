@@ -64,6 +64,7 @@ class PatientService(
             appointmentRoom = null,
             isArchived = false,
             createdById = createdById,
+            sharedWithDoctorIds = emptyList(),
             nextVisit = null,
             nextVisitEnd = null,
             clinicalDataJson = clinicalDataJson,
@@ -96,6 +97,37 @@ class PatientService(
         )
         patients.update(updated)
         audit(existing.clinicId, actorUserId, ipAddress, "PATIENT_UPDATED", id, "name=${existing.name}", "name=${updated.name}")
+        return updated
+    }
+
+    /** Grants [doctorIds] collaborative access to this case, additive to whoever already has it —
+     * repeats are harmless ([distinct]). Returns the updated patient so the route can broadcast
+     * exactly which doctors were newly notified. */
+    suspend fun shareWithDoctors(id: String, doctorIds: List<String>, actorUserId: String, ipAddress: String): Patient {
+        val existing = getPatient(id)
+        val updated = existing.copy(
+            sharedWithDoctorIds = (existing.sharedWithDoctorIds + doctorIds).distinct(),
+            updatedAt = Instant.now().toString(),
+        )
+        patients.update(updated)
+        audit(
+            existing.clinicId, actorUserId, ipAddress, "PATIENT_SHARED", id,
+            existing.sharedWithDoctorIds.joinToString(","), updated.sharedWithDoctorIds.joinToString(","),
+        )
+        return updated
+    }
+
+    suspend fun unshareWithDoctor(id: String, doctorId: String, actorUserId: String, ipAddress: String): Patient {
+        val existing = getPatient(id)
+        val updated = existing.copy(
+            sharedWithDoctorIds = existing.sharedWithDoctorIds - doctorId,
+            updatedAt = Instant.now().toString(),
+        )
+        patients.update(updated)
+        audit(
+            existing.clinicId, actorUserId, ipAddress, "PATIENT_UNSHARED", id,
+            existing.sharedWithDoctorIds.joinToString(","), updated.sharedWithDoctorIds.joinToString(","),
+        )
         return updated
     }
 

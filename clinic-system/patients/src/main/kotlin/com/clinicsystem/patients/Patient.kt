@@ -40,6 +40,10 @@ data class Patient(
     val appointmentRoom: String?,
     val isArchived: Boolean,
     val createdById: String?,
+    /** Doctors (other than [appointmentDoctorId]/[createdById]) explicitly granted collaborative
+     * access to this case — the client's own doctor-scoped visibility filter treats this the same
+     * as being the assigned/creating doctor. See [com.clinicsystem.patients.PatientService.shareWithDoctors]. */
+    val sharedWithDoctorIds: List<String>,
     val nextVisit: String?,
     val nextVisitEnd: String?,
     /** Opaque JSON object: dental chart, anamnesis, treatment plans, ratings, follow-ups, etc. */

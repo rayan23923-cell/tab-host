@@ -35,6 +35,7 @@ class ExposedPatientRepositoryTest {
         appointmentRoom = null,
         isArchived = isArchived,
         createdById = null,
+        sharedWithDoctorIds = emptyList(),
         nextVisit = null,
         nextVisitEnd = null,
         clinicalDataJson = """{"dentalChart":{"11":"healthy"}}""",

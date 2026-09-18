@@ -17,6 +17,10 @@ import kotlinx.serialization.json.Json
  *   carries a large opaque `clinicalData` blob not worth pushing on every edit; the client
  *   already re-fetches its patient list wholesale (see `PatientProvider`'s doc comments), this
  *   just tells it when to.
+ * - `"case_shared"` is that same "go re-fetch" signal plus just enough inline data
+ *   ([patientId]/[patientName]/[sharedByName]/[sharedWithDoctorIds]) for a client whose own id is
+ *   in [sharedWithDoctorIds] to raise a local "Dr. X shared a case with you" notification
+ *   immediately, without waiting on — or depending on the timing of — the list re-fetch.
  */
 @Serializable
 data class RealtimeEvent(
@@ -24,6 +28,9 @@ data class RealtimeEvent(
     val message: MessageResponse? = null,
     val messageId: String? = null,
     val patientId: String? = null,
+    val patientName: String? = null,
+    val sharedByName: String? = null,
+    val sharedWithDoctorIds: List<String>? = null,
 )
 
 internal val realtimeJson = Json {
@@ -36,5 +43,30 @@ internal val realtimeJson = Json {
  * "re-fetch the whole list" pattern gets triggered automatically instead of only on manual pull. */
 suspend fun broadcastRefresh(clinicId: String, type: String, patientId: String? = null) {
     val event = realtimeJson.encodeToString(RealtimeEvent.serializer(), RealtimeEvent(type = type, patientId = patientId))
+    RealtimeHub.broadcastToClinic(clinicId, event)
+}
+
+/** Broadcasts a `"case_shared"` event to every client in [clinicId] — everyone re-fetches their
+ * patient list exactly as they would for a plain [broadcastRefresh]`("patient_updated", ...)`,
+ * but a client whose own doctor id is in [sharedWithDoctorIds] also has enough inline data
+ * ([patientName]/[sharedByName]) to raise a "shared with you" notification immediately, rather
+ * than diffing the old and new list after the fact. */
+suspend fun broadcastCaseShared(
+    clinicId: String,
+    patientId: String,
+    patientName: String,
+    sharedByName: String,
+    sharedWithDoctorIds: List<String>,
+) {
+    val event = realtimeJson.encodeToString(
+        RealtimeEvent.serializer(),
+        RealtimeEvent(
+            type = "case_shared",
+            patientId = patientId,
+            patientName = patientName,
+            sharedByName = sharedByName,
+            sharedWithDoctorIds = sharedWithDoctorIds,
+        ),
+    )
     RealtimeHub.broadcastToClinic(clinicId, event)
 }
