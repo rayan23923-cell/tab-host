@@ -1,0 +1,77 @@
+# Clinic Host (Desktop) — Windows/Linux/macOS server platform for clinic-system
+
+A small desktop tray application whose entire job is to run
+[`clinic-system`](../)'s Ktor backend on an always-on PC, so
+[`clinic-app`](../../clinic-app/) (the Flutter client) can talk to it over the clinic's Wi-Fi —
+the same role [`clinic-host`](../../clinic-host/) plays on Android, for a clinic that would
+rather keep a small PC running the server than a phone/tablet. It speaks the exact same LAN
+discovery protocol as clinic-host, so existing clients find either kind of server with zero
+changes on their side.
+
+## Why this needed none of clinic-host's Android workarounds
+
+`clinic-system` defaults (`org.sqlite.JDBC` + HikariCP pooling) are written for a normal desktop
+JVM — Android needed a custom SQLite JDBC driver and pooling disabled only because Android's ART
+runtime ships an incomplete `java.sql.Connection` (see `AppConfig`'s doc comments on
+`jdbcDriverClassName`/`useConnectionPool`). None of that applies here: this module uses
+`startServer()` with its plain defaults, unmodified. Confirmed by actually running it — real
+HikariCP pooling over the real `org.sqlite.jdbc4.JDBC4Connection`, not a workaround.
+
+What this module *does* add, matching clinic-host's polish level instead of clinic-system's bare
+`java -jar` entry point:
+
+- **`Main.kt`** — boots the server the same way `ClinicHostForegroundService` does on Android,
+  then shows a system tray icon (port/LAN address, copy admin login, settings, exit). Falls back
+  to a headless, log-only mode (identical to clinic-system's own plain-JVM `main()`) if no
+  desktop session is available (e.g. run under a service wrapper or over SSH).
+- **`DesktopSettingsStore`** — port, admin email, AI toggle/API key, and two secrets generated
+  once per install (JWT signing secret, admin bootstrap password) — never clinic-system's
+  well-known dev defaults. Persisted as a plain properties file under
+  `<user.home>/.clinic-host/config.properties`, protected only by the OS's per-user file
+  permissions (no Android-Keystore-equivalent on desktop JVM without a native DPAPI binding,
+  which isn't justified for a PC kept in a back office rather than a tablet in a waiting room).
+- **`DiscoveryResponder`** — a byte-for-byte match of clinic-host's Android UDP discovery
+  responder (port 47811, `CLINIC_HOST_DISCOVER_V1` magic string, same JSON reply shape).
+- **`StartupManager`** — an opt-in "Start with Windows" tray checkbox, implemented by dropping a
+  `.bat` launcher in the per-user Startup folder (no admin rights needed, unlike a real Windows
+  Service).
+- **SMS**: defaults to `NoOpSmsSender`. A typical PC has no SIM/cellular radio, so server-side SMS
+  (see `:core`'s `SmsSender`) always reports unavailable here, same as any other clinic-host
+  install without a SIM — the Flutter client already falls back to device-local SMS/WhatsApp in
+  that case. Sending real SMS from this platform would need a USB/Bluetooth GSM modem driven over
+  AT commands; nobody has asked for that yet, so it isn't built.
+
+## Running it
+
+```bash
+./gradlew :desktop-host:run              # dev loop, from source
+./gradlew :desktop-host:installDist      # build/install/desktop-host/{bin,lib} — a runnable
+                                          # folder with generated bin/desktop-host(.bat) launcher
+                                          # scripts; needs a JRE installed on the target machine
+```
+
+## Packaging a real Windows installer
+
+```bash
+./gradlew :desktop-host:jpackageWindows
+```
+
+This must be run **on an actual Windows machine** with the WiX Toolset installed (jpackage's
+`--type msi` dependency) and a JDK 14+ — `jpackage` always targets the OS it runs on, there is no
+cross-compiling a Windows installer from Linux/macOS. It bundles a private JRE into the installer,
+so the clinic never needs to install Java separately. On any other OS this task is a no-op (see
+its `onlyIf` in `build.gradle.kts`); use `installDist`/`distZip` there instead.
+
+## What was actually verified, and what wasn't
+
+Verified end-to-end on Linux (this repo's sandbox has no Windows/GUI environment): built,
+started via the generated `installDist` launcher, ran real migrations against a real SQLite file
+through real HikariCP pooling, bootstrapped the default admin account, served an authenticated
+API request correctly, responded to a UDP discovery probe with the exact JSON clinic-app expects,
+and correctly fell back to headless mode with no display attached.
+
+**Not verified**: the actual system tray icon/menu, the Swing settings dialog, the
+"Start with Windows" `.bat` launcher, and the `jpackageWindows` MSI output — none of these can be
+exercised without a real Windows desktop session, which this environment doesn't have. Review
+`Main.kt`/`StartupManager.kt` before relying on them, and test on a real Windows machine before
+rolling this out to a clinic.
