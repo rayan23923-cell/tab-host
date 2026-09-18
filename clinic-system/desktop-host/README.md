@@ -58,6 +58,15 @@ What this module *does* add, matching clinic-host's polish level instead of clin
   `StartupManager`'s Startup-folder launcher inherits this automatically, since it just
   re-invokes whatever command started the current process. The `jpackageWindows` MSI needs no
   equivalent fix — `jpackage` already defaults to a console-less launcher.
+- **`TailscaleManager`** — reads this machine's Tailscale status (installed? connected? what's
+  its Tailscale IP?) by shelling out to `tailscale ip -4` (Tailscale's own CLI, resolved via
+  `PATH` or its well-known `%ProgramFiles%` install location), and shows it in the tray menu and
+  headless-mode log line next to the LAN/mDNS addresses — a Tailscale-connected address is
+  reachable from outside the clinic's own LAN, unlike either of those. This needs nothing like
+  clinic-host's Android `TailscaleReconnectAccessibilityService`, which exists only because
+  Android has no cross-app API to even ask another app's VPN status, let alone drive it — a
+  proper CLI makes the whole workaround unnecessary. If Tailscale isn't installed, the tray shows
+  a "Get Tailscale" item that opens its Windows download page instead.
 
 ## Running it
 
@@ -94,11 +103,20 @@ it correctly references `javaw.exe` everywhere `java.exe` used to appear, and it
 invocation line is wrapped in `start ""` — by inspecting the generated file's text directly, not
 by running it, since this sandbox can't run a Windows binary.
 
+`TailscaleManager` was verified against the one case this sandbox can actually exercise —
+Tailscale genuinely not installed here — and it correctly reported that. Worth calling out: the
+first version of the status-line code got this exact case wrong (it said "installed but not
+connected" for a machine with no Tailscale at all, because the message-formatting function
+conflated "not installed" with "installed but disconnected"), caught only by actually running it
+and reading the log rather than by inspecting the code. The connected/disconnected-while-installed
+branches couldn't be exercised without a real Tailscale install.
+
 **Not verified**: the actual system tray icon/menu, the Swing settings dialog, the
 "Start with Windows" `.bat` launcher (`StartupManager.isSupported()` correctly no-ops on Linux
 since there's no `APPDATA`, but the launcher it would write was never exercised on a real Windows
 Startup folder), whether `javaw.exe`/`start ""` genuinely produce zero visible window flash on a
-real Windows machine, and the `jpackageWindows` MSI output — none of these can be exercised
-without a real Windows desktop session, which this environment doesn't have. Review
-`Main.kt`/`StartupManager.kt` before relying on them, and test on a real Windows machine before
-rolling this out to a clinic.
+real Windows machine, the `jpackageWindows` MSI output, and `TailscaleManager`'s connected/
+installed-but-disconnected states — none of these can be exercised without a real Windows desktop
+session and/or a real Tailscale install, which this environment doesn't have. Review
+`Main.kt`/`StartupManager.kt`/`TailscaleManager.kt` before relying on them, and test on a real
+Windows machine before rolling this out to a clinic.

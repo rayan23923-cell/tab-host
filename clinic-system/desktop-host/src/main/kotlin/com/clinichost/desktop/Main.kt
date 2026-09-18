@@ -129,6 +129,7 @@ fun main() {
             MdnsAdvertiser.hostname,
             config.serverPort,
         )
+        logger.info("Tailscale: {}", tailscaleStatusText(TailscaleManager.currentStatus(), config.serverPort))
         shutdownLatch.await()
     }
 }
@@ -147,6 +148,16 @@ private fun runTrayUi(settings: DesktopSettingsStore, config: AppConfig, shutdow
     // changes this PC's IP, so it's worth showing alongside the current address, not instead of
     // it (mDNS resolution isn't guaranteed on every LAN — see MdnsAdvertiser's doc comment).
     popup.add(MenuItem("Static address: http://${MdnsAdvertiser.hostname}:${config.serverPort}").apply { isEnabled = false })
+    val tailscale = TailscaleManager.currentStatus()
+    if (tailscale.installed) {
+        popup.add(MenuItem(tailscaleStatusText(tailscale, config.serverPort)).apply { isEnabled = false })
+    } else {
+        popup.add(
+            MenuItem("Get Tailscale for remote access...").apply {
+                addActionListener { TailscaleManager.openDownloadPage() }
+            },
+        )
+    }
     popup.addSeparator()
     popup.add(
         MenuItem("Copy admin login").apply {
@@ -218,6 +229,18 @@ private fun showSettingsDialog(settings: DesktopSettingsStore) {
     settings.anthropicApiKey = String(apiKeyField.password)
     JOptionPane.showMessageDialog(null, "Settings saved. Restart Clinic Host for the port or AI changes to take effect.")
 }
+
+/** Shared between the tray menu item and the headless-mode log line, so both surfaces describe
+ * Tailscale the same way — see [TailscaleManager]'s own doc comment for why this needs nothing
+ * like clinic-host's Android accessibility-service workaround. Three real states, not two:
+ * confirmed by running this that collapsing "not installed" into the same branch as "installed
+ * but not connected" silently mislabels a machine with no Tailscale at all. */
+private fun tailscaleStatusText(status: TailscaleManager.Status, serverPort: Int): String =
+    when {
+        status.connected -> "Remote access (Tailscale): http://${status.tailscaleIp}:$serverPort"
+        status.installed -> "Tailscale is installed but not connected — open it to sign in/reconnect"
+        else -> "Tailscale is not installed"
+    }
 
 private fun createTrayImage(): Image {
     val size = 16
