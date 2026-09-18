@@ -1,4 +1,5 @@
 import org.gradle.internal.os.OperatingSystem
+import org.gradle.jvm.application.tasks.CreateStartScripts
 
 plugins {
     kotlin("jvm")
@@ -27,6 +28,41 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+/**
+ * The `application` plugin's generated `bin/desktop-host.bat` (used by `installDist`/`distZip`,
+ * and so also by whatever `.bat` `StartupManager` copies into the Windows Startup folder — see
+ * its own doc comment, which re-invokes whatever command actually launched the current process)
+ * has two separate things that would otherwise leave a visible console/CMD window open for as
+ * long as the tray app runs:
+ *
+ * 1. It launches via `java.exe`, a console-subsystem executable. `javaw.exe` is the exact same
+ *    JVM built as a Windows GUI-subsystem executable instead — ships alongside `java.exe` in
+ *    every JDK/JRE — so it opens no console of its own.
+ * 2. Even with that fix, the generated script still runs `"%JAVA_EXE%" ...` as a *foreground*
+ *    child of the cmd.exe that Explorer creates when the `.bat` itself is double-clicked or
+ *    auto-started — cmd.exe blocks on it and keeps its own (empty but visible) window open for
+ *    as long as the server runs. Wrapping that one line in `start ""` detaches it, so cmd.exe
+ *    returns and closes immediately after launch instead.
+ *
+ * Trade-off from (2): the script's own %ERRORLEVEL%-based error branch below can no longer see a
+ * runtime failure in the now-detached process — acceptable here since Main.kt already shows a
+ * proper error dialog on server-start failure (see its own try/catch), which is strictly better
+ * UX than a console message nobody would see anyway once the console is hidden.
+ *
+ * Unix's plain shell script has no console-window concept, so it's left untouched. The
+ * `jpackageWindows` MSI below needs no equivalent fix: `jpackage` already defaults to a
+ * console-less GUI launcher unless `--win-console` is explicitly passed, which it isn't.
+ */
+tasks.named<CreateStartScripts>("startScripts") {
+    doLast {
+        val bat = windowsScript
+        val patched = bat.readText()
+            .replace("java.exe", "javaw.exe")
+            .replace("\"%JAVA_EXE%\" %DEFAULT_JVM_OPTS%", "start \"\" \"%JAVA_EXE%\" %DEFAULT_JVM_OPTS%")
+        bat.writeText(patched)
+    }
 }
 
 /**

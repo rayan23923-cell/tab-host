@@ -51,6 +51,13 @@ What this module *does* add, matching clinic-host's polish level instead of clin
   install without a SIM — the Flutter client already falls back to device-local SMS/WhatsApp in
   that case. Sending real SMS from this platform would need a USB/Bluetooth GSM modem driven over
   AT commands; nobody has asked for that yet, so it isn't built.
+- **No visible console window**: `build.gradle.kts` patches the generated Windows `.bat` (see its
+  `startScripts` task) to launch via `javaw.exe` instead of `java.exe` (the same JVM, but a
+  Windows GUI-subsystem binary with no console of its own) and to `start ""` that invocation so
+  the launching `cmd.exe` doesn't block and stay visible for the server's whole lifetime either.
+  `StartupManager`'s Startup-folder launcher inherits this automatically, since it just
+  re-invokes whatever command started the current process. The `jpackageWindows` MSI needs no
+  equivalent fix — `jpackage` already defaults to a console-less launcher.
 
 ## Running it
 
@@ -82,10 +89,16 @@ API request correctly, responded to a UDP discovery probe with the exact JSON cl
 correctly fell back to headless mode with no display attached, and answered a real raw mDNS query
 for `clinic-host.local` sent over actual multicast UDP (not just a log line claiming success).
 
+Also confirmed the generated `bin/desktop-host.bat` itself: after a clean `installDist` rebuild,
+it correctly references `javaw.exe` everywhere `java.exe` used to appear, and its actual server
+invocation line is wrapped in `start ""` — by inspecting the generated file's text directly, not
+by running it, since this sandbox can't run a Windows binary.
+
 **Not verified**: the actual system tray icon/menu, the Swing settings dialog, the
 "Start with Windows" `.bat` launcher (`StartupManager.isSupported()` correctly no-ops on Linux
 since there's no `APPDATA`, but the launcher it would write was never exercised on a real Windows
-Startup folder), and the `jpackageWindows` MSI output — none of these can be exercised without a
-real Windows desktop session, which this environment doesn't have. Review
+Startup folder), whether `javaw.exe`/`start ""` genuinely produce zero visible window flash on a
+real Windows machine, and the `jpackageWindows` MSI output — none of these can be exercised
+without a real Windows desktop session, which this environment doesn't have. Review
 `Main.kt`/`StartupManager.kt` before relying on them, and test on a real Windows machine before
 rolling this out to a clinic.
