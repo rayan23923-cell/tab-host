@@ -51,6 +51,35 @@ What this module *does* add, matching clinic-host's polish level instead of clin
   install without a SIM — the Flutter client already falls back to device-local SMS/WhatsApp in
   that case. Sending real SMS from this platform would need a USB/Bluetooth GSM modem driven over
   AT commands; nobody has asked for that yet, so it isn't built.
+- **No visible console window**: `build.gradle.kts` patches the generated Windows `.bat` (see its
+  `startScripts` task) to launch via `javaw.exe` instead of `java.exe` (the same JVM, but a
+  Windows GUI-subsystem binary with no console of its own) and to `start ""` that invocation so
+  the launching `cmd.exe` doesn't block and stay visible for the server's whole lifetime either.
+  `StartupManager`'s Startup-folder launcher inherits this automatically, since it just
+  re-invokes whatever command started the current process. The `jpackageWindows` MSI needs no
+  equivalent fix — `jpackage` already defaults to a console-less launcher.
+- **`TailscaleManager`** — reads this machine's Tailscale status (installed? connected? what's
+  its Tailscale IP?) by shelling out to `tailscale ip -4` (Tailscale's own CLI, resolved via
+  `PATH` or its well-known `%ProgramFiles%` install location), and shows it in the tray menu and
+  headless-mode log line next to the LAN/mDNS addresses — a Tailscale-connected address is
+  reachable from outside the clinic's own LAN, unlike either of those. This needs nothing like
+  clinic-host's Android `TailscaleReconnectAccessibilityService`, which exists only because
+  Android has no cross-app API to even ask another app's VPN status, let alone drive it — a
+  proper CLI makes the whole workaround unnecessary.
+- **`TailscaleInstaller`** — installs and configures Tailscale itself, not just reads its status:
+  downloads the current stable Windows MSI (looked up via `pkgs.tailscale.com`'s JSON endpoint,
+  since Tailscale doesn't publish a fixed "latest.msi" name), runs it silently with
+  `TS_UNATTENDEDMODE=always` (so the tunnel stays up without a signed-in Windows user — what a
+  clinic station needs) and `TS_NOLAUNCH=1`, then — if an optional auth key is saved in Settings
+  (`DesktopSettingsStore.tailscaleAuthKey`, generated from the clinic's own Tailscale admin
+  console; this app never invents one) — runs `tailscale up --authkey=...` to connect it fully
+  unattended. Without a key, it still installs Tailscale and opens its own GUI for a one-time
+  manual sign-in. Offered once as a yes/no dialog the first time this app ever runs on a machine
+  (see `main()`'s `isFirstRun` check) and, at any time after, from the tray menu's
+  "Install & Configure Tailscale.../Connect Tailscale..." item — deliberately never automatic or
+  silent beyond that explicit confirmation: installing third-party software isn't something to do
+  without asking, and Windows shows its own UAC elevation prompt for the `msiexec` step regardless
+  of anything this code does.
 
 ## Running it
 
@@ -82,10 +111,37 @@ API request correctly, responded to a UDP discovery probe with the exact JSON cl
 correctly fell back to headless mode with no display attached, and answered a real raw mDNS query
 for `clinic-host.local` sent over actual multicast UDP (not just a log line claiming success).
 
+Also confirmed the generated `bin/desktop-host.bat` itself: after a clean `installDist` rebuild,
+it correctly references `javaw.exe` everywhere `java.exe` used to appear, and its actual server
+invocation line is wrapped in `start ""` — by inspecting the generated file's text directly, not
+by running it, since this sandbox can't run a Windows binary.
+
+`TailscaleManager` was verified against the one case this sandbox can actually exercise —
+Tailscale genuinely not installed here — and it correctly reported that. Worth calling out: the
+first version of the status-line code got this exact case wrong (it said "installed but not
+connected" for a machine with no Tailscale at all, because the message-formatting function
+conflated "not installed" with "installed but disconnected"), caught only by actually running it
+and reading the log rather than by inspecting the code. The connected/disconnected-while-installed
+branches couldn't be exercised without a real Tailscale install.
+
+`TailscaleInstaller`'s Windows-only guard was verified to fail fast (under 0.25s, via a temporary
+test, since removed) without touching the network on this non-Windows sandbox — important given
+this sandbox's network egress to tailscale.com/pkgs.tailscale.com is blocked outright (confirmed
+directly with `curl`, not assumed), so nothing past that guard (the JSON version lookup, the MSI
+download, `msiexec`, `tailscale up`) could be exercised at all here. Every detail there — the MSI
+property names (`TS_UNATTENDEDMODE`, `TS_NOLAUNCH`), the `?mode=json` lookup endpoint,
+`tailscale up`'s flags — is based on Tailscale's own published Windows MSI deployment docs and
+corroborating community tooling, not a real run.
+
 **Not verified**: the actual system tray icon/menu, the Swing settings dialog, the
 "Start with Windows" `.bat` launcher (`StartupManager.isSupported()` correctly no-ops on Linux
 since there's no `APPDATA`, but the launcher it would write was never exercised on a real Windows
-Startup folder), and the `jpackageWindows` MSI output — none of these can be exercised without a
-real Windows desktop session, which this environment doesn't have. Review
-`Main.kt`/`StartupManager.kt` before relying on them, and test on a real Windows machine before
-rolling this out to a clinic.
+Startup folder), whether `javaw.exe`/`start ""` genuinely produce zero visible window flash on a
+real Windows machine, the `jpackageWindows` MSI output, `TailscaleManager`'s connected/
+installed-but-disconnected states, and all of `TailscaleInstaller`'s actual install/configure
+behavior (the download, the MSI properties, `tailscale up`, the UAC prompt, the "sign in from its
+tray icon" fallback) — none of these can be exercised without a real Windows desktop session
+and/or a real Tailscale install and working internet access, which this environment doesn't have.
+Review `Main.kt`/`StartupManager.kt`/`TailscaleManager.kt`/`TailscaleInstaller.kt` before relying
+on them, and test on a real Windows machine before rolling this out to a clinic — this last piece
+especially, since it downloads and silently runs a third-party installer.

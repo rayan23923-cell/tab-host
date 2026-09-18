@@ -84,6 +84,20 @@ class DesktopSettingsStore(private val baseDir: File) {
             save()
         }
 
+    /**
+     * A reusable Tailscale auth key (generated from the clinic's own Tailscale admin console —
+     * never something this app can invent on its own), used by [TailscaleInstaller] to run
+     * `tailscale up --authkey=...` unattended after installing Tailscale. Null means Tailscale
+     * gets installed but not automatically connected — whoever set the PC up would still need to
+     * sign in once via Tailscale's own UI.
+     */
+    var tailscaleAuthKey: String?
+        get() = props.getProperty(KEY_TAILSCALE_AUTH_KEY)?.takeIf { it.isNotBlank() }
+        set(value) {
+            props.setProperty(KEY_TAILSCALE_AUTH_KEY, value?.trim() ?: "")
+            save()
+        }
+
     /** Generated once on first access and reused for the life of the install. */
     val jwtSecret: String
         get() = props.getProperty(KEY_JWT_SECRET) ?: generateSecret().also {
@@ -112,6 +126,7 @@ class DesktopSettingsStore(private val baseDir: File) {
         private const val KEY_AI_ENABLED = "ai_enabled"
         private const val KEY_ANTHROPIC_API_KEY = "anthropic_api_key"
         private const val KEY_AI_MOCK_MODE = "ai_mock_mode"
+        private const val KEY_TAILSCALE_AUTH_KEY = "tailscale_auth_key"
         private const val KEY_JWT_SECRET = "jwt_secret"
         private const val KEY_ADMIN_PASSWORD = "admin_password"
         const val DEFAULT_PORT = 8080

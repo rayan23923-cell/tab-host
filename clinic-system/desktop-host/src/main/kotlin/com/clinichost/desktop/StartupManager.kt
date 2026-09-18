@@ -11,7 +11,10 @@ import java.io.File
  * The launcher re-invokes whatever command actually started this process (via
  * [ProcessHandle.current]), so it works the same whether this is running from the
  * `installDist`/`distZip` folder's generated `.bat` or from a `jpackage`-produced native exe —
- * no assumption is made about jar names or install paths.
+ * no assumption is made about jar names or install paths. It's also already wrapped in
+ * `start ""` below, so it launches detached; combined with `build.gradle.kts` patching that
+ * generated `.bat` to run via `javaw.exe` instead of `java.exe`, the whole chain — this launcher
+ * included — opens no visible console window at login.
  */
 object StartupManager {
     private fun startupFolder(): File? {

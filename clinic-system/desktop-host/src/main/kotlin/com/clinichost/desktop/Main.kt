@@ -25,6 +25,7 @@ import javax.swing.JOptionPane
 import javax.swing.JPanel
 import javax.swing.JPasswordField
 import javax.swing.JTextField
+import javax.swing.SwingUtilities
 import org.slf4j.LoggerFactory
 
 // `by lazy` is load-bearing, not stylistic: a plain top-level `val` becomes a static field of
@@ -48,6 +49,11 @@ private val logger by lazy { LoggerFactory.getLogger("ClinicHostDesktop") }
 fun main() {
     val baseDir = File(System.getProperty("user.home"), ".clinic-host")
     baseDir.mkdirs()
+
+    // Captured before DesktopSettingsStore/AppConfig.load ever touch config.properties (loading
+    // AppConfig immediately generates and persists jwtSecret/adminPassword into it) — this is the
+    // only point where "has this app ever run on this machine before" can still be answered.
+    val isFirstRun = !File(baseDir, "config.properties").exists()
 
     // Must be set before AppConfig.load()/startServer() ever touches Application.kt's top-level
     // `logger` property, which triggers logback's one-time static init reading LOG_DIR — the
@@ -106,6 +112,23 @@ fun main() {
         StartupManager.setEnabled(true)
     }
 
+    // Offered once, on the very first launch on this machine — not repeated on every startup,
+    // and never run without this explicit yes: installing third-party software isn't something
+    // to do silently, and Windows will show its own UAC prompt for the actual install regardless.
+    if (isFirstRun && !GraphicsEnvironment.isHeadless() && !TailscaleManager.currentStatus().installed) {
+        val choice = JOptionPane.showConfirmDialog(
+            null,
+            "This clinic server can also install Tailscale, so authorized staff can reach it " +
+                "securely from outside this Wi-Fi network. Install it now?\n\n" +
+                "(You can do this later too, from the tray icon's menu.)",
+            "Clinic Host — Remote Access",
+            JOptionPane.YES_NO_OPTION,
+        )
+        if (choice == JOptionPane.YES_OPTION) {
+            runTailscaleInstallFlow(settings)
+        }
+    }
+
     val shutdownLatch = CountDownLatch(1)
     Runtime.getRuntime().addShutdownHook(
         Thread {
@@ -129,6 +152,7 @@ fun main() {
             MdnsAdvertiser.hostname,
             config.serverPort,
         )
+        logger.info("Tailscale: {}", tailscaleStatusText(TailscaleManager.currentStatus(), config.serverPort))
         shutdownLatch.await()
     }
 }
@@ -147,6 +171,17 @@ private fun runTrayUi(settings: DesktopSettingsStore, config: AppConfig, shutdow
     // changes this PC's IP, so it's worth showing alongside the current address, not instead of
     // it (mDNS resolution isn't guaranteed on every LAN — see MdnsAdvertiser's doc comment).
     popup.add(MenuItem("Static address: http://${MdnsAdvertiser.hostname}:${config.serverPort}").apply { isEnabled = false })
+    val tailscale = TailscaleManager.currentStatus()
+    popup.add(MenuItem(tailscaleStatusText(tailscale, config.serverPort)).apply { isEnabled = false })
+    if (!tailscale.connected) {
+        // Same flow whether Tailscale needs installing or just connecting — installAndConfigure()
+        // already skips the MSI step when it finds Tailscale installed (see its own doc comment).
+        popup.add(
+            MenuItem(if (tailscale.installed) "Connect Tailscale..." else "Install & Configure Tailscale...").apply {
+                addActionListener { runTailscaleInstallFlow(settings) }
+            },
+        )
+    }
     popup.addSeparator()
     popup.add(
         MenuItem("Copy admin login").apply {
@@ -197,6 +232,7 @@ private fun showSettingsDialog(settings: DesktopSettingsStore) {
     val emailField = JTextField(settings.adminEmail)
     val aiCheckbox = JCheckBox("Enable AI features", settings.aiEnabled)
     val apiKeyField = JPasswordField(settings.anthropicApiKey ?: "")
+    val tailscaleKeyField = JPasswordField(settings.tailscaleAuthKey ?: "")
 
     panel.add(JLabel("Port (restart required):"))
     panel.add(portField)
@@ -208,6 +244,8 @@ private fun showSettingsDialog(settings: DesktopSettingsStore) {
     panel.add(JLabel())
     panel.add(JLabel("Anthropic API key:"))
     panel.add(apiKeyField)
+    panel.add(JLabel("Tailscale auth key (optional):"))
+    panel.add(tailscaleKeyField)
 
     val result = JOptionPane.showConfirmDialog(null, panel, "Clinic Host Settings", JOptionPane.OK_CANCEL_OPTION)
     if (result != JOptionPane.OK_OPTION) return
@@ -216,8 +254,56 @@ private fun showSettingsDialog(settings: DesktopSettingsStore) {
     settings.adminEmail = emailField.text
     settings.aiEnabled = aiCheckbox.isSelected
     settings.anthropicApiKey = String(apiKeyField.password)
+    settings.tailscaleAuthKey = String(tailscaleKeyField.password)
     JOptionPane.showMessageDialog(null, "Settings saved. Restart Clinic Host for the port or AI changes to take effect.")
 }
+
+/** Confirms with whoever is at the machine before doing anything (see [TailscaleInstaller]'s own
+ * doc comment for why), then runs the actual install/connect off the UI thread — it can take
+ * minutes — and reports the outcome once it's done. Shared by the first-run offer in [main] and
+ * the tray menu's "Install & Configure Tailscale.../Connect Tailscale..." action. */
+private fun runTailscaleInstallFlow(settings: DesktopSettingsStore) {
+    val hasAuthKey = settings.tailscaleAuthKey != null
+    val confirmed = JOptionPane.showConfirmDialog(
+        null,
+        "This will download and install Tailscale from tailscale.com" +
+            (if (hasAuthKey) ", then connect it using the auth key saved in Settings." else ".") +
+            "\n\nWindows will ask you to approve the installation. Continue?",
+        "Install Tailscale",
+        JOptionPane.YES_NO_OPTION,
+    )
+    if (confirmed != JOptionPane.YES_OPTION) return
+
+    Thread {
+        val result = TailscaleInstaller.installAndConfigure(settings.tailscaleAuthKey, hostname = null)
+        SwingUtilities.invokeLater {
+            when (result) {
+                is TailscaleInstaller.Result.Success -> JOptionPane.showMessageDialog(null, result.message, "Clinic Host", JOptionPane.INFORMATION_MESSAGE)
+                is TailscaleInstaller.Result.Failed -> {
+                    JOptionPane.showMessageDialog(
+                        null,
+                        "Could not finish setting up Tailscale: ${result.reason}\n\nOpening the manual download page instead.",
+                        "Clinic Host",
+                        JOptionPane.WARNING_MESSAGE,
+                    )
+                    TailscaleManager.openDownloadPage()
+                }
+            }
+        }
+    }.start()
+}
+
+/** Shared between the tray menu item and the headless-mode log line, so both surfaces describe
+ * Tailscale the same way — see [TailscaleManager]'s own doc comment for why this needs nothing
+ * like clinic-host's Android accessibility-service workaround. Three real states, not two:
+ * confirmed by running this that collapsing "not installed" into the same branch as "installed
+ * but not connected" silently mislabels a machine with no Tailscale at all. */
+private fun tailscaleStatusText(status: TailscaleManager.Status, serverPort: Int): String =
+    when {
+        status.connected -> "Remote access (Tailscale): http://${status.tailscaleIp}:$serverPort"
+        status.installed -> "Tailscale is installed but not connected — open it to sign in/reconnect"
+        else -> "Tailscale is not installed"
+    }
 
 private fun createTrayImage(): Image {
     val size = 16
