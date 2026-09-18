@@ -29,6 +29,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:image_cropper/image_cropper.dart';
 import '../services/messaging_service.dart';
+import '../widgets/message_compose_dialog.dart';
 import '../providers/ticket_provider.dart';
 import '../providers/medical_condition_provider.dart';
 import '../providers/prescription_history_provider.dart';
@@ -770,7 +771,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                       ),
                       IconButton(
                         icon: const Icon(Icons.sms, color: Colors.blue),
-                        onPressed: () => _showMessageComposeDialog(context, patient.phone),
+                        onPressed: () => showMessageComposeDialog(context, phoneNumber: patient.phone),
                         tooltip: 'Send SMS',
                       ),
                     ],
@@ -2309,49 +2310,6 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     );
   }
 
-  void _showMessageComposeDialog(BuildContext context, String phoneNumber) {
-    final TextEditingController messageController = TextEditingController();
-
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Message to $phoneNumber'),
-        content: TextField(
-          controller: messageController,
-          maxLines: 3,
-          decoration: const InputDecoration(
-            hintText: 'Enter message...',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          IconButton(
-            onPressed: () async {
-              final success = await _messagingService.sendWhatsApp(
-                phoneNumber: phoneNumber, 
-                message: messageController.text,
-              );
-              if (success) Navigator.pop(context);
-            }, 
-            icon: const Icon(Icons.chat_bubble_outline, color: Colors.green),
-            tooltip: 'WhatsApp',
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final success = await _messagingService.sendSMS(
-                phoneNumber: phoneNumber,
-                message: messageController.text,
-              );
-              if (success) Navigator.pop(context);
-            },
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
-            child: const Text('Send SMS', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
-    );
-  }
 
   Future<void> _replaceImage(BuildContext context, String oldPath, bool isRadiograph) async {
     final ImageSource? source = await showDialog<ImageSource>(
