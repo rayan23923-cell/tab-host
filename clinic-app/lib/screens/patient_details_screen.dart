@@ -43,6 +43,7 @@ import 'patient_report_screen.dart';
 import '../models/photo_template.dart';
 import '../widgets/photo_template_settings_sheet.dart';
 import '../widgets/guided_capture_camera_screen.dart';
+import '../widgets/dental_camera_tab.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../providers/queue_provider.dart';
 import '../models/queue_item.dart';
@@ -470,6 +471,13 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         'permission': 'patient_tabs_photos',
         'tab': Tab(icon: const Icon(Icons.photo_library), text: l10n.translate('photos')),
         'view': KeepAliveWrapper(child: _buildPhotosTab(context, patient)),
+      },
+      {
+        // Same permission as the regular Photos tab — a bridge to the ANESOK WiFi dental camera
+        // app that imports its captures into this same photo record, not a separate capability.
+        'permission': 'patient_tabs_photos',
+        'tab': Tab(icon: const Icon(Icons.videocam_outlined), text: l10n.translate('tab_dental_camera')),
+        'view': KeepAliveWrapper(child: DentalCameraTab(patientId: patient.id)),
       },
       {
         // Same permission as the regular Photos tab — a guided way to capture the same kind
