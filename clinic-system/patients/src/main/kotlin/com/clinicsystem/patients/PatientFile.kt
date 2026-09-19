@@ -5,8 +5,8 @@ package com.clinicsystem.patients
  * [storagePath] (relative to [com.clinicsystem.core.config.AppConfig.uploadsPath]) — see
  * [PatientFileStorage] — this row is only the catalog entry the API reads/writes.
  *
- * [kind] is `"photo"` or `"radiograph"`, matching the Flutter client's own `imagePaths` vs
- * `radiographPaths` split on `Patient`.
+ * [kind] is `"photo"`, `"radiograph"` or `"model3d"`, matching the Flutter client's own `imagePaths`,
+ * `radiographPaths` and `modelPaths` lists on `Patient`.
  */
 data class PatientFile(
     val id: String,

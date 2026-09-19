@@ -761,6 +761,111 @@ class PatientProvider with ChangeNotifier {
     }
   }
 
+  // --- 3D models (STL scans) ---
+
+  Future<String> _saveModelFile(File file, String displayName) async {
+    final appDir = await getApplicationDocumentsDirectory();
+    final dir = Directory('${appDir.path}/patient_models');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    // Keep the extension (the tab tells file types apart by it) and a readable, filesystem-safe name.
+    final safe = displayName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final saved = await file.copy('${dir.path}/${DateTime.now().millisecondsSinceEpoch}_$safe');
+    return saved.path;
+  }
+
+  /// Stores an STL scan in this patient's record: copied into app storage right away (so it is never
+  /// lost), then uploaded to clinic-system as kind `model3d` so it shows on every device. If the upload
+  /// fails (offline, or a server too old to know the kind) the local copy stays and keeps working.
+  /// Returns true when the file also reached the server.
+  Future<bool> addModel3d(String patientId, File file, {String? displayName}) async {
+    final index = _patients.indexWhere((pp) => pp.id == patientId);
+    if (index == -1) return false;
+    final name = displayName ?? p.basename(file.path);
+    final patient = _patients[index];
+    final newPath = await _saveModelFile(file, name);
+    final updated = patient.copyWith(
+      modelPaths: [...patient.modelPaths, newPath],
+      modelNames: {...patient.modelNames, newPath: name},
+    );
+    await _persistAndSync(index, updated);
+
+    final remoteUrl = await _uploadToServer(patientId, 'model3d', file);
+    if (remoteUrl == null) return false;
+    await _promoteModelToRemote(patientId, localPath: newPath, remoteUrl: remoteUrl);
+    // The server has it now: keep the bytes as the view cache instead of a second copy, so the first
+    // open is instant and works offline.
+    try {
+      final cache = await _modelCacheFile(remoteUrl);
+      await File(newPath).rename(cache.path);
+    } catch (e) {
+      debugPrint('PatientProvider: could not move the uploaded model into the cache: $e');
+    }
+    return true;
+  }
+
+  /// Swaps the local path of a just-saved model for its server reference, keeping its display name.
+  Future<void> _promoteModelToRemote(String patientId, {required String localPath, required String remoteUrl}) async {
+    final index = _patients.indexWhere((pp) => pp.id == patientId);
+    if (index == -1) return;
+    final patient = _patients[index];
+    final paths = List<String>.from(patient.modelPaths);
+    final at = paths.indexOf(localPath);
+    if (at != -1) {
+      paths[at] = remoteUrl;
+    } else {
+      paths.add(remoteUrl);
+    }
+    final names = Map<String, String>.from(patient.modelNames);
+    final name = names.remove(localPath);
+    if (name != null) names[remoteUrl] = name;
+    await _persistAndSync(index, patient.copyWith(modelPaths: paths, modelNames: names));
+  }
+
+  Future<void> deleteModel3d(String patientId, String path) async {
+    final index = _patients.indexWhere((pp) => pp.id == patientId);
+    if (index == -1) return;
+    final patient = _patients[index];
+    await _deleteFileReference(path);
+    await _deleteModelCache(path);
+    await _persistAndSync(
+      index,
+      patient.copyWith(
+        modelPaths: patient.modelPaths.where((x) => x != path).toList(),
+        modelNames: Map<String, String>.from(patient.modelNames)..remove(path),
+      ),
+    );
+  }
+
+  Future<File> _modelCacheFile(String remoteRef) async {
+    final appDir = await getApplicationDocumentsDirectory();
+    final dir = Directory('${appDir.path}/patient_models_cache');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return File('${dir.path}/${remoteRef.split('/').last}');
+  }
+
+  Future<void> _deleteModelCache(String path) async {
+    if (!ClinicSystemApiService.isRemoteFileRef(path)) return;
+    try {
+      final f = await _modelCacheFile(path);
+      if (await f.exists()) await f.delete();
+    } catch (e) {
+      debugPrint('PatientProvider: could not clear model cache for $path: $e');
+    }
+  }
+
+  /// The bytes of a model for viewing: read from disk for a local path, or downloaded once from
+  /// clinic-system and cached for a server reference. Throws if neither is possible (offline and not cached).
+  Future<Uint8List> loadModel3dBytes(String path) async {
+    if (!ClinicSystemApiService.isRemoteFileRef(path)) return File(path).readAsBytes();
+    final cache = await _modelCacheFile(path);
+    if (await cache.exists()) return cache.readAsBytes();
+    final bytes = await _api.downloadFileBytes(path);
+    final tmp = File('${cache.path}.part');
+    await tmp.writeAsBytes(bytes, flush: true);
+    await tmp.rename(cache.path); // never leave a half-written file that looks like a cached model
+    return bytes;
+  }
+
   Future<void> deleteImage(String patientId, String path) async {
     final index = _patients.indexWhere((p) => p.id == patientId);
     if (index != -1) {

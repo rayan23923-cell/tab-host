@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
@@ -48,6 +49,8 @@ const List<String> kDartRoleOrder = [
 const List<String> kPatientClinicalDataKeys = [
   'imagePaths',
   'radiographPaths',
+  'modelPaths',
+  'modelNames',
   'imageDriveIds',
   'radiographDriveIds',
   'dentalChart',
@@ -1755,7 +1758,8 @@ class ClinicSystemApiService {
     });
   }
 
-  /// [kind] is `"photo"` or `"radiograph"`, matching the server's own `PatientFile.kind`.
+  /// [kind] is `"photo"`, `"radiograph"` or `"model3d"` (STL scans; needs a server that knows the
+  /// kind, older ones answer INVALID_FILE_KIND), matching the server's own `PatientFile.kind`.
   /// Returns the created `PatientFileResponse` map — the `url` field is a path relative to this
   /// server, resolved via [absoluteFileUrl] wherever it's rendered (e.g. `Image.network`).
   Future<Map<String, dynamic>> uploadPatientFile({
@@ -1787,6 +1791,18 @@ class ClinicSystemApiService {
   /// Resolves a `PatientFileResponse.url` (a path relative to this server, e.g.
   /// `/api/v1/clinics/c1/files/f1`) into an absolute URL for `Image.network`/`http.get`.
   String absoluteFileUrl(String relativeUrl) => _uri(relativeUrl).toString();
+
+  /// Downloads the bytes of a remote patient file (`PatientFileResponse.url`). Throws
+  /// [ClinicSystemApiException] on a non-2xx answer instead of returning an error page as if it were data.
+  Future<Uint8List> downloadFileBytes(String relativeUrl) {
+    return _authorized(() async {
+      final response = await http.get(Uri.parse(absoluteFileUrl(relativeUrl)), headers: fileAuthHeaders);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw ClinicSystemApiException('DOWNLOAD_FAILED', 'HTTP ${response.statusCode} while downloading $relativeUrl', statusCode: response.statusCode);
+      }
+      return response.bodyBytes;
+    });
+  }
 
   /// Headers for fetching a file's bytes directly (`Image.network(..., headers: ...)`), i.e.
   /// [_authHeaders] without the JSON `Content-Type` that doesn't belong on a GET/multipart POST.

@@ -43,7 +43,7 @@ fun Route.patientFileRoutes(patientFiles: PatientFileService, clinicUsers: Clini
             call.requireClinicAccess(caller, clinicId)
             val patientId = call.patientId()
             val kind = call.request.queryParameters["kind"]
-                ?: throw AppException.Validation(code = "MISSING_KIND", message = "Missing kind query parameter (photo|radiograph)")
+                ?: throw AppException.Validation(code = "MISSING_KIND", message = "Missing kind query parameter (photo|radiograph|model3d)")
 
             var fileName = "upload"
             var contentType = "application/octet-stream"

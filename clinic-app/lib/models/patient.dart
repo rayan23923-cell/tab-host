@@ -16,6 +16,10 @@ class Patient {
   final String currentMedications;
   final List<String> imagePaths;
   final List<String> radiographPaths;
+  /// 3D models (STL scans): local file paths or clinic-system file references, like [imagePaths].
+  final List<String> modelPaths;
+  /// ModelPath -> the file name to show for it (a remote reference only carries an id).
+  final Map<String, String> modelNames;
   final Map<String, String> imageDriveIds;
   final Map<String, String> radiographDriveIds;
   final Map<String, String> dentalChart; // ToothID -> Status
@@ -75,6 +79,8 @@ class Patient {
     this.currentMedications = '',
     this.imagePaths = const [],
     this.radiographPaths = const [],
+    this.modelPaths = const [],
+    this.modelNames = const {},
     this.imageDriveIds = const {},
     this.radiographDriveIds = const {},
     this.dentalChart = const {},
@@ -129,6 +135,8 @@ class Patient {
     'currentMedications': currentMedications,
     'imagePaths': imagePaths,
     'radiographPaths': radiographPaths,
+    'modelPaths': modelPaths,
+    'modelNames': modelNames,
     'imageDriveIds': imageDriveIds.map((k, v) => MapEntry(k.replaceAll('.', '_'), v)),
     'radiographDriveIds': radiographDriveIds.map((k, v) => MapEntry(k.replaceAll('.', '_'), v)),
     'dentalChart': dentalChart,
@@ -182,6 +190,8 @@ class Patient {
     currentMedications: json['currentMedications'] ?? '',
     imagePaths: List<String>.from(json['imagePaths'] ?? []),
     radiographPaths: List<String>.from(json['radiographPaths'] ?? []),
+    modelPaths: List<String>.from(json['modelPaths'] ?? []),
+    modelNames: Map<String, String>.from(json['modelNames'] ?? {}),
     imageDriveIds: Map<String, String>.from(json['imageDriveIds'] ?? {}),
     radiographDriveIds: Map<String, String>.from(json['radiographDriveIds'] ?? {}),
     dentalChart: Map<String, String>.from(json['dentalChart'] ?? {}),
@@ -251,6 +261,8 @@ class Patient {
     String? currentMedications,
     List<String>? imagePaths,
     List<String>? radiographPaths,
+    List<String>? modelPaths,
+    Map<String, String>? modelNames,
     Map<String, String>? dentalChart,
     Map<String, List<String>>? dentalSurfaces,
     Map<String, Map<String, String>>? surfaceStatuses,
@@ -302,6 +314,8 @@ class Patient {
       currentMedications: currentMedications ?? this.currentMedications,
       imagePaths: imagePaths ?? this.imagePaths,
       radiographPaths: radiographPaths ?? this.radiographPaths,
+      modelPaths: modelPaths ?? this.modelPaths,
+      modelNames: modelNames ?? this.modelNames,
       imageDriveIds: imageDriveIds ?? this.imageDriveIds,
       radiographDriveIds: radiographDriveIds ?? this.radiographDriveIds,
       dentalChart: dentalChart ?? this.dentalChart,
