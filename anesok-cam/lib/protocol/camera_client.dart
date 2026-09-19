@@ -1,0 +1,147 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'known_packets.dart';
+import 'wire.dart';
+
+enum CameraState { idle, connecting, streaming }
+
+/// Live video from the ANESOK-401 camera.
+///
+/// Binds one UDP socket, tells the camera (command 0x04 to :10006) to send video to that socket's
+/// port, and turns the datagram stream into complete JPEG frames. If the stream stops for
+/// [streamTimeout] (camera rebooted, another app took the stream, Wi-Fi blip) the start command is
+/// simply sent again; [retryInterval] paces the retries. Pure dart:io so it is testable against a
+/// fake camera on loopback.
+class CameraClient {
+  CameraClient({
+    this.cameraIp = CameraDefaults.cameraIp,
+    this.commandPort = CameraDefaults.videoCommandPort,
+    List<int>? announceIpv4,
+    this.retryInterval = const Duration(seconds: 1),
+    this.streamTimeout = const Duration(seconds: 3),
+  }) : _announceIpv4 = announceIpv4;
+
+  final String cameraIp;
+  final int commandPort;
+  final Duration retryInterval;
+  final Duration streamTimeout;
+  final List<int>? _announceIpv4;
+
+  final _frames = StreamController<Uint8List>.broadcast();
+  final _state = StreamController<CameraState>.broadcast();
+  final _other = StreamController<Uint8List>.broadcast();
+  final _assembler = FrameAssembler();
+
+  RawDatagramSocket? _socket;
+  Timer? _watchdog;
+  int _counter = 0;
+  DateTime? _lastVideo;
+  CameraState _current = CameraState.idle;
+
+  /// Complete JPEG frames (broadcast). Frames with a lost datagram are dropped, never shown corrupted.
+  Stream<Uint8List> get frames => _frames.stream;
+  Stream<CameraState> get state => _state.stream;
+
+  /// Datagrams from the camera that are not video (command replies, status pushes).
+  Stream<Uint8List> get otherPackets => _other.stream;
+  CameraState get currentState => _current;
+  int get framesDelivered => _assembler.delivered;
+  int get framesDropped => _assembler.dropped;
+
+  void _setState(CameraState s) {
+    if (_current == s) return;
+    _current = s;
+    if (!_state.isClosed) _state.add(s);
+  }
+
+  Future<void> start() async {
+    if (_socket != null) return;
+    if (_announceIpv4 == null) await _resolveLocalIp();
+    if (_socket != null) return; // start() raced with another start()
+    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    _socket = socket;
+    socket.listen(_onEvent);
+    _setState(CameraState.connecting);
+    _sendStart();
+    _watchdog = Timer.periodic(retryInterval, (_) => _tick());
+  }
+
+  void _onEvent(RawSocketEvent event) {
+    if (event != RawSocketEvent.read) return;
+    final socket = _socket;
+    if (socket == null) return;
+    Datagram? dg;
+    while ((dg = socket.receive()) != null) {
+      final video = VideoPacket.parse(dg!.data);
+      if (video == null) {
+        if (!_other.isClosed) _other.add(Uint8List.fromList(dg.data));
+        continue;
+      }
+      _lastVideo = DateTime.now();
+      _setState(CameraState.streaming);
+      final frame = _assembler.add(video);
+      if (frame != null && !_frames.isClosed) _frames.add(frame);
+    }
+  }
+
+  void _tick() {
+    final last = _lastVideo;
+    final stale = last == null || DateTime.now().difference(last) > streamTimeout;
+    if (stale) {
+      _setState(CameraState.connecting);
+      _sendStart();
+    }
+  }
+
+  void _sendStart() {
+    final socket = _socket;
+    if (socket == null) return;
+    final packet = CommandPacket.buildStartVideo(
+      counter: _counter++ & 0xFFFF,
+      videoPort: socket.port,
+      ipv4: _announceIpv4 ?? _resolvedIp ?? const [0, 0, 0, 0],
+    );
+    try {
+      socket.send(packet, InternetAddress(cameraIp), commandPort);
+    } on SocketException {
+      // Wi-Fi is down right now; the watchdog will try again.
+    }
+  }
+
+  List<int>? _resolvedIp;
+
+  /// The tablet's IPv4 on the same /24 as the camera (needed by the start command); zeros if the
+  /// camera address is not IPv4 or no interface matches. Only the real address has been tested
+  /// against the camera (the zeros fallback is untested), and the vendor app sends the real one.
+  Future<void> _resolveLocalIp() async {
+    final cam = InternetAddress.tryParse(cameraIp)?.rawAddress;
+    if (cam == null || cam.length != 4) return;
+    for (final iface in await NetworkInterface.list(type: InternetAddressType.IPv4)) {
+      for (final a in iface.addresses) {
+        final r = a.rawAddress;
+        if (r[0] == cam[0] && r[1] == cam[1] && r[2] == cam[2]) {
+          _resolvedIp = r;
+          return;
+        }
+      }
+    }
+  }
+
+  Future<void> stop() async {
+    _watchdog?.cancel();
+    _watchdog = null;
+    _socket?.close();
+    _socket = null;
+    _lastVideo = null;
+    _setState(CameraState.idle);
+  }
+
+  Future<void> dispose() async {
+    await stop();
+    await _frames.close();
+    await _state.close();
+    await _other.close();
+  }
+}
