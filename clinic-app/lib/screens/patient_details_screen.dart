@@ -484,9 +484,9 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         'activeView': (bool active) => AnesokLiveCameraTab(patientId: patient.id, active: active),
       },
       {
-        // STL scans (intraoral scanner / lab): stored in the patient record, viewed in 3D. Same permission
-        // as the Photos tab, like the other media tabs.
-        'permission': 'patient_tabs_photos',
+        // STL scans (intraoral scanner / lab): stored in the patient record, viewed in 3D. Has its own
+        // permission, granted by default to doctors, dentists and X-ray technicians.
+        'permission': 'patient_tabs_stl',
         'tab': Tab(icon: const Icon(Icons.view_in_ar_outlined), text: l10n.translate('tab_models_3d')),
         'view': KeepAliveWrapper(child: PatientModelsTab(patientId: patient.id)),
       },

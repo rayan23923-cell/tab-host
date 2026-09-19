@@ -59,6 +59,6 @@
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Used to convert your speech into text for notes and forms.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Used to find the clinic server on your Wi-Fi network automatically.</string>
+	<string>Used to find the clinic server automatically and to connect to the ANESOK Wi-Fi dental camera.</string>
 </dict>
 </plist>
