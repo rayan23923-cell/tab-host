@@ -9,6 +9,14 @@ import '../providers/patient_provider.dart';
 import '../providers/permission_provider.dart';
 
 const _anesokPackage = 'com.i4season.ypc_endscop';
+// The generic ACTION_MAIN + CATEGORY_LAUNCHER + package intent fails to resolve on at least one
+// tested device (Honor/MagicOS) even though this activity's own manifest declares that exact
+// filter — a device-level resolution quirk, not something this app can fix. Targeting the
+// component directly works reliably, so try that first and only fall back to the implicit intent
+// (in case a future ANESOK release renames this activity) before giving up to the store listing.
+// android_intent_plus builds `new ComponentName(package, componentName)` from these two fields
+// separately — componentName must be just the class name, NOT a "package/Class" combined string.
+const _anesokLauncherClass = 'com.i4season.bkCamera.uirelated.functionpage.initpage.InitPageActivity';
 
 /// A "bridge" to the ANESOK WiFi dental camera (model 401 and similar — see the manual's
 /// `com.i4season.ypc_endscop` package), not a live video feed embedded in this app.
@@ -23,8 +31,9 @@ const _anesokPackage = 'com.i4season.ypc_endscop';
 /// camera app directly, one tap after shooting pulls the fresh photo(s) straight into this
 /// patient's record via the same upload path the regular Photos tab uses.
 ///
-/// If the actual WiFi protocol is captured later (e.g. a packet capture of the ANESOK app
-/// talking to the camera), a real live-preview tab can replace this one.
+/// UPDATE: the protocol has since been reverse-engineered and a real live-preview tab exists
+/// (`AnesokLiveCameraTab`, backed by `services/anesok_camera`). This bridge stays as a fallback for
+/// when the native tab cannot reach the camera (e.g. a different camera model).
 class DentalCameraTab extends StatefulWidget {
   final String patientId;
   const DentalCameraTab({super.key, required this.patientId});
@@ -41,8 +50,14 @@ class _DentalCameraTabState extends State<DentalCameraTab> {
     final l10n = context.read<L10nProvider>();
     if (Platform.isAndroid) {
       try {
+        await const AndroidIntent(package: _anesokPackage, componentName: _anesokLauncherClass).launch();
+        return;
+      } catch (_) {
+        // Fall through and try the generic launch below.
+      }
+      try {
         await const AndroidIntent(
-          action: 'action_main',
+          action: 'android.intent.action.MAIN',
           category: 'android.intent.category.LAUNCHER',
           package: _anesokPackage,
         ).launch();

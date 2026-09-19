@@ -44,6 +44,7 @@ import '../models/photo_template.dart';
 import '../widgets/photo_template_settings_sheet.dart';
 import '../widgets/guided_capture_camera_screen.dart';
 import '../widgets/dental_camera_tab.dart';
+import '../widgets/anesok_live_camera_tab.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../providers/queue_provider.dart';
 import '../models/queue_item.dart';
@@ -371,7 +372,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                 ? _buildGridNavigation(context, allowedTabs)
                 : TabBarView(
                   controller: _mainTabController,
-                  children: allowedTabs.map<Widget>((t) => t['view'] as Widget).toList(),
+                  children: [for (var i = 0; i < allowedTabs.length; i++) _tabView(allowedTabs[i], i)],
                 ),
           ),
           if (_currentPrintData != null)
@@ -480,6 +481,16 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         'view': KeepAliveWrapper(child: DentalCameraTab(patientId: patient.id)),
       },
       {
+        // Live view of the WiFi camera through its own protocol (services/anesok_camera), no vendor app
+        // needed. Captures go straight into this patient's photos. The builder receives whether this
+        // tab is the visible one, so the camera socket and the camera's physical button are only
+        // active while the doctor is looking at it. Kept next to the bridge tab above as a fallback.
+        'permission': 'patient_tabs_photos',
+        'tab': Tab(icon: const Icon(Icons.videocam), text: l10n.translate('tab_live_camera')),
+        'view': KeepAliveWrapper(child: AnesokLiveCameraTab(patientId: patient.id, active: true)),
+        'activeView': (bool active) => AnesokLiveCameraTab(patientId: patient.id, active: active),
+      },
+      {
         // Same permission as the regular Photos tab — a guided way to capture the same kind
         // of patient photo, not a separate capability of its own.
         'permission': 'patient_tabs_photos',
@@ -546,6 +557,19 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     return allTabs.where((t) => permissions.canAccess(t['permission'])).toList();
   }
 
+
+  /// The page for [tab]. Tabs that declare an 'activeView' builder (the live camera) are told whether
+  /// they are the selected one and rebuilt when the selection changes; all others are used as built.
+  Widget _tabView(Map<String, dynamic> tab, int index) {
+    final activeView = tab['activeView'] as Widget Function(bool active)?;
+    if (activeView == null) return tab['view'] as Widget;
+    return KeepAliveWrapper(
+      child: AnimatedBuilder(
+        animation: _mainTabController,
+        builder: (context, _) => activeView(_mainTabController.index == index),
+      ),
+    );
+  }
 
   @override
   void dispose() {
