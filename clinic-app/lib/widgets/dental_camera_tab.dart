@@ -35,6 +35,11 @@ const _anesokLauncherClass = 'com.i4season.bkCamera.uirelated.functionpage.initp
 /// UPDATE: the protocol has since been reverse-engineered and a real live-preview tab exists
 /// (`AnesokLiveCameraTab`, backed by `services/anesok_camera`). This bridge stays as a fallback for
 /// when the native tab cannot reach the camera (e.g. a different camera model).
+///
+/// This bridge's "open the vendor app" button only makes sense on Android: i4season's iOS app
+/// ("Sup-Anesok") is for their USB endoscope line, a wired accessory connection unrelated to the
+/// WiFi camera this tab targets, so it is hidden there in favor of the gallery-import fallback
+/// (or, ideally, `AnesokLiveCameraTab`, which works on iOS since it talks to the camera directly).
 class DentalCameraTab extends StatefulWidget {
   final String patientId;
   const DentalCameraTab({super.key, required this.patientId});
@@ -102,9 +107,11 @@ class _DentalCameraTabState extends State<DentalCameraTab> {
   Widget build(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
     final canModify = context.watch<PermissionProvider>().canModifyData;
-    // There is no iOS build of the ANESOK vendor app, so opening it (or its Play Store listing)
-    // is never useful there — only the gallery-import fallback applies on that platform. The live
-    // protocol tab (AnesokLiveCameraTab) is the intended way to reach the camera on iOS.
+    // i4season does publish an iOS app ("Sup-Anesok", App Store id 1633412853) but it manages
+    // their USB endoscope line over a wired accessory connection — a different product from the
+    // ANESOK-401 WiFi dental camera this tab bridges to (which this app instead reaches directly
+    // over UDP; see AnesokLiveCameraTab). Opening that app would not help a doctor holding this
+    // WiFi camera, so only the gallery-import fallback applies on iOS.
     final isAndroid = !kIsWeb && Platform.isAndroid;
 
     return Center(
