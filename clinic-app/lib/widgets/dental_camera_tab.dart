@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:android_intent_plus/android_intent.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
@@ -101,6 +102,10 @@ class _DentalCameraTabState extends State<DentalCameraTab> {
   Widget build(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
     final canModify = context.watch<PermissionProvider>().canModifyData;
+    // There is no iOS build of the ANESOK vendor app, so opening it (or its Play Store listing)
+    // is never useful there — only the gallery-import fallback applies on that platform. The live
+    // protocol tab (AnesokLiveCameraTab) is the intended way to reach the camera on iOS.
+    final isAndroid = !kIsWeb && Platform.isAndroid;
 
     return Center(
       child: ConstrainedBox(
@@ -113,22 +118,24 @@ class _DentalCameraTabState extends State<DentalCameraTab> {
               const Icon(Icons.videocam_outlined, size: 72, color: Colors.indigo),
               const SizedBox(height: 16),
               Text(
-                l10n.translate('dental_camera_instructions'),
+                l10n.translate(isAndroid ? 'dental_camera_instructions' : 'dental_camera_instructions_ios'),
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 15, color: Colors.black54),
               ),
               const SizedBox(height: 32),
-              ElevatedButton.icon(
-                onPressed: canModify ? () => _openAnesokApp(context) : null,
-                icon: const Icon(Icons.videocam),
-                label: Text(l10n.translate('open_anesok_camera')),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.indigo,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(280, 48),
+              if (isAndroid) ...[
+                ElevatedButton.icon(
+                  onPressed: canModify ? () => _openAnesokApp(context) : null,
+                  icon: const Icon(Icons.videocam),
+                  label: Text(l10n.translate('open_anesok_camera')),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.indigo,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(280, 48),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
+                const SizedBox(height: 16),
+              ],
               OutlinedButton.icon(
                 onPressed: canModify && !_importing ? () => _importFromGallery(context) : null,
                 icon: _importing
