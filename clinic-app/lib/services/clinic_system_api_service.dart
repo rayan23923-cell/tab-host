@@ -48,6 +48,7 @@ const List<String> kDartRoleOrder = [
 const List<String> kPatientClinicalDataKeys = [
   'imagePaths',
   'radiographPaths',
+  'stlPaths',
   'imageDriveIds',
   'radiographDriveIds',
   'dentalChart',

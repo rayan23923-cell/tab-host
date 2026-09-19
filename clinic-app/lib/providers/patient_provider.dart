@@ -671,31 +671,38 @@ class PatientProvider with ChangeNotifier {
   }
 
   /// Swaps a just-saved local path for its server file reference once the background upload in
-  /// [_uploadToServer] succeeds, carrying over any `radiographTags` entry keyed by that path.
-  Future<void> _promoteToRemoteFile(String patientId, {required bool isRadiograph, required String localPath, required String remoteUrl}) async {
+  /// [_uploadToServer] succeeds, carrying over any tags entry keyed by that path. [kind] is
+  /// 'photo', 'radiograph', or 'stl' — matching the same string passed to [_uploadToServer].
+  Future<void> _promoteToRemoteFile(String patientId, {required String kind, required String localPath, required String remoteUrl}) async {
     final index = _patients.indexWhere((pp) => pp.id == patientId);
     if (index == -1) return;
     final patient = _patients[index];
     Patient updated;
-    if (isRadiograph) {
-      final paths = List<String>.from(patient.radiographPaths);
-      final idx = paths.indexOf(localPath);
-      if (idx != -1) { paths[idx] = remoteUrl; } else { paths.add(remoteUrl); }
-      final tags = Map<String, List<String>>.from(patient.radiographTags);
-      final tagList = tags.remove(localPath);
-      if (tagList != null) tags[remoteUrl] = tagList;
-      updated = patient.copyWith(radiographPaths: paths, radiographTags: tags);
-    } else {
-      final paths = List<String>.from(patient.imagePaths);
-      final idx = paths.indexOf(localPath);
-      if (idx != -1) { paths[idx] = remoteUrl; } else { paths.add(remoteUrl); }
-      final photoTemplateTags = Map<String, String>.from(patient.photoTemplateTags);
-      final tag = photoTemplateTags.remove(localPath);
-      if (tag != null) photoTemplateTags[remoteUrl] = tag;
-      final photoCaseTags = Map<String, String>.from(patient.photoCaseTags);
-      final caseTag = photoCaseTags.remove(localPath);
-      if (caseTag != null) photoCaseTags[remoteUrl] = caseTag;
-      updated = patient.copyWith(imagePaths: paths, photoTemplateTags: photoTemplateTags, photoCaseTags: photoCaseTags);
+    switch (kind) {
+      case 'radiograph':
+        final paths = List<String>.from(patient.radiographPaths);
+        final idx = paths.indexOf(localPath);
+        if (idx != -1) { paths[idx] = remoteUrl; } else { paths.add(remoteUrl); }
+        final tags = Map<String, List<String>>.from(patient.radiographTags);
+        final tagList = tags.remove(localPath);
+        if (tagList != null) tags[remoteUrl] = tagList;
+        updated = patient.copyWith(radiographPaths: paths, radiographTags: tags);
+      case 'stl':
+        final paths = List<String>.from(patient.stlPaths);
+        final idx = paths.indexOf(localPath);
+        if (idx != -1) { paths[idx] = remoteUrl; } else { paths.add(remoteUrl); }
+        updated = patient.copyWith(stlPaths: paths);
+      default:
+        final paths = List<String>.from(patient.imagePaths);
+        final idx = paths.indexOf(localPath);
+        if (idx != -1) { paths[idx] = remoteUrl; } else { paths.add(remoteUrl); }
+        final photoTemplateTags = Map<String, String>.from(patient.photoTemplateTags);
+        final tag = photoTemplateTags.remove(localPath);
+        if (tag != null) photoTemplateTags[remoteUrl] = tag;
+        final photoCaseTags = Map<String, String>.from(patient.photoCaseTags);
+        final caseTag = photoCaseTags.remove(localPath);
+        if (caseTag != null) photoCaseTags[remoteUrl] = caseTag;
+        updated = patient.copyWith(imagePaths: paths, photoTemplateTags: photoTemplateTags, photoCaseTags: photoCaseTags);
     }
     await _persistAndSync(index, updated);
   }
@@ -717,7 +724,7 @@ class PatientProvider with ChangeNotifier {
 
       final remoteUrl = await _uploadToServer(patientId, 'radiograph', newFile);
       if (remoteUrl != null) {
-        await _promoteToRemoteFile(patientId, isRadiograph: true, localPath: newPath, remoteUrl: remoteUrl);
+        await _promoteToRemoteFile(patientId, kind: 'radiograph', localPath: newPath, remoteUrl: remoteUrl);
       }
     }
   }
@@ -739,7 +746,7 @@ class PatientProvider with ChangeNotifier {
 
       final remoteUrl = await _uploadToServer(patientId, 'photo', newFile);
       if (remoteUrl != null) {
-        await _promoteToRemoteFile(patientId, isRadiograph: false, localPath: newPath, remoteUrl: remoteUrl);
+        await _promoteToRemoteFile(patientId, kind: 'photo', localPath: newPath, remoteUrl: remoteUrl);
       }
     }
   }
@@ -821,7 +828,7 @@ class PatientProvider with ChangeNotifier {
 
       final remoteUrl = await _uploadToServer(patientId, 'photo', file);
       if (remoteUrl != null) {
-        await _promoteToRemoteFile(patientId, isRadiograph: false, localPath: newPath, remoteUrl: remoteUrl);
+        await _promoteToRemoteFile(patientId, kind: 'photo', localPath: newPath, remoteUrl: remoteUrl);
       }
     }
   }
@@ -858,7 +865,7 @@ class PatientProvider with ChangeNotifier {
       for (final localPath in newlyAddedPaths) {
         final remoteUrl = await _uploadToServer(patientId, 'radiograph', File(localPath));
         if (remoteUrl != null) {
-          await _promoteToRemoteFile(patientId, isRadiograph: true, localPath: localPath, remoteUrl: remoteUrl);
+          await _promoteToRemoteFile(patientId, kind: 'radiograph', localPath: localPath, remoteUrl: remoteUrl);
         }
       }
     }
@@ -875,8 +882,38 @@ class PatientProvider with ChangeNotifier {
 
       final remoteUrl = await _uploadToServer(patientId, 'radiograph', file);
       if (remoteUrl != null) {
-        await _promoteToRemoteFile(patientId, isRadiograph: true, localPath: newPath, remoteUrl: remoteUrl);
+        await _promoteToRemoteFile(patientId, kind: 'radiograph', localPath: newPath, remoteUrl: remoteUrl);
       }
+    }
+  }
+
+  /// Adds one 3D scan file (.stl, typically exported from an intraoral or lab scanner) to this
+  /// patient's record — same local-first-then-upload flow as [uploadRadiograph].
+  Future<void> uploadStlFile(String patientId, File file) async {
+    final index = _patients.indexWhere((p) => p.id == patientId);
+    if (index != -1) {
+      final patient = _patients[index];
+      final newPath = await _saveImageFile(file); // Generic file copy despite the name; extension-agnostic.
+      final paths = List<String>.from(patient.stlPaths)..add(newPath);
+      final updatedPatient = patient.copyWith(stlPaths: paths);
+      await _persistAndSync(index, updatedPatient);
+
+      final remoteUrl = await _uploadToServer(patientId, 'stl', file);
+      if (remoteUrl != null) {
+        await _promoteToRemoteFile(patientId, kind: 'stl', localPath: newPath, remoteUrl: remoteUrl);
+      }
+    }
+  }
+
+  Future<void> deleteStlFile(String patientId, String path) async {
+    final index = _patients.indexWhere((p) => p.id == patientId);
+    if (index != -1) {
+      final patient = _patients[index];
+      final paths = List<String>.from(patient.stlPaths)..remove(path);
+      await _deleteFileReference(path);
+
+      final updatedPatient = patient.copyWith(stlPaths: paths);
+      await _persistAndSync(index, updatedPatient);
     }
   }
 

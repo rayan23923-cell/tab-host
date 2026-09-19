@@ -16,6 +16,7 @@ class Patient {
   final String currentMedications;
   final List<String> imagePaths;
   final List<String> radiographPaths;
+  final List<String> stlPaths; // 3D scan files (.stl) from an intraoral/lab scanner
   final Map<String, String> imageDriveIds;
   final Map<String, String> radiographDriveIds;
   final Map<String, String> dentalChart; // ToothID -> Status
@@ -75,6 +76,7 @@ class Patient {
     this.currentMedications = '',
     this.imagePaths = const [],
     this.radiographPaths = const [],
+    this.stlPaths = const [],
     this.imageDriveIds = const {},
     this.radiographDriveIds = const {},
     this.dentalChart = const {},
@@ -129,6 +131,7 @@ class Patient {
     'currentMedications': currentMedications,
     'imagePaths': imagePaths,
     'radiographPaths': radiographPaths,
+    'stlPaths': stlPaths,
     'imageDriveIds': imageDriveIds.map((k, v) => MapEntry(k.replaceAll('.', '_'), v)),
     'radiographDriveIds': radiographDriveIds.map((k, v) => MapEntry(k.replaceAll('.', '_'), v)),
     'dentalChart': dentalChart,
@@ -182,6 +185,7 @@ class Patient {
     currentMedications: json['currentMedications'] ?? '',
     imagePaths: List<String>.from(json['imagePaths'] ?? []),
     radiographPaths: List<String>.from(json['radiographPaths'] ?? []),
+    stlPaths: List<String>.from(json['stlPaths'] ?? []),
     imageDriveIds: Map<String, String>.from(json['imageDriveIds'] ?? {}),
     radiographDriveIds: Map<String, String>.from(json['radiographDriveIds'] ?? {}),
     dentalChart: Map<String, String>.from(json['dentalChart'] ?? {}),
@@ -251,6 +255,7 @@ class Patient {
     String? currentMedications,
     List<String>? imagePaths,
     List<String>? radiographPaths,
+    List<String>? stlPaths,
     Map<String, String>? dentalChart,
     Map<String, List<String>>? dentalSurfaces,
     Map<String, Map<String, String>>? surfaceStatuses,
@@ -302,6 +307,7 @@ class Patient {
       currentMedications: currentMedications ?? this.currentMedications,
       imagePaths: imagePaths ?? this.imagePaths,
       radiographPaths: radiographPaths ?? this.radiographPaths,
+      stlPaths: stlPaths ?? this.stlPaths,
       imageDriveIds: imageDriveIds ?? this.imageDriveIds,
       radiographDriveIds: radiographDriveIds ?? this.radiographDriveIds,
       dentalChart: dentalChart ?? this.dentalChart,
