@@ -4,7 +4,8 @@ import 'dart:typed_data';
 
 import 'wire.dart';
 
-/// Detects presses of the physical button on the camera.
+/// Listens to the camera's heartbeat (UDP 10007): presses of the physical button and the status
+/// (battery percentage) it carries.
 ///
 /// CONFIRMED on the ANESOK-401 (2026-09-19): the camera pushes a heartbeat to this device's UDP
 /// port 10007 about once a second, and immediately after a button press. Byte 17 of that 29-byte
@@ -23,11 +24,19 @@ class CameraButtonWatcher {
 
   final _presses = StreamController<int>.broadcast();
   final _datagrams = StreamController<Datagram>.broadcast();
+  final _status = StreamController<CameraStatus>.broadcast();
+  CameraStatus? _lastStatus;
   RawDatagramSocket? _socket;
   int? _lastCount;
 
   /// Emits the number of presses since the previous heartbeat (normally 1).
   Stream<int> get presses => _presses.stream;
+
+  /// Camera status (battery), emitted when it changes; the first heartbeat always emits.
+  Stream<CameraStatus> get status => _status.stream;
+
+  /// The latest status seen, or null before the first heartbeat.
+  CameraStatus? get lastStatus => _lastStatus;
 
   /// Every datagram received on the port (heartbeats), for diagnostics screens that must not open
   /// a second socket on the same port (only one socket would receive the unicast datagrams).
@@ -68,7 +77,13 @@ class CameraButtonWatcher {
 
   void _onDatagram(Datagram dg) {
     if (!_datagrams.isClosed) _datagrams.add(dg);
-    final count = counterOf(Uint8List.fromList(dg.data));
+    final data = Uint8List.fromList(dg.data);
+    final status = CameraStatus.fromHeartbeat(data);
+    if (status != null && status != _lastStatus) {
+      _lastStatus = status;
+      if (!_status.isClosed) _status.add(status);
+    }
+    final count = counterOf(data);
     if (count == null) return;
     final n = pressesBetween(_lastCount, count);
     _lastCount = count;
@@ -79,11 +94,13 @@ class CameraButtonWatcher {
     _socket?.close();
     _socket = null;
     _lastCount = null; // the next heartbeat is a fresh baseline
+    _lastStatus = null;
   }
 
   Future<void> dispose() async {
     await stop();
     await _presses.close();
     await _datagrams.close();
+    await _status.close();
   }
 }

@@ -13,6 +13,9 @@ import '../providers/permission_provider.dart';
 import '../services/anesok_camera/button_watcher.dart';
 import '../services/anesok_camera/camera_client.dart';
 import '../services/anesok_camera/camera_control.dart';
+import '../services/anesok_camera/wire.dart';
+import 'anesok_battery_chip.dart';
+import 'anesok_live_frame_view.dart';
 
 enum _ShotState { saving, saved, failed }
 
@@ -64,6 +67,7 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   StreamSubscription<Uint8List>? _frameSub;
   StreamSubscription<CameraState>? _stateSub;
   StreamSubscription<int>? _buttonSub;
+  StreamSubscription<CameraStatus>? _statusSub;
   Timer? _fpsTimer;
 
   Uint8List? _frame;
@@ -71,6 +75,7 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   int _lastDelivered = 0;
   int _fps = 0;
 
+  CameraStatus? _cameraStatus;
   LedState? _led;
   double _sliderLevel = 100;
   bool _ledBusy = false;
@@ -87,8 +92,10 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   @override
   void initState() {
     super.initState();
-    _frameSub = _client.frames.listen((f) {
-      if (mounted) setState(() => _frame = f);
+    // Only remembered for Capture; AnesokLiveFrameView draws, so this tab does not rebuild per frame.
+    _frameSub = _client.frames.listen((f) => _frame = f);
+    _statusSub = _button.status.listen((st) {
+      if (mounted) setState(() => _cameraStatus = st);
     });
     _stateSub = _client.state.listen((s) {
       if (!mounted) return;
@@ -134,6 +141,7 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
     unawaited(_frameSub?.cancel());
     unawaited(_stateSub?.cancel());
     unawaited(_buttonSub?.cancel());
+    unawaited(_statusSub?.cancel());
     unawaited(_button.dispose());
     unawaited(_client.dispose());
     super.dispose();
@@ -247,24 +255,24 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
               fit: StackFit.expand,
               children: [
                 Center(
-                  child: _frame == null
-                      ? const CircularProgressIndicator()
-                      : InteractiveViewer(
-                          maxScale: 5,
-                          child: Transform(
-                            alignment: Alignment.center,
-                            transform: Matrix4.identity()
-                              ..rotateZ(_rotate180 ? math.pi : 0)
-                              ..scaleByDouble(_mirror ? -1.0 : 1.0, 1.0, 1.0, 1.0),
-                            child: Image.memory(
-                              _frame!,
-                              gaplessPlayback: true,
-                              fit: BoxFit.contain,
-                              // A frame that fails to decode must not show the red error box mid-procedure.
-                              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                            ),
-                          ),
-                        ),
+                  child: InteractiveViewer(
+                    maxScale: 5,
+                    child: Transform(
+                      alignment: Alignment.center,
+                      transform: Matrix4.identity()
+                        ..rotateZ(_rotate180 ? math.pi : 0)
+                        ..scaleByDouble(_mirror ? -1.0 : 1.0, 1.0, 1.0, 1.0),
+                      child: LiveFrameView(
+                        frames: _client.frames,
+                        placeholder: const Center(child: CircularProgressIndicator()),
+                      ),
+                    ),
+                  ),
+                ),
+                PositionedDirectional(
+                  top: 8,
+                  start: 8,
+                  child: BatteryChip(status: _cameraStatus, label: l10n.translate('camera_battery')),
                 ),
                 IgnorePointer(
                   child: AnimatedOpacity(

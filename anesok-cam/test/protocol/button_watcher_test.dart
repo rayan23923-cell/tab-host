@@ -61,4 +61,32 @@ void main() {
     }
     expect(got, [1, 1]);
   });
+
+  test('status is emitted on the first heartbeat and again only when it changes', () async {
+    final watcher = CameraButtonWatcher(port: 47612);
+    final sender = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() async {
+      await watcher.dispose();
+      sender.close();
+    });
+    await watcher.start();
+    final got = <int>[];
+    watcher.status.listen((st) => got.add(st.batteryPercent));
+
+    Future<void> send(int raw) async {
+      final hb = Uint8List.fromList(_real[0])
+        ..[13] = raw & 0xFF
+        ..[14] = raw >> 8;
+      while (sender.send(hb, InternetAddress.loopbackIPv4, 47612) == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+
+    await send(0x01C9); // 100 %
+    await send(0x01C9); // same again: no event
+    await send(0x00A0); // 80 %
+    expect(got, [100, 80]);
+    expect(watcher.lastStatus!.batteryPercent, 80);
+  });
 }

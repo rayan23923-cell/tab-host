@@ -61,11 +61,26 @@ class CameraClient {
     if (_announceIpv4 == null) await _resolveLocalIp();
     if (_socket != null) return; // start() raced with another start()
     final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    _enlargeReceiveBuffer(socket);
     _socket = socket;
     socket.listen(_onEvent);
     _setState(CameraState.connecting);
     _sendStart();
     _watchdog = Timer.periodic(retryInterval, (_) => _tick());
+  }
+
+  /// A frame is 24+ datagrams arriving back to back at ~30 frames/s. The default socket buffer (~208 KB,
+  /// about six frames) overflows whenever this isolate is busy for a moment (UI jank, GC), and the kernel
+  /// then drops datagrams, which shows as stutter. Ask for 4 MB (Android allows up to rmem_max, 16 MB
+  /// on the test tablet); best effort, other platforms use different constants and simply keep the default.
+  static void _enlargeReceiveBuffer(RawDatagramSocket socket) {
+    if (!Platform.isAndroid && !Platform.isLinux) return;
+    try {
+      const solSocket = 1, soRcvbuf = 8;
+      socket.setRawOption(RawSocketOption.fromInt(solSocket, soRcvbuf, 4 * 1024 * 1024));
+    } catch (_) {
+      // Not fatal: streaming works with the default buffer.
+    }
   }
 
   void _onEvent(RawSocketEvent event) {

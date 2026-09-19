@@ -104,6 +104,21 @@ press(es), a bigger jump = camera restarted. Live screen saves a snapshot on eac
 Only ONE socket may listen on :10007 (two would split the datagrams), so the events screen reads from the watcher.
 Untested: other/long presses (a long press switches the camera to USB mode according to the user).
 
+## Battery — percentage CONFIRMED by code + vendor UI, charging flag OPEN (2026-09-19)
+The heartbeat's type byte is packet[12] (1, 2 or 3; the camera sends type 2). For type 2 the u16 LE at packet[13..14]
+is a bit field decoded from libWifiCamera's handler (0x31148): **bits 1-7 = battery percent**. The real camera sends
+`c9 01` = 0x01C9 -> (0x01C9 >> 1) & 0x7F = 100, matching the full-battery icon in the vendor app. Bits 0 and 8 are
+flags (both 1 now); which one means "charging" is unknown until the charger is plugged/unplugged while watching the
+field (Settings -> Camera events logs every change). `CameraStatus.fromHeartbeat`, shown by `BatteryChip`.
+packet[18] became 0x90 after a long button press earlier that day; probably "last key event", not battery.
+
+## Performance notes
+Steady state on the test tablet: ~30 fps (the camera's own rate), 0 datagrams dropped by the kernel over 15 s. The kernel
+counter RcvbufErrors (`/proc/net/snmp`) had reached 27721 since boot: datagrams are lost when the isolate stalls and the
+default 208 KB socket buffer (~6 frames) overflows, which looks like stutter. Mitigations: SO_RCVBUF 4 MB
+(`CameraClient`, rmem_max is 16 MB), `LiveFrameView` (only the image widget rebuilds; latest-frame-wins decoding).
+The clinic app that was installed was a DEBUG build; release is much faster to start (~8 s vs ~30 s to the login screen).
+
 ## USB mode / Wi-Fi name and password
 The user says the camera's PC app changes SSID/password over USB, and that the camera only appears on the PC after
 pressing a button continuously. Not investigated yet: no PC app on this machine, camera never enumerated

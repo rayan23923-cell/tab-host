@@ -95,6 +95,41 @@ class CommandPacket {
   }
 }
 
+/// Camera status carried by the heartbeat (camera -> tablet UDP 10007, ~1/s, payload type 2).
+///
+/// The 16-bit little-endian value at packet bytes [13..14] holds bit fields decoded from the vendor's
+/// libWifiCamera (`type-2 handler`): bits 1-7 are the **battery percentage** (the real camera sends
+/// 0x01C9 -> 100, matching the full battery icon of the vendor app). Bits 0 and 8 are further flags;
+/// which of them means "charging" is NOT yet confirmed, so they are exposed raw ([flag0], [flag8]).
+class CameraStatus {
+  const CameraStatus({required this.batteryPercent, required this.raw});
+
+  final int batteryPercent;
+
+  /// The unmodified 16-bit field.
+  final int raw;
+
+  bool get flag0 => raw & 0x0001 != 0;
+  bool get flag8 => raw & 0x0100 != 0;
+
+  static const _typeStatus = 2;
+
+  /// Null unless [heartbeat] is a type-2 heartbeat long enough to carry the field.
+  static CameraStatus? fromHeartbeat(Uint8List heartbeat) {
+    final h = ControlPacket.parse(heartbeat);
+    if (h == null || h.cmd != 0x11 || heartbeat.length < 15 || heartbeat[12] != _typeStatus) return null;
+    final raw = heartbeat[13] | (heartbeat[14] << 8);
+    return CameraStatus(batteryPercent: ((raw >> 1) & 0x7F).clamp(0, 100), raw: raw);
+  }
+
+  @override
+  bool operator ==(Object other) => other is CameraStatus && other.raw == raw;
+  @override
+  int get hashCode => raw.hashCode;
+  @override
+  String toString() => 'CameraStatus(battery: $batteryPercent%, raw: 0x${raw.toRadixString(16).padLeft(4, '0')})';
+}
+
 class ControlHeader {
   const ControlHeader({required this.cmd, required this.counter});
   final int cmd;
