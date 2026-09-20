@@ -45,11 +45,31 @@ workflows:
           cd ios && pod install
       - name: Flutter build (no code signing)
         script: flutter build ios --release --no-codesign
+      - name: Package as an .ipa for sideloading (SideStore/AltStore)
+        script: |
+          # This pipeline has no Apple Developer account attached (see the comment below on
+          # what a real signed build needs), so it can't produce a properly signed .ipa. But
+          # SideStore/AltStore don't need one: they accept any correctly-structured .ipa —
+          # signed or not — and (re-)sign it themselves at install time with the user's own
+          # Apple ID. A "correctly-structured .ipa" is just a zip with the .app inside a
+          # top-level `Payload/` folder, which is all this step does.
+          #
+          # `-y` makes zip store symlinks as-is instead of following them — an unsigned .app
+          # bundle's Frameworks commonly contain them (e.g. Versions/Current), and resolving
+          # them here would bloat the archive and can produce a Payload SideStore rejects.
+          cd build/ios/iphoneos
+          rm -rf Payload
+          mkdir Payload
+          cp -r Runner.app Payload/
+          zip -r -y AzoClinic.ipa Payload
+          rm -rf Payload
     artifacts:
       # Artifact paths are relative to `working_directory` (clinic-app), same as every script
       # above — confirmed against Codemagic's own sample projects, which don't repeat the
-      # working_directory prefix in their artifacts: entries either.
-      - build/ios/iphoneos/*.app
+      # working_directory prefix in their artifacts: entries either. Only the .ipa is listed
+      # (not the raw .app) since sideloading is the whole point of this unsigned workflow, and
+      # every .app it ever produces is now packaged into one right here.
+      - build/ios/iphoneos/*.ipa
       - flutter_drive.log
     publishing:
       email:
