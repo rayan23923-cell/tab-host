@@ -254,20 +254,20 @@ class PermissionProvider with ChangeNotifier {
       _users = (jsonDecode(usersJson) as List).map((u) => ClinicUser.fromMap(u)).toList();
     }
     
-    // Core Admin logic
-    if (_users.indexWhere((u) => u.isSuperAdmin) == -1) {
-      _users.add(ClinicUser(
-        id: 'superadmin_id', 
-        username: 'superadmin', 
-        email: 'master.superadmin@azo-clinic.com', 
-        password: 'superpassword', 
-        defaultRole: UserRole.admin, 
-        permissions: List.from(allFeatures), 
-        isSuperAdmin: true
-      ));
-      await _saveUsers();
+    // Older builds seeded a hard-coded local "superadmin" account (known username and password, every
+    // permission) on each install, which let anyone log in on the device without the server. It is removed
+    // here, including from the saved logins, so it can no longer be used. Only that exact seeded account
+    // goes: a real superadmin created on the server (isSuperAdmin, a different id) is untouched.
+    bool isSeededSuperAdmin(ClinicUser u) => u.id == 'superadmin_id' && u.email == 'master.superadmin@azo-clinic.com';
+    final hadSeeded = _users.any(isSeededSuperAdmin) || _savedUsers.any(isSeededSuperAdmin);
+    if (hadSeeded) {
+      _users.removeWhere(isSeededSuperAdmin);
+      _savedUsers.removeWhere(isSeededSuperAdmin);
+      // Written under the same clinic-scoped keys they were read from above (no current user yet at this point).
+      await prefs.setString('clinic_users_$lastClinicId', jsonEncode(_users.map((u) => u.toMap()).toList()));
+      await prefs.setString('saved_user_sessions_$lastClinicId', jsonEncode(_savedUsers.map((u) => u.toMap()).toList()));
     }
-    
+
     _users.removeWhere((u) => u.username == 'admin' && (u.password == 'admin' || u.password == '79133133'));
     
     bool changed = false;
