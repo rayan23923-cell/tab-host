@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:characters/characters.dart';
 import 'package:azo_clinic/utils/pdf_utils.dart';
-import 'package:azo_clinic/utils/arabic_helper.dart';
 
 void main() {
   group('PdfUtils Robustness Tests', () {
@@ -48,10 +47,22 @@ void main() {
     test('Mixed Arabic and English', () {
       final input = "مرحبا Hello";
       final result = PdfUtils.reshape(input, reverse: true);
-      
-      // First character of the Arabic part (which is the first segment) should be 0xFE8E (Final ALEF) if reversed
-      expect(result.codeUnits.first, 0xFE8E);
+
+      // The PDF is drawn left-to-right, so a right-to-left line is built with its segments in reverse order:
+      // the trailing English segment comes first and the Arabic segment (shaped and reversed inside, so that
+      // its final ALEF is its first character) comes last. Visually the Arabic is on the right, as it should be.
+      expect(result.startsWith(' Hello'), isTrue);
+      expect(result.codeUnits[' Hello'.length], 0xFE8E);
       expect(result.contains("Hello"), isTrue);
+    });
+
+    test('Label followed by an Arabic name: right-to-left order, the label ends up to the right of the name', () {
+      // Logical "Patient: محمد" reads right to left: label first (rightmost), then the name to its left. Drawn in an
+      // LTR container that means the shaped name comes first and the label last.
+      final result = PdfUtils.reshape("Patient: محمد", reverse: true);
+      expect(result.endsWith('Patient: '), isTrue);
+      expect(result.codeUnits.first, greaterThanOrEqualTo(0xFB50), reason: 'starts with a shaped Arabic presentation form');
+      expect(result.length, "Patient: محمد".length);
     });
 
     test('Emojis should stay intact during reshaping', () {
