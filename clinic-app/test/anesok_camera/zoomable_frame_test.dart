@@ -31,6 +31,34 @@ void main() {
       expect(z.canZoomOut, isFalse);
     });
 
+    test('the camera key cycles through the levels and wraps to 1x after the biggest', () {
+      final z = CameraZoomController();
+      final seen = <double>[];
+      for (var i = 0; i < 9; i++) {
+        z.cycle();
+        seen.add(z.zoom);
+      }
+      expect(seen, [1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 1.0, 1.5, 2.0]);
+    });
+
+    test('several presses at once are applied one after another, including the wrap', () {
+      final z = CameraZoomController()..cycle(7);
+      expect(z.zoom, 1.0);
+      z.cycle(3); // 1.5, 2, 2.5
+      expect(z.zoom, 2.5);
+    });
+
+    test('from a pinched zoom the key goes to the next level above it', () {
+      final z = CameraZoomController()..reportGesture(2.2);
+      z.cycle();
+      expect(z.zoom, 2.5);
+      z.reportGesture(4.7);
+      z.cycle();
+      expect(z.zoom, 5.0);
+      z.cycle();
+      expect(z.zoom, 1.0);
+    });
+
     test('notifies only when the zoom actually changes', () {
       final z = CameraZoomController();
       var n = 0;

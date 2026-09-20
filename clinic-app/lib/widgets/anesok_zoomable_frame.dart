@@ -12,6 +12,10 @@ class CameraZoomController extends ChangeNotifier {
   /// Each press of a zoom key (or button) multiplies/divides the zoom by this.
   static const step = 1.25;
 
+  /// The levels the camera's single zoom key steps through. It has no zoom-out key: like the vendor app,
+  /// the press after the biggest level returns to no zoom.
+  static const cycleLevels = [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0];
+
   double _zoom = minZoom;
   double get zoom => _zoom;
   bool get canZoomIn => _zoom < maxZoom - 1e-6;
@@ -20,6 +24,15 @@ class CameraZoomController extends ChangeNotifier {
   void zoomIn([int presses = 1]) => _set(_zoom * math.pow(step, presses));
   void zoomOut([int presses = 1]) => _set(_zoom / math.pow(step, presses));
   void reset() => _set(minZoom);
+
+  /// One or more presses of the camera's zoom key: next level up, and back to 1x after the last one.
+  /// From a zoom set by pinching, it goes to the next level above the current zoom.
+  void cycle([int presses = 1]) {
+    for (var i = 0; i < presses; i++) {
+      final next = cycleLevels.firstWhere((l) => l > _zoom + 1e-6, orElse: () => minZoom);
+      _set(next);
+    }
+  }
 
   /// Reports a zoom that came from a pinch gesture. The view is already there, so it is not asked to move.
   void reportGesture(double zoom) => _set(zoom);

@@ -89,7 +89,7 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   bool _ledBusy = false;
 
   bool _mirror = false;
-  bool _rotate180 = false;
+  int _quarterTurns = 0; // 0..3, clockwise 90 degrees each
   bool _flash = false;
 
   final _shots = <_Shot>[];
@@ -120,7 +120,7 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
       if (!widget.active) return;
       switch (e.key) {
         case CameraKey.zoomIn:
-          _zoom.zoomIn(e.count);
+          _zoom.cycle(e.count);
         case CameraKey.zoomOut:
           _zoom.zoomOut(e.count);
         default:
@@ -309,14 +309,17 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
           Center(
             child: ZoomableFrame(
               controller: _zoom,
+              // Rotation is a real layout turn (a 90 degree picture is tall, so it must fit the box that way);
+              // the mirror flips whatever is on screen left-to-right.
               child: Transform(
                 alignment: Alignment.center,
-                transform: Matrix4.identity()
-                  ..rotateZ(_rotate180 ? math.pi : 0)
-                  ..scaleByDouble(_mirror ? -1.0 : 1.0, 1.0, 1.0, 1.0),
-                child: LiveFrameView(
-                  frames: _client.frames,
-                  placeholder: const Center(child: CircularProgressIndicator()),
+                transform: Matrix4.identity()..scaleByDouble(_mirror ? -1.0 : 1.0, 1.0, 1.0, 1.0),
+                child: RotatedBox(
+                  quarterTurns: _quarterTurns,
+                  child: LiveFrameView(
+                    frames: _client.frames,
+                    placeholder: const Center(child: CircularProgressIndicator()),
+                  ),
                 ),
               ),
             ),
@@ -352,7 +355,12 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
                 children: [
                   _overlayButton(Icons.flip, _mirror, () => setState(() => _mirror = !_mirror)),
                   const SizedBox(width: 8),
-                  _overlayButton(Icons.screen_rotation_alt, _rotate180, () => setState(() => _rotate180 = !_rotate180)),
+                  _overlayButton(
+                    Icons.rotate_90_degrees_cw,
+                    _quarterTurns != 0,
+                    () => setState(() => _quarterTurns = (_quarterTurns + 1) % 4),
+                    tooltip: l10n.translate('camera_rotate'),
+                  ),
                   const SizedBox(width: 8),
                   _overlayButton(
                     fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,

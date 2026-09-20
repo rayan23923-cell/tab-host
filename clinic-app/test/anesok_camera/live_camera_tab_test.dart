@@ -248,7 +248,7 @@ void main() {
     }
   }
 
-  testWidgets("the camera's zoom keys zoom the picture: zoom-in x3 then zoom-out x1", (tester) async {
+  testWidgets("the camera's single zoom key steps through the levels and returns to 1x after the biggest", (tester) async {
     await tester.runAsync(() async {
       final camera = await LoopbackCamera.start();
       final client = CameraClient(cameraIp: '127.0.0.1', commandPort: camera.socket.port, announceIpv4: const [0, 0, 0, 0]);
@@ -260,13 +260,20 @@ void main() {
       await _waitForLive(tester);
       expect(zoom.zoom, 1.0);
 
-      await sendHeartbeats(47635, [(b17: 0, b18: 0x60), (b17: 0, b18: 0x90)]); // baseline, then three zoom-in presses
+      // Baseline (counter already at 6), then three presses: 1.5x, 2x, 2.5x.
+      await sendHeartbeats(47635, [(b17: 0, b18: 0x60), (b17: 0, b18: 0x90)]);
       expect(await _waitFor(tester, () => zoom.zoom > 1.0), isTrue);
-      expect(zoom.zoom, closeTo(1.25 * 1.25 * 1.25, 1e-9));
+      expect(zoom.zoom, 2.5);
 
-      await sendHeartbeats(47635, [(b17: 0, b18: 0x91)]); // one zoom-out press
-      expect(await _waitFor(tester, () => zoom.zoom < 1.9), isTrue);
-      expect(zoom.zoom, closeTo(1.25 * 1.25, 1e-9));
+      // Two more: 3x, 4x. Then 5x, and the press after the biggest level goes back to no zoom.
+      await sendHeartbeats(47635, [(b17: 0, b18: 0xB0)]);
+      expect(await _waitFor(tester, () => zoom.zoom > 2.9), isTrue);
+      expect(zoom.zoom, 4.0);
+      await sendHeartbeats(47635, [(b17: 0, b18: 0xC0)]);
+      expect(await _waitFor(tester, () => zoom.zoom > 4.5), isTrue);
+      expect(zoom.zoom, 5.0);
+      await sendHeartbeats(47635, [(b17: 0, b18: 0xD0)]);
+      expect(await _waitFor(tester, () => zoom.zoom == 1.0), isTrue, reason: 'wraps back to no zoom');
 
       await tester.pumpWidget(const SizedBox());
     });
@@ -355,6 +362,28 @@ void main() {
       expect(find.byIcon(Icons.fullscreen), findsOneWidget);
       expect(find.byType(LiveFrameView), findsOneWidget);
       expect(zoom.zoom, 1.25, reason: 'zoom survives leaving full screen');
+
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('the rotate button turns the picture 90 degrees at a time, all the way round', (tester) async {
+    await tester.runAsync(() async {
+      final camera = await LoopbackCamera.start();
+      final client = CameraClient(cameraIp: '127.0.0.1', commandPort: camera.socket.port, announceIpv4: const [0, 0, 0, 0]);
+      addTearDown(camera.socket.close);
+
+      await tester.pumpWidget(_app(patients: FakePatients(), canModify: true, active: true, client: client, button: CameraButtonWatcher(port: 47639), temp: temp));
+      await _waitForLive(tester);
+
+      int turns() => tester.widget<RotatedBox>(find.descendant(of: find.byType(ZoomableFrame), matching: find.byType(RotatedBox))).quarterTurns;
+      final seen = <int>[turns()];
+      for (var i = 0; i < 4; i++) {
+        await tester.tap(find.byIcon(Icons.rotate_90_degrees_cw));
+        await tester.pump();
+        seen.add(turns());
+      }
+      expect(seen, [0, 1, 2, 3, 0]);
 
       await tester.pumpWidget(const SizedBox());
     });
