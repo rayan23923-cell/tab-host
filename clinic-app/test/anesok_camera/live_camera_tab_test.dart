@@ -11,6 +11,8 @@ import 'package:azo_clinic/services/anesok_camera/camera_control.dart';
 import 'package:azo_clinic/services/anesok_camera/hex.dart';
 import 'package:azo_clinic/services/anesok_camera/wire.dart';
 import 'package:azo_clinic/widgets/anesok_live_camera_tab.dart';
+import 'package:azo_clinic/widgets/anesok_live_frame_view.dart';
+import 'package:azo_clinic/widgets/anesok_zoomable_frame.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -83,6 +85,7 @@ Widget _app({
   required CameraClient client,
   required CameraButtonWatcher button,
   required Directory temp,
+  CameraZoomController? zoom,
 }) {
   return MultiProvider(
     providers: [
@@ -98,6 +101,7 @@ Widget _app({
           client: client,
           control: CameraControl(cameraIp: '127.0.0.1', port: 1, attempts: 1, timeout: const Duration(milliseconds: 30)),
           button: button,
+          zoom: zoom,
           tempDirectory: () async => temp,
         ),
       ),
@@ -116,6 +120,14 @@ Future<bool> _waitFor(WidgetTester tester, bool Function() condition, {Duration 
   return condition();
 }
 
+/// Waits until the tab shows "live" AND the first complete frame has reached it (the state flips on the first
+/// datagram, a few ms before the frame is assembled; capturing in that gap has nothing to save).
+Future<void> _waitForLive(WidgetTester tester) async {
+  expect(await _waitFor(tester, () => find.textContaining('camera_live').evaluate().isNotEmpty), isTrue, reason: 'stream should start');
+  await Future<void>.delayed(const Duration(milliseconds: 120));
+  await tester.pump();
+}
+
 void main() {
   late Directory temp;
   setUp(() => temp = Directory.systemTemp.createTempSync('anesok_tab_test'));
@@ -130,7 +142,7 @@ void main() {
       addTearDown(camera.socket.close);
 
       await tester.pumpWidget(_app(patients: patients, canModify: true, active: true, client: client, button: button, temp: temp));
-      expect(await _waitFor(tester, () => find.textContaining('camera_live').evaluate().isNotEmpty), isTrue, reason: 'stream should start');
+      await _waitForLive(tester);
 
       await tester.tap(find.byIcon(Icons.camera_alt));
       expect(await _waitFor(tester, () => patients.uploads.isNotEmpty), isTrue, reason: 'capture should upload');
@@ -152,7 +164,7 @@ void main() {
       addTearDown(camera.socket.close);
 
       await tester.pumpWidget(_app(patients: patients, canModify: true, active: true, client: client, button: button, temp: temp));
-      expect(await _waitFor(tester, () => find.textContaining('camera_live').evaluate().isNotEmpty), isTrue);
+      await _waitForLive(tester);
 
       // Heartbeats as the camera sends them: baseline counter 0, then one press.
       final sender = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
@@ -181,7 +193,7 @@ void main() {
       addTearDown(camera.socket.close);
 
       await tester.pumpWidget(_app(patients: patients, canModify: false, active: true, client: client, button: CameraButtonWatcher(port: 47633), temp: temp));
-      expect(await _waitFor(tester, () => find.textContaining('camera_live').evaluate().isNotEmpty), isTrue);
+      await _waitForLive(tester);
 
       final captureButton = tester.widget<ButtonStyleButton>(find.ancestor(of: find.byIcon(Icons.camera_alt), matching: find.byWidgetPredicate((w) => w is ButtonStyleButton)));
       expect(captureButton.onPressed, isNull, reason: 'capture button is disabled');
@@ -214,6 +226,135 @@ void main() {
       await tester.pumpWidget(_app(patients: patients, canModify: true, active: false, client: client, button: button, temp: temp));
       await tester.pump();
       expect(client.currentState, CameraState.idle);
+
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  Future<void> sendHeartbeats(int port, List<({int b17, int b18})> beats) async {
+    final sender = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+    try {
+      for (final b in beats) {
+        final hb = parseHex('ee ff ee ff 40 0f 09 00 00 00 11 00 02 c9 01 00 00 00 00 e0 50 00 00 00 00 00 00 00 00')
+          ..[17] = b.b17
+          ..[18] = b.b18;
+        while (sender.send(hb, InternetAddress.loopbackIPv4, port) == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      }
+    } finally {
+      sender.close();
+    }
+  }
+
+  testWidgets("the camera's zoom keys zoom the picture: zoom-in x3 then zoom-out x1", (tester) async {
+    await tester.runAsync(() async {
+      final camera = await LoopbackCamera.start();
+      final client = CameraClient(cameraIp: '127.0.0.1', commandPort: camera.socket.port, announceIpv4: const [0, 0, 0, 0]);
+      final zoom = CameraZoomController();
+      final button = CameraButtonWatcher(port: 47635);
+      addTearDown(camera.socket.close);
+
+      await tester.pumpWidget(_app(patients: FakePatients(), canModify: true, active: true, client: client, button: button, temp: temp, zoom: zoom));
+      await _waitForLive(tester);
+      expect(zoom.zoom, 1.0);
+
+      await sendHeartbeats(47635, [(b17: 0, b18: 0x60), (b17: 0, b18: 0x90)]); // baseline, then three zoom-in presses
+      expect(await _waitFor(tester, () => zoom.zoom > 1.0), isTrue);
+      expect(zoom.zoom, closeTo(1.25 * 1.25 * 1.25, 1e-9));
+
+      await sendHeartbeats(47635, [(b17: 0, b18: 0x91)]); // one zoom-out press
+      expect(await _waitFor(tester, () => zoom.zoom < 1.9), isTrue);
+      expect(zoom.zoom, closeTo(1.25 * 1.25, 1e-9));
+
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('zoom keys do nothing while the tab is not the visible one', (tester) async {
+    await tester.runAsync(() async {
+      final camera = await LoopbackCamera.start();
+      final client = CameraClient(cameraIp: '127.0.0.1', commandPort: camera.socket.port, announceIpv4: const [0, 0, 0, 0]);
+      final zoom = CameraZoomController();
+      final button = CameraButtonWatcher(port: 47636);
+      addTearDown(camera.socket.close);
+
+      await tester.pumpWidget(_app(patients: FakePatients(), canModify: true, active: false, client: client, button: button, temp: temp, zoom: zoom));
+      // Inactive: the watcher is not even listening, so nothing can zoom.
+      await sendHeartbeats(47636, [(b17: 0, b18: 0x00), (b17: 0, b18: 0x30)]);
+      await tester.pump();
+      expect(zoom.zoom, 1.0);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('on-screen zoom buttons change the zoom, respect the limits and reset', (tester) async {
+    await tester.runAsync(() async {
+      final camera = await LoopbackCamera.start();
+      final client = CameraClient(cameraIp: '127.0.0.1', commandPort: camera.socket.port, announceIpv4: const [0, 0, 0, 0]);
+      final zoom = CameraZoomController();
+      addTearDown(camera.socket.close);
+
+      await tester.pumpWidget(_app(patients: FakePatients(), canModify: true, active: true, client: client, button: CameraButtonWatcher(port: 47637), temp: temp, zoom: zoom));
+      await _waitForLive(tester);
+
+      IconButton zoomButton(IconData icon) => tester.widget<IconButton>(find.widgetWithIcon(IconButton, icon));
+      expect(zoomButton(Icons.zoom_out).onPressed, isNull, reason: 'already at 1x');
+
+      await tester.tap(find.byIcon(Icons.zoom_in));
+      await tester.pump();
+      expect(zoom.zoom, 1.25);
+      expect(find.text('1.3\u00d7'), findsOneWidget);
+      expect(zoomButton(Icons.zoom_out).onPressed, isNotNull);
+
+      for (var i = 0; i < 12; i++) {
+        zoom.zoomIn();
+      }
+      await tester.pump();
+      expect(zoom.zoom, CameraZoomController.maxZoom);
+      expect(zoomButton(Icons.zoom_in).onPressed, isNull, reason: 'capped at 5x');
+
+      await tester.tap(find.text('5.0\u00d7'));
+      await tester.pump();
+      expect(zoom.zoom, 1.0);
+
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('full screen: opens a page with the picture, capture and zoom, and exits back to the tab', (tester) async {
+    await tester.runAsync(() async {
+      final camera = await LoopbackCamera.start();
+      final client = CameraClient(cameraIp: '127.0.0.1', commandPort: camera.socket.port, announceIpv4: const [0, 0, 0, 0]);
+      final patients = FakePatients();
+      final zoom = CameraZoomController();
+      addTearDown(camera.socket.close);
+
+      await tester.pumpWidget(_app(patients: patients, canModify: true, active: true, client: client, button: CameraButtonWatcher(port: 47638), temp: temp, zoom: zoom));
+      await _waitForLive(tester);
+      expect(find.byType(FloatingActionButton), findsNothing);
+
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      expect(await _waitFor(tester, () => find.byIcon(Icons.fullscreen_exit).evaluate().isNotEmpty), isTrue, reason: 'full-screen page opens');
+      expect(find.byIcon(Icons.fullscreen_exit), findsOneWidget);
+      expect(find.byType(FloatingActionButton), findsOneWidget, reason: 'large capture button only in full screen');
+      expect(find.byType(LiveFrameView), findsOneWidget, reason: 'only one picture is decoded at a time');
+
+      // Zoom from the full-screen page, then capture from it.
+      await tester.tap(find.byIcon(Icons.zoom_in));
+      await tester.pump();
+      expect(zoom.zoom, 1.25);
+      await tester.tap(find.byType(FloatingActionButton));
+      expect(await _waitFor(tester, () => patients.uploads.isNotEmpty), isTrue, reason: 'capture works from full screen');
+      expect(patients.uploads.single.patientId, 'patient-42');
+
+      await tester.tap(find.byIcon(Icons.fullscreen_exit));
+      expect(await _waitFor(tester, () => find.byIcon(Icons.fullscreen).evaluate().isNotEmpty), isTrue, reason: 'back on the tab');
+      expect(find.byType(FloatingActionButton), findsNothing);
+      expect(find.byIcon(Icons.fullscreen), findsOneWidget);
+      expect(find.byType(LiveFrameView), findsOneWidget);
+      expect(zoom.zoom, 1.25, reason: 'zoom survives leaving full screen');
 
       await tester.pumpWidget(const SizedBox());
     });

@@ -152,7 +152,9 @@ data class AppConfig(
         private const val DEFAULT_AUTH_RATE_LIMIT_PER_MINUTE = 10
         private const val DEFAULT_MAX_REQUEST_BODY_BYTES = 1_048_576L // 1 MiB
         private const val DEFAULT_UPLOADS_PATH = "./data/uploads"
-        private const val DEFAULT_MAX_UPLOAD_BYTES = 15_728_640L // 15 MiB
+        // 64 MiB: an intraoral-scanner STL is typically 20-80 MB (the old 15 MiB fit photos and radiographs
+        // but rejected every scan). The upload route reads a file fully into memory, so keep this bounded.
+        private const val DEFAULT_MAX_UPLOAD_BYTES = 67_108_864L // 64 MiB
         private const val DEFAULT_AI_MODEL = "claude-opus-5"
 
         // Placeholders only: every non-development deployment (ENVIRONMENT != "development")

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
@@ -13,6 +14,10 @@ import '../providers/permission_provider.dart';
 import '../services/anesok_camera/button_watcher.dart';
 import '../services/anesok_camera/camera_client.dart';
 import '../services/anesok_camera/camera_control.dart';
+import '../services/anesok_camera/wire.dart';
+import 'anesok_battery_chip.dart';
+import 'anesok_live_frame_view.dart';
+import 'anesok_zoomable_frame.dart';
 
 enum _ShotState { saving, saved, failed }
 
@@ -39,6 +44,7 @@ class AnesokLiveCameraTab extends StatefulWidget {
     @visibleForTesting this.client,
     @visibleForTesting this.control,
     @visibleForTesting this.button,
+    @visibleForTesting this.zoom,
     @visibleForTesting this.tempDirectory,
   });
 
@@ -49,6 +55,7 @@ class AnesokLiveCameraTab extends StatefulWidget {
   final CameraClient? client;
   final CameraControl? control;
   final CameraButtonWatcher? button;
+  final CameraZoomController? zoom;
   final Future<Directory> Function()? tempDirectory;
 
   @override
@@ -61,9 +68,14 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   late final CameraClient _client = widget.client ?? CameraClient();
   late final CameraControl _control = widget.control ?? CameraControl();
   late final CameraButtonWatcher _button = widget.button ?? CameraButtonWatcher();
+  late final CameraZoomController _zoom = widget.zoom ?? CameraZoomController();
+  final _fullscreenRev = ValueNotifier<int>(0);
+  bool _fullscreen = false;
   StreamSubscription<Uint8List>? _frameSub;
   StreamSubscription<CameraState>? _stateSub;
   StreamSubscription<int>? _buttonSub;
+  StreamSubscription<CameraKeyEvent>? _keySub;
+  StreamSubscription<CameraStatus>? _statusSub;
   Timer? _fpsTimer;
 
   Uint8List? _frame;
@@ -71,6 +83,7 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   int _lastDelivered = 0;
   int _fps = 0;
 
+  CameraStatus? _cameraStatus;
   LedState? _led;
   double _sliderLevel = 100;
   bool _ledBusy = false;
@@ -87,8 +100,10 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   @override
   void initState() {
     super.initState();
-    _frameSub = _client.frames.listen((f) {
-      if (mounted) setState(() => _frame = f);
+    // Only remembered for Capture; AnesokLiveFrameView draws, so this tab does not rebuild per frame.
+    _frameSub = _client.frames.listen((f) => _frame = f);
+    _statusSub = _button.status.listen((st) {
+      if (mounted) setState(() => _cameraStatus = st);
     });
     _stateSub = _client.state.listen((s) {
       if (!mounted) return;
@@ -98,6 +113,19 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
     });
     _buttonSub = _button.presses.listen((_) {
       if (widget.active && _state == CameraState.streaming) unawaited(_capture());
+    });
+    // The camera's own zoom keys drive the same zoom as the on-screen buttons. Like the capture key they only
+    // act while this tab is the visible one.
+    _keySub = _button.keyEvents.listen((e) {
+      if (!widget.active) return;
+      switch (e.key) {
+        case CameraKey.zoomIn:
+          _zoom.zoomIn(e.count);
+        case CameraKey.zoomOut:
+          _zoom.zoomOut(e.count);
+        default:
+          break;
+      }
     });
     _fpsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final delivered = _client.framesDelivered;
@@ -134,9 +162,20 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
     unawaited(_frameSub?.cancel());
     unawaited(_stateSub?.cancel());
     unawaited(_buttonSub?.cancel());
+    unawaited(_keySub?.cancel());
+    unawaited(_statusSub?.cancel());
     unawaited(_button.dispose());
     unawaited(_client.dispose());
+    if (widget.zoom == null) _zoom.dispose();
+    _fullscreenRev.dispose();
     super.dispose();
+  }
+
+  /// The full-screen page is a separate route, so it is rebuilt from here whenever this state changes.
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _fullscreenRev.value++;
   }
 
   // ── Light ───────────────────────────────────────────────────────────────
@@ -223,7 +262,169 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
     });
   }
 
+  // ── Full screen ─────────────────────────────────────────────────────────
+
+  Future<void> _enterFullscreen() async {
+    if (_fullscreen || !mounted) return;
+    setState(() => _fullscreen = true); // the tab's own picture stops decoding while the page covers it
+    await _setSystemUi(SystemUiMode.immersiveSticky);
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (routeContext) => Scaffold(
+        backgroundColor: Colors.black,
+        body: ListenableBuilder(
+          listenable: _fullscreenRev,
+          builder: (_, __) => _videoArea(routeContext.watch<L10nProvider>(), fullscreen: true),
+        ),
+      ),
+    ));
+    await _setSystemUi(SystemUiMode.edgeToEdge);
+    if (mounted) setState(() => _fullscreen = false);
+  }
+
+  /// Hides/restores the status and navigation bars. A platform without this (tests, some desktops) just keeps them.
+  Future<void> _setSystemUi(SystemUiMode mode) async {
+    try {
+      await SystemChrome.setEnabledSystemUIMode(mode);
+    } on PlatformException {
+      // ignore
+    } on MissingPluginException {
+      // ignore
+    }
+  }
+
+  void _exitFullscreen() => Navigator.of(context).maybePop();
+
   // ── UI ──────────────────────────────────────────────────────────────────
+
+  /// The picture with its overlays. Used inside the tab and, with [fullscreen], as the whole full-screen page.
+  Widget _videoArea(L10nProvider l10n, {required bool fullscreen}) {
+    final streaming = _state == CameraState.streaming;
+    final canModify = context.read<PermissionProvider>().canModifyData;
+    return ColoredBox(
+      color: Colors.black,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(
+            child: ZoomableFrame(
+              controller: _zoom,
+              child: Transform(
+                alignment: Alignment.center,
+                transform: Matrix4.identity()
+                  ..rotateZ(_rotate180 ? math.pi : 0)
+                  ..scaleByDouble(_mirror ? -1.0 : 1.0, 1.0, 1.0, 1.0),
+                child: LiveFrameView(
+                  frames: _client.frames,
+                  placeholder: const Center(child: CircularProgressIndicator()),
+                ),
+              ),
+            ),
+          ),
+          PositionedDirectional(
+            top: 8,
+            start: 8,
+            child: SafeArea(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  BatteryChip(status: _cameraStatus, label: l10n.translate('camera_battery')),
+                  if (fullscreen && streaming) ...[
+                    const SizedBox(width: 8),
+                    Text('$_fps fps', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: _flash ? 0.6 : 0,
+              duration: const Duration(milliseconds: 80),
+              child: const ColoredBox(color: Colors.white),
+            ),
+          ),
+          PositionedDirectional(
+            top: 8,
+            end: 8,
+            child: SafeArea(
+              child: Row(
+                children: [
+                  _overlayButton(Icons.flip, _mirror, () => setState(() => _mirror = !_mirror)),
+                  const SizedBox(width: 8),
+                  _overlayButton(Icons.screen_rotation_alt, _rotate180, () => setState(() => _rotate180 = !_rotate180)),
+                  const SizedBox(width: 8),
+                  _overlayButton(
+                    fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+                    false,
+                    fullscreen ? _exitFullscreen : _enterFullscreen,
+                    tooltip: l10n.translate(fullscreen ? 'camera_exit_fullscreen' : 'camera_fullscreen'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          PositionedDirectional(
+            bottom: 12,
+            end: 8,
+            child: SafeArea(child: _zoomControls(l10n)),
+          ),
+          if (fullscreen)
+            Positioned(
+              bottom: 16,
+              left: 0,
+              right: 0,
+              child: SafeArea(
+                child: Center(
+                  child: FloatingActionButton.large(
+                    heroTag: 'anesok_fullscreen_capture',
+                    onPressed: streaming && canModify ? _capture : null,
+                    tooltip: l10n.translate('camera_capture_to_record'),
+                    child: const Icon(Icons.camera_alt, size: 36),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _zoomControls(L10nProvider l10n) => ListenableBuilder(
+        listenable: _zoom,
+        builder: (_, __) => DecoratedBox(
+          decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(24)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: l10n.translate('camera_zoom_out'),
+                icon: const Icon(Icons.zoom_out),
+                color: Colors.white,
+                disabledColor: Colors.white24,
+                onPressed: _zoom.canZoomOut ? _zoom.zoomOut : null,
+              ),
+              Tooltip(
+                message: l10n.translate('camera_zoom_reset'),
+                child: InkWell(
+                  onTap: _zoom.reset,
+                  child: SizedBox(
+                    width: 44,
+                    child: Text('${_zoom.zoom.toStringAsFixed(1)}×', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 13)),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: l10n.translate('camera_zoom_in'),
+                icon: const Icon(Icons.zoom_in),
+                color: Colors.white,
+                disabledColor: Colors.white24,
+                onPressed: _zoom.canZoomIn ? _zoom.zoomIn : null,
+              ),
+            ],
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -240,54 +441,7 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
 
     return Column(
       children: [
-        Expanded(
-          child: Container(
-            color: Colors.black,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Center(
-                  child: _frame == null
-                      ? const CircularProgressIndicator()
-                      : InteractiveViewer(
-                          maxScale: 5,
-                          child: Transform(
-                            alignment: Alignment.center,
-                            transform: Matrix4.identity()
-                              ..rotateZ(_rotate180 ? math.pi : 0)
-                              ..scaleByDouble(_mirror ? -1.0 : 1.0, 1.0, 1.0, 1.0),
-                            child: Image.memory(
-                              _frame!,
-                              gaplessPlayback: true,
-                              fit: BoxFit.contain,
-                              // A frame that fails to decode must not show the red error box mid-procedure.
-                              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                            ),
-                          ),
-                        ),
-                ),
-                IgnorePointer(
-                  child: AnimatedOpacity(
-                    opacity: _flash ? 0.6 : 0,
-                    duration: const Duration(milliseconds: 80),
-                    child: const ColoredBox(color: Colors.white),
-                  ),
-                ),
-                PositionedDirectional(
-                  top: 8,
-                  end: 8,
-                  child: Row(
-                    children: [
-                      _overlayButton(Icons.flip, _mirror, () => setState(() => _mirror = !_mirror)),
-                      const SizedBox(width: 8),
-                      _overlayButton(Icons.screen_rotation_alt, _rotate180, () => setState(() => _rotate180 = !_rotate180)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+        Expanded(child: _fullscreen ? const ColoredBox(color: Colors.black) : _videoArea(l10n, fullscreen: false)),
         if (_shots.isNotEmpty) _thumbnails(),
         Container(
           color: Colors.white,
@@ -337,10 +491,11 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
     );
   }
 
-  Widget _overlayButton(IconData icon, bool selected, VoidCallback onTap) => Material(
+  Widget _overlayButton(IconData icon, bool selected, VoidCallback onTap, {String? tooltip}) => Material(
         color: selected ? Colors.white : Colors.black54,
         shape: const CircleBorder(),
         child: IconButton(
+          tooltip: tooltip,
           icon: Icon(icon, color: selected ? Colors.black87 : Colors.white),
           onPressed: onTap,
         ),

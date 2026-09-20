@@ -35,6 +35,27 @@ class PatientFileServiceTest {
     }
 
     @Test
+    fun `uploading an STL scan as model3d stores it and returns the same bytes`() = runTest {
+        val service = newService()
+        // Binary STL shape: 80-byte header, u32 count, 50 bytes per triangle. Content is irrelevant to
+        // storage, but a realistic size (several MB) proves nothing truncates a large scan.
+        val bytes = ByteArray(5 * 1024 * 1024) { (it % 251).toByte() }
+        val file = service.uploadFile(
+            clinicId = "c1",
+            patientId = "p1",
+            kind = "model3d",
+            originalFileName = "upper_jaw.stl",
+            contentType = "model/stl",
+            bytes = bytes,
+        )
+        assertEquals("model3d", file.kind)
+        assertEquals("upper_jaw.stl", file.originalFileName)
+        assertEquals(bytes.size.toLong(), file.sizeBytes)
+        assertEquals(bytes.toList(), service.readBytes(file).readBytes().toList())
+        assertEquals(listOf(file.id), service.listFiles("p1").map { it.id })
+    }
+
+    @Test
     fun `uploading with an invalid kind is rejected`() = runTest {
         val service = newService()
         assertFailsWith<AppException.Validation> {

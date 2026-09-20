@@ -43,9 +43,8 @@ import 'patient_report_screen.dart';
 import '../models/photo_template.dart';
 import '../widgets/photo_template_settings_sheet.dart';
 import '../widgets/guided_capture_camera_screen.dart';
-import '../widgets/dental_camera_tab.dart';
 import '../widgets/anesok_live_camera_tab.dart';
-import '../widgets/stl_viewer_widget.dart';
+import '../widgets/patient_models_tab.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../providers/queue_provider.dart';
 import '../models/queue_item.dart';
@@ -475,21 +474,21 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         'view': KeepAliveWrapper(child: _buildPhotosTab(context, patient)),
       },
       {
-        // Same permission as the regular Photos tab — a bridge to the ANESOK WiFi dental camera
-        // app that imports its captures into this same photo record, not a separate capability.
-        'permission': 'patient_tabs_photos',
-        'tab': Tab(icon: const Icon(Icons.videocam_outlined), text: l10n.translate('tab_dental_camera')),
-        'view': KeepAliveWrapper(child: DentalCameraTab(patientId: patient.id)),
-      },
-      {
         // Live view of the WiFi camera through its own protocol (services/anesok_camera), no vendor app
         // needed. Captures go straight into this patient's photos. The builder receives whether this
         // tab is the visible one, so the camera socket and the camera's physical button are only
-        // active while the doctor is looking at it. Kept next to the bridge tab above as a fallback.
+        // active while the doctor is looking at it.
         'permission': 'patient_tabs_photos',
         'tab': Tab(icon: const Icon(Icons.videocam), text: l10n.translate('tab_live_camera')),
         'view': KeepAliveWrapper(child: AnesokLiveCameraTab(patientId: patient.id, active: true)),
         'activeView': (bool active) => AnesokLiveCameraTab(patientId: patient.id, active: active),
+      },
+      {
+        // STL scans (intraoral scanner / lab): stored in the patient record, viewed in 3D. Has its own
+        // permission, granted by default to doctors, dentists and X-ray technicians.
+        'permission': 'patient_tabs_stl',
+        'tab': Tab(icon: const Icon(Icons.view_in_ar_outlined), text: l10n.translate('tab_models_3d')),
+        'view': KeepAliveWrapper(child: PatientModelsTab(patientId: patient.id)),
       },
       {
         // Same permission as the regular Photos tab — a guided way to capture the same kind
@@ -502,11 +501,6 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         'permission': 'patient_tabs_radiographs',
         'tab': Tab(icon: const Icon(Icons.visibility), text: l10n.translate('tab_radiographs')),
         'view': KeepAliveWrapper(child: _buildRadiographsTab(context, patient)),
-      },
-      {
-        'permission': 'patient_tabs_stl',
-        'tab': Tab(icon: const Icon(Icons.view_in_ar_outlined), text: l10n.translate('tab_stl_scans')),
-        'view': KeepAliveWrapper(child: _buildStlScansTab(context, patient)),
       },
       {
         'permission': 'patient_tabs_dental_chart',
@@ -1621,91 +1615,6 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         ),
       ],
     );
-  }
-
-  Widget _buildStlScansTab(BuildContext context, Patient patient) {
-    final l10n = context.watch<L10nProvider>();
-    final canModify = context.watch<PermissionProvider>().canModifyData;
-
-    return Column(
-      children: [
-        Expanded(
-          child: patient.stlPaths.isEmpty
-              ? Center(child: Text(l10n.translate('no_stl_scans'), style: const TextStyle(color: Colors.grey)))
-              : ListView.builder(
-                  padding: const EdgeInsets.all(8),
-                  itemCount: patient.stlPaths.length,
-                  itemBuilder: (context, index) {
-                    final path = patient.stlPaths[index];
-                    final name = p.basename(path.split('?').first);
-                    return Card(
-                      margin: const EdgeInsets.symmetric(vertical: 4),
-                      child: ListTile(
-                        leading: const Icon(Icons.view_in_ar_outlined, size: 32, color: Colors.indigo),
-                        title: Text(name.isEmpty ? 'Scan ${index + 1}' : name, overflow: TextOverflow.ellipsis),
-                        onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => StlViewerScreen(path: path, title: name)),
-                        ),
-                        trailing: canModify
-                            ? IconButton(
-                                icon: const Icon(Icons.delete_outline, color: Colors.red),
-                                onPressed: () => _confirmDeleteStlFile(context, patient.id, path),
-                              )
-                            : null,
-                      ),
-                    );
-                  },
-                ),
-        ),
-        Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: ElevatedButton.icon(
-            onPressed: canModify ? () => _pickStlFile(context) : null,
-            icon: const Icon(Icons.upload_file, color: Colors.white),
-            label: Text(l10n.translate('upload_stl_scan'), style: const TextStyle(color: Colors.white)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.black87,
-              minimumSize: const Size.fromHeight(50),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _pickStlFile(BuildContext context) async {
-    try {
-      final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['stl']);
-      if (result != null && result.files.single.path != null && context.mounted) {
-        await context.read<PatientProvider>().uploadStlFile(widget.patientId, File(result.files.single.path!));
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error picking file: $e')));
-      }
-    }
-  }
-
-  Future<void> _confirmDeleteStlFile(BuildContext context, String patientId, String path) async {
-    final l10n = context.read<L10nProvider>();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.translate('delete')),
-        content: Text(l10n.translate('delete_stl_confirm')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: Text(l10n.translate('cancel'))),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(l10n.translate('delete'), style: const TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-    await context.read<PatientProvider>().deleteStlFile(patientId, path);
   }
 
   void _showTagTeethModal(BuildContext context, String radiographPath, List<String> currentTags) {

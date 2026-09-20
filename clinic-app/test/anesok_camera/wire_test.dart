@@ -21,6 +21,7 @@ Uint8List video(int counter, int frame, {required bool last, int inFrame = 0, in
 
 void main() {
   commandPacketTests();
+  cameraStatusTests();
 
   group('ControlPacket', () {
     // Real heartbeat captured from the camera (counter 0x07a2).
@@ -126,6 +127,43 @@ void commandPacketTests() {
     test('parseReply rejects video packets and short data', () {
       expect(CommandPacket.parseReply(Uint8List(5)), isNull);
       expect(CommandPacket.parseReply(Uint8List(20)..[0] = 1), isNull);
+    });
+  });
+}
+
+void cameraStatusTests() {
+  group('CameraStatus', () {
+    // Real heartbeat from the camera: payload type 2, u16 0x01c9 at bytes 13-14.
+    final real = parseHex('ee ff ee ff 7d 27 09 00 00 00 11 00 02 c9 01 00 00 0d 90 e0 50 00 00 00 00 00 00 00 00');
+
+    test('reads 100 percent from the real heartbeat', () {
+      final s = CameraStatus.fromHeartbeat(real)!;
+      expect(s.batteryPercent, 100);
+      expect(s.raw, 0x01C9);
+      expect(s.flag0, isTrue);
+      expect(s.flag8, isTrue);
+    });
+
+    test('battery is bits 1-7 of the field, independent of the flag bits', () {
+      Uint8List hb(int raw) => Uint8List.fromList(real)
+        ..[13] = raw & 0xFF
+        ..[14] = raw >> 8;
+      expect(CameraStatus.fromHeartbeat(hb(0x0028))!.batteryPercent, 20);
+      expect(CameraStatus.fromHeartbeat(hb(0x0029))!.batteryPercent, 20, reason: 'bit 0 is a flag');
+      expect(CameraStatus.fromHeartbeat(hb(0x0129))!.batteryPercent, 20, reason: 'bit 8 is a flag');
+      expect(CameraStatus.fromHeartbeat(hb(0x0000))!.batteryPercent, 0);
+    });
+
+    test('a 7-bit value above 100 is clamped', () {
+      final hb = Uint8List.fromList(real)..[13] = 0xFE;
+      expect(CameraStatus.fromHeartbeat(hb)!.batteryPercent, 100);
+    });
+
+    test('other message types and non-heartbeats carry no status', () {
+      expect(CameraStatus.fromHeartbeat(Uint8List.fromList(real)..[12] = 1), isNull);
+      expect(CameraStatus.fromHeartbeat(Uint8List.fromList(real)..[12] = 3), isNull);
+      expect(CameraStatus.fromHeartbeat(parseHex('ee ff ee ff 01 00 04 00 01 00 00 00')), isNull);
+      expect(CameraStatus.fromHeartbeat(Uint8List(5)), isNull);
     });
   });
 }

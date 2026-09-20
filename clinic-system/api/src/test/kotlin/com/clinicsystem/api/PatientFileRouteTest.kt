@@ -115,6 +115,63 @@ class PatientFileRouteTest {
     }
 
     @Test
+    fun `an STL scan larger than the old 15 MiB limit uploads as model3d, keeps its extension, and downloads intact`() = testApplication {
+        installTestApp(dbFile)
+        val token = client.loginAsAdmin()
+        val auth = "Bearer ${token.accessToken}"
+        val clinicId = token.user.clinicId
+
+        val patient = json.decodeFromString(
+            PatientResponse.serializer(),
+            client.post("/api/v1/clinics/$clinicId/patients") {
+                header(HttpHeaders.Authorization, auth)
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(CreatePatientRequest.serializer(), CreatePatientRequest(name = "STL Test", age = "40", sex = "male")))
+            }.bodyAsText(),
+        )
+
+        // 20 MiB: a typical intraoral-scanner file, and above the previous 15 MiB default upload limit.
+        val scan = ByteArray(20 * 1024 * 1024) { (it * 31 % 253).toByte() }
+        val uploadResponse = client.post("/api/v1/clinics/$clinicId/patients/${patient.id}/files?kind=model3d") {
+            header(HttpHeaders.Authorization, auth)
+            setBody(
+                MultiPartFormDataContent(
+                    formData {
+                        append(
+                            "file",
+                            scan,
+                            Headers.build {
+                                append(HttpHeaders.ContentType, "model/stl")
+                                append(HttpHeaders.ContentDisposition, "filename=\"upper_jaw.stl\"")
+                            },
+                        )
+                    },
+                ),
+            )
+        }
+        assertEquals(HttpStatusCode.Created, uploadResponse.status, uploadResponse.bodyAsText().take(300))
+        val uploaded = json.decodeFromString(PatientFileResponse.serializer(), uploadResponse.bodyAsText())
+        assertEquals("model3d", uploaded.kind)
+        assertEquals("upper_jaw.stl", uploaded.originalFileName)
+        assertEquals(scan.size.toLong(), uploaded.sizeBytes)
+        // The Flutter client tells file types apart by the URL's extension.
+        assertTrue(uploaded.url.endsWith(".stl"), "url should end with .stl but was ${uploaded.url}")
+
+        val download = client.get(uploaded.url) { header(HttpHeaders.Authorization, auth) }
+        download.assertOk()
+        assertTrue(scan.contentEquals(download.bodyAsBytes()), "downloaded bytes differ from the uploaded scan")
+
+        // It is listed under the patient with the right kind.
+        val listed = json.decodeFromString(
+            serializer<List<PatientFileResponse>>(),
+            client.get("/api/v1/clinics/$clinicId/patients/${patient.id}/files") { header(HttpHeaders.Authorization, auth) }.bodyAsText(),
+        )
+        assertEquals(listOf("model3d"), listed.map { it.kind })
+
+        assertEquals(HttpStatusCode.NoContent, client.delete(uploaded.url) { header(HttpHeaders.Authorization, auth) }.status)
+    }
+
+    @Test
     fun `uploading without a kind query parameter is rejected`() = testApplication {
         installTestApp(dbFile)
         val token = client.loginAsAdmin()

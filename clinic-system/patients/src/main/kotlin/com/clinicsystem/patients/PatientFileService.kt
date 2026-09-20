@@ -4,7 +4,8 @@ import com.clinicsystem.core.error.AppException
 import com.clinicsystem.core.id.Ids
 import java.time.Instant
 
-private val VALID_KINDS = setOf("photo", "radiograph")
+/** `model3d` = an STL scan (intraoral scanner / lab), stored like any other patient file. */
+private val VALID_KINDS = setOf("photo", "radiograph", "model3d")
 
 class PatientFileService(private val files: PatientFileRepository, private val storage: PatientFileStorage) {
     suspend fun uploadFile(

@@ -413,7 +413,7 @@ Storage كان مستخدَمًا أصلًا (تحقّقت بالبحث الفع
   `PatientFileStorage` يفصل منطق كتابة/قراءة/حذف البايتات على القرص عن طبقة قاعدة
   البيانات، تمامًا مثل الفصل المعتاد بين Repository وTable في كل دومين آخر هنا.
 - **حد حجم منفصل للرفع**: `MAX_REQUEST_BODY_BYTES` (الافتراضي 1 MiB) صغير جدًا لصورة
-  حقيقية، فأضفت `MAX_UPLOAD_BYTES` (افتراضيًا 15 MiB) يُطبَّق فقط على طلبات
+  حقيقية، فأضفت `MAX_UPLOAD_BYTES` (افتراضيًا 64 MiB — كان 15 MiB، وهو صغير على ملفات STL لمسح الفم) يُطبَّق فقط على طلبات
   `multipart/form-data` تحديدًا — كل طلب JSON آخر يبقى محدودًا بالحد الصغير كما كان.
 
 نقاط الـ API: `POST /api/v1/clinics/{clinicId}/patients/{patientId}/files?kind=photo|radiograph`

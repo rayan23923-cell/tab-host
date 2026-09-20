@@ -9,7 +9,10 @@ import 'package:path_provider/path_provider.dart';
 import '../protocol/button_watcher.dart';
 import '../protocol/camera_client.dart';
 import '../protocol/camera_control.dart';
+import '../protocol/wire.dart';
+import 'battery_chip.dart';
 import 'lab_screen.dart';
+import 'live_frame_view.dart';
 import 'settings_screen.dart';
 
 /// Live view of the ANESOK camera: snapshot, light control, mirror/rotate, settings. The tablet
@@ -28,6 +31,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   StreamSubscription<int>? _buttonSub;
   StreamSubscription<Uint8List>? _frameSub;
   StreamSubscription<CameraState>? _stateSub;
+  StreamSubscription<CameraStatus>? _statusSub;
   Timer? _fpsTimer;
 
   Uint8List? _frame;
@@ -40,6 +44,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   bool _ledBusy = false;
 
   bool _flash = false;
+  CameraStatus? _cameraStatus;
   bool _mirror = false;
   bool _rotate180 = false;
 
@@ -47,8 +52,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _frameSub = _client.frames.listen((f) {
-      if (mounted) setState(() => _frame = f);
+    // Only remembered for Capture; LiveFrameView draws, so this screen does not rebuild per frame.
+    _frameSub = _client.frames.listen((f) => _frame = f);
+    _statusSub = _button.status.listen((st) {
+      if (mounted) setState(() => _cameraStatus = st);
     });
     _stateSub = _client.state.listen((s) {
       if (!mounted) return;
@@ -92,6 +99,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _fpsTimer?.cancel();
     unawaited(_frameSub?.cancel());
+    unawaited(_statusSub?.cancel());
     unawaited(_stateSub?.cancel());
     unawaited(_buttonSub?.cancel());
     unawaited(_button.dispose());
@@ -222,28 +230,21 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
               fit: StackFit.expand,
               children: [
                 Center(
-                  child: _frame == null
-                      ? const CircularProgressIndicator()
-                      : InteractiveViewer(
-                          maxScale: 5,
-                          child: Transform(
-                            alignment: Alignment.center,
-                            transform: Matrix4.identity()
-                              ..rotateZ(_rotate180 ? math.pi : 0)
-                              ..scaleByDouble(
-                                _mirror ? -1.0 : 1.0,
-                                1.0,
-                                1.0,
-                                1.0,
-                              ),
-                            child: Image.memory(
-                              _frame!,
-                              gaplessPlayback: true,
-                              fit: BoxFit.contain,
-                            ),
-                          ),
-                        ),
+                  child: InteractiveViewer(
+                    maxScale: 5,
+                    child: Transform(
+                      alignment: Alignment.center,
+                      transform: Matrix4.identity()
+                        ..rotateZ(_rotate180 ? math.pi : 0)
+                        ..scaleByDouble(_mirror ? -1.0 : 1.0, 1.0, 1.0, 1.0),
+                      child: LiveFrameView(
+                        frames: _client.frames,
+                        placeholder: const Center(child: CircularProgressIndicator()),
+                      ),
+                    ),
+                  ),
                 ),
+                PositionedDirectional(top: 8, start: 8, child: BatteryChip(status: _cameraStatus)),
                 IgnorePointer(
                   child: AnimatedOpacity(
                     opacity: _flash ? 0.6 : 0,
