@@ -4,33 +4,73 @@ import 'dart:typed_data';
 
 import 'wire.dart';
 
+/// The six hardware keys the camera reports, in the order the vendor library names them.
+enum CameraKey { photo, video, zoomIn, zoomOut, freeze, mirror }
+
+/// [count] presses of [key] seen between two heartbeats (normally 1).
+class CameraKeyEvent {
+  const CameraKeyEvent(this.key, this.count);
+  final CameraKey key;
+  final int count;
+
+  @override
+  bool operator ==(Object other) => other is CameraKeyEvent && other.key == key && other.count == count;
+  @override
+  int get hashCode => Object.hash(key, count);
+  @override
+  String toString() => 'CameraKeyEvent($key x$count)';
+}
+
 /// Listens to the camera's heartbeat (UDP 10007): presses of the physical button and the status
 /// (battery percentage) it carries.
 ///
 /// CONFIRMED on the ANESOK-401 (2026-09-19): the camera pushes a heartbeat to this device's UDP
-/// port 10007 about once a second, and immediately after a button press. Byte 17 of that 29-byte
-/// heartbeat is a running press counter (00, 01, 02 ... after each press). The first heartbeat
-/// only sets the baseline, so pressing the button before the app started does not fire.
+/// port 10007 about once a second, and immediately after a button press. Bytes 17, 18 and 21 of that
+/// 29-byte heartbeat hold six 4-bit press counters, one per key (order and meaning taken from the
+/// vendor library's `cameraRecordStatusSync`, which logs them as picbutton, videobutton, zoomup,
+/// zoomdown, frozen, mirror):
+///   byte 17 low nibble = photo, high nibble = video
+///   byte 18 high nibble = zoom in, low nibble = zoom out
+///   byte 21 low nibble = freeze, high nibble = mirror
+/// CONFIRMED on hardware: photo (5 presses -> 5 photos) and zoom in (3 presses moved byte 18 from 0x60
+/// to 0x90). The others follow the same code path but are not yet verified by pressing them.
+/// The first heartbeat only sets the baseline, so pressing a key before the app started does not fire.
 class CameraButtonWatcher {
   CameraButtonWatcher({this.port = 10007});
 
-  /// Position of the press counter inside the heartbeat.
+  /// Position of the photo/video counter byte inside the heartbeat.
   static const counterOffset = 17;
 
+  /// Where each key's 4-bit counter lives: byte offset and whether it is the high nibble.
+  static const _keyNibbles = <CameraKey, ({int offset, bool high})>{
+    CameraKey.photo: (offset: 17, high: false),
+    CameraKey.video: (offset: 17, high: true),
+    CameraKey.zoomIn: (offset: 18, high: true),
+    CameraKey.zoomOut: (offset: 18, high: false),
+    CameraKey.freeze: (offset: 21, high: false),
+    CameraKey.mirror: (offset: 21, high: true),
+  };
+
   /// A jump larger than this between two heartbeats is a counter reset (camera restarted), not presses.
-  static const maxPlausibleJump = 16;
+  /// The vendor library uses the same limit for its 4-bit counters.
+  static const maxPlausibleJump = 9;
 
   final int port;
 
   final _presses = StreamController<int>.broadcast();
+  final _keys = StreamController<CameraKeyEvent>.broadcast();
   final _datagrams = StreamController<Datagram>.broadcast();
   final _status = StreamController<CameraStatus>.broadcast();
   CameraStatus? _lastStatus;
   RawDatagramSocket? _socket;
-  int? _lastCount;
+  Map<CameraKey, int>? _lastKeys;
 
-  /// Emits the number of presses since the previous heartbeat (normally 1).
+  /// Emits the number of PHOTO presses since the previous heartbeat (normally 1).
   Stream<int> get presses => _presses.stream;
+
+  /// Every key of the camera (photo, video, zoom in/out, freeze, mirror), one event per key per heartbeat
+  /// in which its counter moved.
+  Stream<CameraKeyEvent> get keyEvents => _keys.stream;
 
   /// Camera status (battery), emitted when it changes; the first heartbeat always emits.
   Stream<CameraStatus> get status => _status.stream;
@@ -42,18 +82,23 @@ class CameraButtonWatcher {
   /// a second socket on the same port (only one socket would receive the unicast datagrams).
   Stream<Datagram> get datagrams => _datagrams.stream;
 
-  /// The press counter carried by [heartbeat], or null if it is not a heartbeat.
-  static int? counterOf(Uint8List heartbeat) {
+  /// The photo press counter (0..15) carried by [heartbeat], or null if it is not a heartbeat.
+  static int? counterOf(Uint8List heartbeat) => keyCounters(heartbeat)?[CameraKey.photo];
+
+  /// All six 4-bit key counters of [heartbeat], or null if it is not a heartbeat.
+  static Map<CameraKey, int>? keyCounters(Uint8List heartbeat) {
     final h = ControlPacket.parse(heartbeat);
-    if (h == null || h.cmd != 0x11 || heartbeat.length <= counterOffset) return null;
-    return heartbeat[counterOffset];
+    if (h == null || h.cmd != 0x11 || heartbeat.length <= 21) return null;
+    return {
+      for (final e in _keyNibbles.entries) e.key: e.value.high ? heartbeat[e.value.offset] >> 4 : heartbeat[e.value.offset] & 0xF,
+    };
   }
 
-  /// Presses between two counter readings (8-bit, wraps). Zero when [previous] is unknown, when nothing
-  /// changed, or when the jump is implausibly large (counter was reset).
+  /// Presses between two counter readings (4-bit, wraps at 16). Zero when [previous] is unknown, when
+  /// nothing changed, or when the jump is implausibly large (the camera restarted and counted from 0).
   static int pressesBetween(int? previous, int current) {
     if (previous == null) return 0;
-    final delta = (current - previous) & 0xFF;
+    final delta = (current - previous) & 0xF;
     return delta >= 1 && delta <= maxPlausibleJump ? delta : 0;
   }
 
@@ -83,23 +128,31 @@ class CameraButtonWatcher {
       _lastStatus = status;
       if (!_status.isClosed) _status.add(status);
     }
-    final count = counterOf(data);
-    if (count == null) return;
-    final n = pressesBetween(_lastCount, count);
-    _lastCount = count;
-    if (n > 0 && !_presses.isClosed) _presses.add(n);
+    final counters = keyCounters(data);
+    if (counters == null) return;
+    final previous = _lastKeys;
+    _lastKeys = counters;
+    if (previous == null) return; // first heartbeat: baseline only
+    for (final key in CameraKey.values) {
+      final n = pressesBetween(previous[key], counters[key]!);
+      if (n == 0) continue;
+      if (key == CameraKey.photo && !_presses.isClosed) _presses.add(n);
+      if (!_keys.isClosed) _keys.add(CameraKeyEvent(key, n));
+    }
   }
 
   Future<void> stop() async {
     _socket?.close();
     _socket = null;
-    _lastCount = null; // the next heartbeat is a fresh baseline
+    // the next heartbeat is a fresh baseline
+    _lastKeys = null;
     _lastStatus = null;
   }
 
   Future<void> dispose() async {
     await stop();
     await _presses.close();
+    await _keys.close();
     await _datagrams.close();
     await _status.close();
   }

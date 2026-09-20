@@ -104,6 +104,25 @@ press(es), a bigger jump = camera restarted. Live screen saves a snapshot on eac
 Only ONE socket may listen on :10007 (two would split the datagrams), so the events screen reads from the watcher.
 Untested: other/long presses (a long press switches the camera to USB mode according to the user).
 
+## All six camera keys (2026-09-20) — zoom in CONFIRMED, others from the vendor code
+The heartbeat carries SIX 4-bit press counters (not one 8-bit counter). libWifiCamera's `cameraRecordStatusSync` (0x31148)
+compares them with the previous heartbeat (delta 1..9 = presses, wraps at 16) and logs
+`picbutton, videobutton, zoomup, zoomdown, frozen, mirror`. Byte offsets are packet indexes (packet[12] = type byte):
+| key | byte | nibble |
+|---|---|---|
+| photo | 17 | low |
+| video | 17 | high |
+| zoom in | 18 | high |
+| zoom out | 18 | low |
+| freeze | 21 | low |
+| mirror | 21 | high |
+The mapping comes from the log-string addresses used next to each counter (`button-pic`, `button-videonum`, `button-zoomupnum`,
+`button-zoomdownnum`, `button-frozennum`, `button-mirrornum`). Verified on the real camera with the lab app: byte 18 was 0x60,
+the user pressed zoom in 3 times -> 0x90 (byte 17 unchanged). Photo was verified earlier (5 presses -> 5 photos).
+NOT yet pressed on hardware: zoom out, video, freeze, mirror. Consequence for old code: reading byte 17 as one counter
+would treat a video press (+0x10) as a photo press; `CameraButtonWatcher` now decodes nibbles and emits `keyEvents`.
+Zoom is digital (the camera streams fixed 1280x720 frames), done in the app: `CameraZoomController` (x1.25 per press, 1x..5x).
+
 ## Battery — percentage CONFIRMED by code + vendor UI, charging flag OPEN (2026-09-19)
 The heartbeat's type byte is packet[12] (1, 2 or 3; the camera sends type 2). For type 2 the u16 LE at packet[13..14]
 is a bit field decoded from libWifiCamera's handler (0x31148): **bits 1-7 = battery percent**. The real camera sends
