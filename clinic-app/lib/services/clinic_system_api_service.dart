@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
@@ -157,23 +158,54 @@ class ClinicSystemApiService {
     return Map<String, dynamic>.from(body['user'] as Map);
   }
 
-  /// Returns false (and clears any stored tokens) if there is no refresh
-  /// token to use, or the server rejects it.
-  Future<bool> refresh() async {
+  Future<bool>? _refreshInFlight;
+
+  /// Forgets everything held in memory, so a test starts from the stored tokens again.
+  @visibleForTesting
+  void resetForTest() {
+    _accessToken = null;
+    _refreshToken = null;
+    _tokensLoaded = false;
+    _refreshInFlight = null;
+  }
+
+  /// Swaps the refresh token for a new pair. Returns true when new tokens are stored.
+  ///
+  /// Refresh tokens are single-use: the server rotates them. A screen that loads several lists at once
+  /// gets several 401s at the same moment, and if each of them refreshed with the same token, the first
+  /// would win and every other one would be rejected. The old code then wiped the freshly saved tokens
+  /// and the whole session was lost, which is exactly what stopped the synchronisation. So callers that
+  /// arrive while a refresh is running share that one attempt.
+  ///
+  /// Tokens are cleared only when the server definitely refuses the token that was used (401/403) and
+  /// nobody has replaced it meanwhile. A network error, a timeout or a 5xx keeps the session, so a
+  /// dropped connection can never log the user out.
+  Future<bool> refresh() {
+    return _refreshInFlight ??= _refreshOnce().whenComplete(() => _refreshInFlight = null);
+  }
+
+  Future<bool> _refreshOnce() async {
     await _loadTokens();
-    final currentRefreshToken = _refreshToken;
-    if (currentRefreshToken == null) return false;
+    final used = _refreshToken;
+    if (used == null) return false;
     try {
-      final response = await http.post(
-        _uri('/api/v1/auth/refresh'),
-        headers: _jsonHeaders,
-        body: jsonEncode({'refreshToken': currentRefreshToken}),
-      );
-      final body = _decode(response) as Map<String, dynamic>;
-      await _saveTokens(body['accessToken'] as String, body['refreshToken'] as String);
-      return true;
+      final response = await http
+          .post(
+            _uri('/api/v1/auth/refresh'),
+            headers: _jsonHeaders,
+            body: jsonEncode({'refreshToken': used}),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final body = jsonDecode(response.body) as Map<String, dynamic>;
+        await _saveTokens(body['accessToken'] as String, body['refreshToken'] as String);
+        return true;
+      }
+      if ((response.statusCode == 401 || response.statusCode == 403) && _refreshToken == used) {
+        await _clearTokens();
+      }
+      return false;
     } catch (_) {
-      await _clearTokens();
       return false;
     }
   }
@@ -201,11 +233,14 @@ class ClinicSystemApiService {
   /// clinic-system's own auth is built around.
   Future<T> _authorized<T>(Future<T> Function() call) async {
     await _loadTokens();
+    final tokenUsed = _accessToken;
     try {
       return await call();
     } on ClinicSystemApiException catch (e) {
-      if (e.statusCode == 401 && await refresh()) {
-        return await call();
+      if (e.statusCode == 401) {
+        // Another request already refreshed while this one was failing: just retry with the new token.
+        if (_accessToken != null && _accessToken != tokenUsed) return await call();
+        if (await refresh()) return await call();
       }
       rethrow;
     }
