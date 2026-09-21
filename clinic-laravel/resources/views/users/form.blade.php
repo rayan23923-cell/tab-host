@@ -20,7 +20,7 @@
     <h2 class="sec">صلاحيات إضافية</h2>
     <p class="muted small">الدور يمنح صلاحياته تلقائياً. أضف هنا ما يزيد عن دوره فقط.</p>
     <div class="perm-grid">
-        @foreach(\App\Support\Permissions::ALL as $key => $label)
+        @foreach(\App\Support\Permissions::CLINIC as $key => $label)
             <label class="check"><input type="checkbox" name="extra_permissions[]" value="{{ $key }}" @checked(in_array($key, $extras))> {{ $label }}</label>
         @endforeach
     </div>

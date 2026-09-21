@@ -3,6 +3,7 @@
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\AppointmentController;
+use App\Http\Controllers\ClinicController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DrugController;
@@ -85,7 +86,17 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/files/{file}', [PatientFileController::class, 'show'])->name('files.show')->middleware('can:files.manage');
         Route::delete('/files/{file}', [PatientFileController::class, 'destroy'])->name('files.destroy')->middleware('can:files.manage');
 
-        // Administration
+        // The super admin's clinic management
+        Route::get('/clinics', [ClinicController::class, 'index'])->name('clinics.index')->middleware('can:clinics.manage');
+        Route::get('/clinics/create', [ClinicController::class, 'create'])->name('clinics.create')->middleware('can:clinics.manage');
+        Route::post('/clinics', [ClinicController::class, 'store'])->name('clinics.store')->middleware('can:clinics.manage');
+        Route::get('/clinics/{clinic}', [ClinicController::class, 'show'])->name('clinics.show')->middleware('can:clinics.manage');
+        Route::get('/clinics/{clinic}/edit', [ClinicController::class, 'edit'])->name('clinics.edit')->middleware('can:clinics.manage');
+        Route::put('/clinics/{clinic}', [ClinicController::class, 'update'])->name('clinics.update')->middleware('can:clinics.manage');
+        Route::post('/clinics/{clinic}/toggle', [ClinicController::class, 'toggle'])->name('clinics.toggle')->middleware('can:clinics.manage');
+        Route::post('/clinics/{clinic}/admins/{user}/reset-password', [ClinicController::class, 'resetAdminPassword'])->name('clinics.admins.reset')->middleware('can:clinics.manage');
+
+        // Administration of the user's own clinic
         Route::resource('services', ServiceController::class)->except(['show'])->middleware('can:services.manage');
         Route::resource('expenses', ExpenseController::class)->except(['show'])->middleware('can:expenses.manage');
         Route::get('/reports', [ReportController::class, 'index'])->name('reports.index')->middleware('can:reports.view');

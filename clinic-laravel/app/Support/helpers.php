@@ -11,8 +11,13 @@ if (! function_exists('money')) {
 }
 
 if (! function_exists('clinic')) {
+    /** A setting of the current clinic. Outside any clinic (login page, super admin) the name is the platform's. */
     function clinic(string $key, ?string $default = null): ?string
     {
+        if ($key === 'clinic_name' && \App\Support\ClinicContext::id() === null) {
+            return 'نظام إدارة العيادات';
+        }
+
         return Setting::get($key, $default);
     }
 }

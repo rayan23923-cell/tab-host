@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ActivityLog;
 use App\Models\MedicalCondition;
 use App\Models\Patient;
+use App\Support\ClinicContext;
 use App\Support\Dental;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -23,7 +24,7 @@ class PatientClinicalController extends Controller
             'diagnosis' => 'nullable|string|max:3000',
             'additional_exam_notes' => 'nullable|string|max:3000',
             'conditions' => 'nullable|array',
-            'conditions.*' => 'integer|exists:medical_conditions,id',
+            'conditions.*' => ['integer', ClinicContext::exists('medical_conditions')],
             'new_condition' => 'nullable|string|max:120',
         ]);
 

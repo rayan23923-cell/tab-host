@@ -4,17 +4,19 @@ namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
 use App\Models\User;
+use App\Support\ClinicContext;
 use App\Support\Permissions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
+/** The clinic administrator's staff list. Everything here is limited to the administrator's own clinic. */
 class UserController extends Controller
 {
     public function index()
     {
-        return view('users.index', ['users' => User::orderByDesc('is_active')->orderBy('name')->get()]);
+        return view('users.index', ['users' => User::ofCurrentClinic()->orderByDesc('is_active')->orderBy('name')->get()]);
     }
 
     public function create()
@@ -25,7 +27,7 @@ class UserController extends Controller
     public function store(Request $request)
     {
         $data = $this->validated($request, null) + $request->validate(['password' => ['required', 'confirmed', Password::min(10)->letters()->numbers()]]);
-        $user = User::create($data + ['must_change_password' => true]);
+        $user = User::create($data + ['must_change_password' => true, 'clinic_id' => ClinicContext::require()]);
         ActivityLog::record('user.create', $user, 'إنشاء مستخدم '.$user->name.' ('.$user->roleLabel().')');
 
         return redirect()->route('users.index')->with('success', 'تم إنشاء المستخدم. سيُطلب منه تغيير كلمة المرور عند أول دخول.');
@@ -41,13 +43,13 @@ class UserController extends Controller
         $data = $this->validated($request, $user);
         $isSelf = $request->user()->is($user);
 
-        // An administrator cannot lock themselves out, and the last administrator cannot be demoted or disabled.
+        // An administrator cannot lock themselves out, and the clinic's last administrator cannot be demoted or disabled.
         if ($isSelf && (! $data['is_active'] || $data['role'] !== 'admin')) {
             return back()->withInput()->with('error', 'لا يمكنك تعطيل حسابك أو تغيير دورك بنفسك.');
         }
         if ($user->role === 'admin' && ($data['role'] !== 'admin' || ! $data['is_active'])
-            && User::where('role', 'admin')->where('is_active', true)->whereKeyNot($user->id)->doesntExist()) {
-            return back()->withInput()->with('error', 'يجب أن يبقى مدير نظام فعّال واحد على الأقل.');
+            && User::ofCurrentClinic()->where('role', 'admin')->where('is_active', true)->whereKeyNot($user->id)->doesntExist()) {
+            return back()->withInput()->with('error', 'يجب أن يبقى مدير فعّال واحد على الأقل في العيادة.');
         }
 
         $user->update($data);
@@ -75,7 +77,7 @@ class UserController extends Controller
             'phone' => 'nullable|string|max:30',
             'specialty' => 'nullable|string|max:120',
             'extra_permissions' => 'nullable|array',
-            'extra_permissions.*' => ['string', Rule::in(array_keys(Permissions::ALL))],
+            'extra_permissions.*' => ['string', Rule::in(array_keys(Permissions::CLINIC))],
         ]);
         $data['is_active'] = $request->boolean('is_active');
         // Extras only make sense for what the role does not already include.

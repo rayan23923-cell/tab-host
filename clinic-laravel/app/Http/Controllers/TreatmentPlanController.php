@@ -7,6 +7,7 @@ use App\Models\Patient;
 use App\Models\TreatmentPlan;
 use App\Models\TreatmentPlanItem;
 use App\Models\User;
+use App\Support\ClinicContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -17,13 +18,13 @@ class TreatmentPlanController extends Controller
     {
         $data = $request->validate([
             'title' => 'required|string|max:160',
-            'doctor_id' => 'nullable|exists:users,id',
+            'doctor_id' => ['nullable', ClinicContext::exists('users')],
             'planned_on' => 'required|date',
             'notes' => 'nullable|string|max:3000',
             'items' => 'required|array|min:1',
             'items.*.name' => 'required|string|max:160',
             'items.*.tooth_id' => 'nullable|string|max:10',
-            'items.*.service_id' => 'nullable|exists:services,id',
+            'items.*.service_id' => ['nullable', ClinicContext::exists('services')],
             'items.*.cost' => 'required|numeric|min:0|max:1000000000',
             'items.*.expense' => 'nullable|numeric|min:0|max:1000000000',
             'items.*.doctor_percentage' => 'nullable|numeric|between:0,100',

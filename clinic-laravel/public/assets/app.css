@@ -63,6 +63,7 @@ form.inline { display: inline; }
 .toolbar input[type=search] { min-width: 260px; }
 .flash { padding: .7rem 1rem; border-radius: 10px; margin-bottom: 1rem; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
 .flash-ok { background: var(--ok-l); color: #14532d; } .flash-bad { background: var(--bad-l); color: #7f1d1d; } .flash-warn { background: var(--warn-l); color: #78350f; }
+.inline-form-row { display: inline-flex; gap: .4rem; align-items: center; } .inline-form-row input { padding: .4rem .6rem; border: 1px solid var(--line); border-radius: 9px; font: inherit; }
 .flash-close { margin-inline-start: auto; background: none; border: 0; font-size: 1.3rem; cursor: pointer; color: inherit; line-height: 1; }
 .temp-pass { font-size: 1.05rem; padding: .2rem .6rem; background: #fff; direction: ltr; user-select: all; }
 .badge { display: inline-block; padding: .1rem .6rem; border-radius: 999px; font-size: .78rem; background: #eef2f6; color: #374151; white-space: nowrap; }

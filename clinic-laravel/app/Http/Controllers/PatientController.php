@@ -8,6 +8,7 @@ use App\Models\MedicalCondition;
 use App\Models\Patient;
 use App\Models\Service;
 use App\Models\User;
+use App\Support\ClinicContext;
 use App\Support\Permissions;
 use Illuminate\Http\Request;
 
@@ -103,7 +104,7 @@ class PatientController extends Controller
             'occupation' => 'nullable|string|max:120',
             'marital_status' => 'required|in:single,married,divorced,widowed',
             'referral_doctor' => 'nullable|string|max:120',
-            'assigned_doctor_id' => 'nullable|exists:users,id',
+            'assigned_doctor_id' => ['nullable', ClinicContext::exists('users')],
             'medical_history' => 'nullable|string|max:5000',
             'allergies' => 'nullable|string|max:2000',
             'drug_sensitivity' => 'nullable|string|max:2000',

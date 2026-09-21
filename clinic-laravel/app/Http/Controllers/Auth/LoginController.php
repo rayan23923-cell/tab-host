@@ -46,6 +46,11 @@ class LoginController extends Controller
             throw ValidationException::withMessages(['email' => 'بيانات الدخول غير صحيحة.']);
         }
 
+        if ($user->clinic_id && ! $user->clinic->is_active) {
+            ActivityLog::record('login.blocked', $user, 'محاولة دخول إلى عيادة معطّلة: '.$user->email, $user->clinic_id);
+            throw ValidationException::withMessages(['email' => 'هذه العيادة معطّلة حالياً. تواصل مع إدارة النظام.']);
+        }
+
         RateLimiter::clear($accountKey);
         Auth::login($user, $request->boolean('remember'));
         $request->session()->regenerate();

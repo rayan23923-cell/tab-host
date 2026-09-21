@@ -7,6 +7,7 @@ use App\Models\Appointment;
 use App\Models\Patient;
 use App\Models\Setting;
 use App\Models\User;
+use App\Support\ClinicContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
@@ -100,8 +101,8 @@ class AppointmentController extends Controller
     private function validated(Request $request, ?Appointment $current = null): array
     {
         $data = $request->validate([
-            'patient_id' => 'required|exists:patients,id',
-            'doctor_id' => ['nullable', Rule::exists('users', 'id')->whereIn('role', ['doctor', 'dentist'])->where('is_active', true)],
+            'patient_id' => ['required', ClinicContext::exists('patients')],
+            'doctor_id' => ['nullable', ClinicContext::exists('users')->whereIn('role', ['doctor', 'dentist'])->where('is_active', true)],
             'starts_at' => 'required|date',
             'duration' => 'required|integer|between:5,480',
             'status' => ['required', Rule::in(array_keys(Appointment::STATUSES))],

@@ -7,6 +7,7 @@ use App\Models\Drug;
 use App\Models\Patient;
 use App\Models\Prescription;
 use App\Models\User;
+use App\Support\ClinicContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -24,7 +25,7 @@ class PrescriptionController extends Controller
     public function store(Request $request, Patient $patient)
     {
         $data = $request->validate([
-            'doctor_id' => 'nullable|exists:users,id',
+            'doctor_id' => ['nullable', ClinicContext::exists('users')],
             'prescribed_on' => 'required|date',
             'notes' => 'nullable|string|max:2000',
             'items' => 'required|array|min:1|max:30',

@@ -12,6 +12,7 @@
     $u = auth()->user();
     $nav = [
         ['dashboard', 'الرئيسية', 'home', null, 'dashboard'],
+        ['clinics.index', 'العيادات', 'shield', 'clinics.manage', 'clinics.*'],
         ['patients.index', 'المرضى', 'users', 'patients.view', 'patients.*'],
         ['appointments.index', 'المواعيد', 'calendar', 'appointments.manage', 'appointments.*'],
         ['queue.index', 'قائمة الانتظار', 'queue', 'queue.manage', 'queue.*'],

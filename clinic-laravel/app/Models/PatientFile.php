@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToClinic;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PatientFile extends Model
 {
+    use BelongsToClinic;
+
     public const KINDS = ['photo' => 'صورة', 'radiograph' => 'أشعة', 'model3d' => 'نموذج ثلاثي الأبعاد', 'document' => 'مستند'];
 
     protected $guarded = [];

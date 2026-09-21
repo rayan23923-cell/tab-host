@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ActivityLog;
 use App\Models\Patient;
 use App\Models\QueueEntry;
+use App\Support\ClinicContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -22,7 +23,7 @@ class QueueController extends Controller
 
     public function store(Request $request)
     {
-        $data = $request->validate(['patient_id' => 'required|exists:patients,id', 'service_type' => 'nullable|string|max:80']);
+        $data = $request->validate(['patient_id' => ['required', ClinicContext::exists('patients')], 'service_type' => 'nullable|string|max:80']);
 
         $entry = DB::transaction(function () use ($data) {
             $number = (int) QueueEntry::whereDate('queue_date', today())->max('number') + 1;

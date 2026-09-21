@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToClinic;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Payment extends Model
 {
+    use BelongsToClinic;
+
     public const METHODS = ['cash' => 'نقداً', 'card' => 'بطاقة', 'transfer' => 'حوالة'];
 
     protected $guarded = [];

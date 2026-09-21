@@ -6,6 +6,7 @@ use App\Models\ActivityLog;
 use App\Models\Patient;
 use App\Models\Payment;
 use App\Models\Setting;
+use App\Support\ClinicContext;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -20,7 +21,7 @@ class PaymentController extends Controller
             'method' => 'required|in:cash,card,transfer',
             'paid_on' => 'required|date|before_or_equal:today',
             'notes' => 'nullable|string|max:255',
-            'treatment_plan_id' => ['nullable', Rule::exists('treatment_plans', 'id')->where('patient_id', $patient->id)],
+            'treatment_plan_id' => ['nullable', ClinicContext::exists('treatment_plans')->where('patient_id', $patient->id)],
         ]);
 
         $rate = (float) ($data['exchange_rate'] ?? Setting::get('usd_rate', '1500'));

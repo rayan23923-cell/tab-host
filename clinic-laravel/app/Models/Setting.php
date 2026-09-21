@@ -2,14 +2,14 @@
 
 namespace App\Models;
 
+use App\Support\ClinicContext;
 use Illuminate\Database\Eloquent\Model;
 
+/** One clinic's settings. Without a clinic (guests, the super admin) only the defaults are visible. */
 class Setting extends Model
 {
+    protected $table = 'clinic_settings';
     public $timestamps = false;
-    public $incrementing = false;
-    protected $primaryKey = 'name';
-    protected $keyType = 'string';
     protected $guarded = [];
 
     public const DEFAULTS = [
@@ -21,23 +21,29 @@ class Setting extends Model
         'usd_rate' => '1500',
     ];
 
-    private static ?array $cache = null;
+    /** @var array<int, array<string, string|null>> */
+    private static array $cache = [];
 
     public static function get(string $name, ?string $default = null): ?string
     {
-        self::$cache ??= static::query()->pluck('value', 'name')->all();
+        $id = ClinicContext::id();
+        if ($id === null) {
+            return self::DEFAULTS[$name] ?? $default;
+        }
+        self::$cache[$id] ??= static::query()->where('clinic_id', $id)->pluck('value', 'name')->all();
 
-        return self::$cache[$name] ?? self::DEFAULTS[$name] ?? $default;
+        return self::$cache[$id][$name] ?? self::DEFAULTS[$name] ?? $default;
     }
 
     public static function put(string $name, ?string $value): void
     {
-        static::updateOrCreate(['name' => $name], ['value' => $value]);
-        self::$cache = null;
+        $id = ClinicContext::require();
+        static::updateOrCreate(['clinic_id' => $id, 'name' => $name], ['value' => $value]);
+        unset(self::$cache[$id]);
     }
 
     public static function flush(): void
     {
-        self::$cache = null;
+        self::$cache = [];
     }
 }

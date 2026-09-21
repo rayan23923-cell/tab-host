@@ -15,6 +15,9 @@ class DashboardController extends Controller
     public function __invoke(Request $request)
     {
         $user = $request->user();
+        if ($user->isSuperAdmin()) {
+            return redirect()->route('clinics.index');
+        }
         $today = today();
 
         $appointmentsQuery = Appointment::with(['patient', 'doctor'])

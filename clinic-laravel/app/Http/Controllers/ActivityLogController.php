@@ -12,7 +12,7 @@ class ActivityLogController extends Controller
         $action = $request->query('action');
 
         return view('activity.index', [
-            'logs' => ActivityLog::query()
+            'logs' => ActivityLog::with('clinic')
                 ->when($action, fn ($q) => $q->where('action', 'like', $action.'%'))
                 ->orderByDesc('id')->paginate(40)->withQueryString(),
             'action' => $action,

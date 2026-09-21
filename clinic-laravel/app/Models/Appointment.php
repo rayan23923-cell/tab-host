@@ -2,11 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToClinic;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Appointment extends Model
 {
+    use BelongsToClinic;
+
     public const STATUSES = [
         'scheduled' => 'محجوز',
         'confirmed' => 'مؤكد',
