@@ -86,4 +86,14 @@ dependencies {
     // Schedules the periodic automatic backup (see BackupWorker) — survives reboots and respects
     // Doze/battery constraints better than a hand-rolled AlarmManager + coroutine loop would.
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+
+    // SSH client for the optional outgoing tunnel that makes the clinic API reachable from the internet
+    // through the cloud server (see PublicTunnel / JschTunnelConnector). Pure Java, no native code.
+    implementation("com.github.mwiede:jsch:0.2.20")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation(kotlin("test"))
+    // Android's org.json is only a stub in plain JVM unit tests.
+    testImplementation("org.json:json:20240303")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
 }

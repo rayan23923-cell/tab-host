@@ -38,7 +38,9 @@ import com.clinichost.app.service.DeviceStatus.totalGbText
 import com.clinichost.app.service.DeviceStatus.usedGbText
 import com.clinichost.app.service.HotspotManager
 import com.clinichost.app.service.HotspotState
+import com.clinichost.app.service.PublicTunnelHost
 import com.clinichost.app.service.ServerSettingsStore
+import com.clinichost.app.service.TunnelStatus
 import com.clinichost.app.service.ServerStatus
 import com.clinichost.app.service.SmsResult
 import com.clinichost.app.service.SmsReminderSender
@@ -269,6 +271,17 @@ private fun AdvancedDashboard(
             style = MaterialTheme.typography.bodySmall,
         )
         RemoteAccessSection(settings = settings)
+
+        HorizontalDivider()
+
+        Text("Internet access (secure tunnel)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "Lets devices anywhere reach this server over HTTPS, with no Tailscale and nothing to open on the " +
+                "router: this tablet opens one outgoing connection to the cloud server. Without internet " +
+                "the local network keeps working as usual.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        PublicAccessSection(settings = settings)
 
         HorizontalDivider()
 
@@ -1059,6 +1072,67 @@ private fun AutoReconnectSection() {
                 "Opens Settings → Accessibility. Find \"Clinic Host\" and turn it on there.",
                 style = MaterialTheme.typography.bodySmall,
             )
+        }
+    }
+}
+
+/**
+ * The switch and live status of the outgoing tunnel that exposes the API on the internet
+ * ([com.clinichost.app.service.PublicTunnel]). Shows the public address clients should use once connected.
+ */
+@Composable
+private fun PublicAccessSection(settings: ServerSettingsStore) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var enabled by remember { mutableStateOf(settings.tunnelEnabled) }
+    var configured by remember { mutableStateOf(settings.tunnelConfig() != null) }
+    val status by PublicTunnelHost.status.collectAsState()
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            // A setup dropped into the app's files folder is picked up on the next server start; refresh what we show.
+            configured = settings.tunnelConfig() != null
+            kotlinx.coroutines.delay(3_000)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!configured) {
+            Text(
+                "Not set up on this tablet yet. Import the tunnel setup file (tunnel-import.json), then start the server.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            return@Column
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Switch(
+                checked = enabled,
+                onCheckedChange = {
+                    enabled = it
+                    settings.tunnelEnabled = it
+                    PublicTunnelHost.sync(context)
+                },
+            )
+            Text(if (enabled) "On" else "Off", fontWeight = FontWeight.Bold)
+        }
+        if (enabled) {
+            when (val s = status) {
+                TunnelStatus.Off -> Text("Starts with the server.", style = MaterialTheme.typography.bodySmall)
+                TunnelStatus.Connecting -> Text("Connecting…", style = MaterialTheme.typography.bodySmall)
+                is TunnelStatus.Connected -> {
+                    Text("✓ Connected", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    settings.tunnelPublicUrl?.let {
+                        Text("On the internet, type this address in clinic-app:", style = MaterialTheme.typography.bodySmall)
+                        Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+                is TunnelStatus.Waiting -> {
+                    Text(
+                        "Not connected (${s.reason}). Trying again in ${s.retryInSeconds} s. The local network is not affected.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedButton(onClick = { PublicTunnelHost.retryNow() }) { Text("Try now") }
+                }
+            }
         }
     }
 }

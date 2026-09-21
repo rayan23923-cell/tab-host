@@ -128,6 +128,49 @@ class ServerSettingsStore(context: Context) {
         get() = prefs.getString(KEY_HOTSPOT_PASSWORD, null)
         set(value) = prefs.edit().putString(KEY_HOTSPOT_PASSWORD, value).apply()
 
+    /**
+     * Outgoing tunnel to the cloud server that exposes the clinic API on the internet (see [PublicTunnel]).
+     * Nothing is stored until a tunnel setup is imported ([TunnelImport]); the private key lives in this same
+     * Keystore-encrypted store as the JWT secret. Switched on by default once imported.
+     */
+    var tunnelEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TUNNEL_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_TUNNEL_ENABLED, value).apply()
+
+    /** The address clients type in clinic-app to use the tunnel, e.g. `https://azoclinic.duckdns.org:8443`. */
+    var tunnelPublicUrl: String?
+        get() = prefs.getString(KEY_TUNNEL_PUBLIC_URL, null)
+        set(value) = prefs.edit().putString(KEY_TUNNEL_PUBLIC_URL, value).apply()
+
+    fun saveTunnel(config: TunnelConfig, publicUrl: String?) {
+        prefs.edit()
+            .putString(KEY_TUNNEL_HOST, config.host)
+            .putInt(KEY_TUNNEL_PORT, config.port)
+            .putString(KEY_TUNNEL_USER, config.user)
+            .putString(KEY_TUNNEL_KEY, config.privateKeyPem)
+            .putString(KEY_TUNNEL_HOST_KEY, config.hostKeyLine)
+            .putInt(KEY_TUNNEL_REMOTE_PORT, config.remotePort)
+            .putString(KEY_TUNNEL_PUBLIC_URL, publicUrl)
+            .apply()
+    }
+
+    /** The saved tunnel, aimed at this server's own [port]; null when none has been imported. */
+    fun tunnelConfig(): TunnelConfig? {
+        val host = prefs.getString(KEY_TUNNEL_HOST, null) ?: return null
+        val user = prefs.getString(KEY_TUNNEL_USER, null) ?: return null
+        val key = prefs.getString(KEY_TUNNEL_KEY, null) ?: return null
+        val hostKey = prefs.getString(KEY_TUNNEL_HOST_KEY, null) ?: return null
+        return TunnelConfig(
+            host = host,
+            port = prefs.getInt(KEY_TUNNEL_PORT, 22),
+            user = user,
+            privateKeyPem = key,
+            hostKeyLine = hostKey,
+            remotePort = prefs.getInt(KEY_TUNNEL_REMOTE_PORT, TunnelConfig.DEFAULT_REMOTE_PORT),
+            localPort = port,
+        )
+    }
+
     private fun generateSecret(byteLength: Int = 32): String {
         val bytes = ByteArray(byteLength)
         SecureRandom().nextBytes(bytes)
@@ -148,6 +191,14 @@ class ServerSettingsStore(context: Context) {
         private const val KEY_ADMIN_USERNAME = "admin_username"
         private const val KEY_HOTSPOT_SSID = "hotspot_ssid"
         private const val KEY_HOTSPOT_PASSWORD = "hotspot_password"
+        private const val KEY_TUNNEL_ENABLED = "tunnel_enabled"
+        private const val KEY_TUNNEL_HOST = "tunnel_host"
+        private const val KEY_TUNNEL_PORT = "tunnel_port"
+        private const val KEY_TUNNEL_USER = "tunnel_user"
+        private const val KEY_TUNNEL_KEY = "tunnel_private_key"
+        private const val KEY_TUNNEL_HOST_KEY = "tunnel_host_key"
+        private const val KEY_TUNNEL_REMOTE_PORT = "tunnel_remote_port"
+        private const val KEY_TUNNEL_PUBLIC_URL = "tunnel_public_url"
         const val DEFAULT_PORT = 8080
         const val DEFAULT_ADMIN_EMAIL = "admin@clinic.local"
         const val DEFAULT_ADMIN_USERNAME = "admin"

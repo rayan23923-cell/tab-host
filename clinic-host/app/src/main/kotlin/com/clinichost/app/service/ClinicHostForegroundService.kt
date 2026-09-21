@@ -113,6 +113,9 @@ class ClinicHostForegroundService : Service() {
             val addresses = NetworkUtils.currentLanAddresses()
             status.value = ServerStatus.Running(port = config.serverPort, lanAddresses = addresses, startedAt = java.time.Instant.now())
             DiscoveryResponder.start(applicationContext, config.serverPort)
+            // Optional internet access through the cloud server: the tablet dials out, so it needs nothing
+            // opened on the router and simply stays down while there is no internet.
+            PublicTunnelHost.sync(applicationContext)
             updateNotification(
                 if (addresses.isEmpty()) getString(R.string.notification_channel_description)
                 else "http://${addresses.first()}:${config.serverPort}",
@@ -177,6 +180,7 @@ class ClinicHostForegroundService : Service() {
 
     override fun onDestroy() {
         DiscoveryResponder.stop()
+        PublicTunnelHost.stop()
         handle?.stop()
         handle = null
         status.value = ServerStatus.Stopped
