@@ -93,6 +93,8 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/clinics/{clinic}', [ClinicController::class, 'show'])->name('clinics.show')->middleware('can:clinics.manage');
         Route::get('/clinics/{clinic}/edit', [ClinicController::class, 'edit'])->name('clinics.edit')->middleware('can:clinics.manage');
         Route::put('/clinics/{clinic}', [ClinicController::class, 'update'])->name('clinics.update')->middleware('can:clinics.manage');
+        Route::post('/clinics/check-servers', [ClinicController::class, 'checkAllServers'])->name('clinics.servers.check-all')->middleware('can:clinics.manage');
+        Route::post('/clinics/{clinic}/server/check', [ClinicController::class, 'checkServer'])->name('clinics.server.check')->middleware('can:clinics.manage');
         Route::post('/clinics/{clinic}/toggle', [ClinicController::class, 'toggle'])->name('clinics.toggle')->middleware('can:clinics.manage');
         Route::post('/clinics/{clinic}/admins/{user}/reset-password', [ClinicController::class, 'resetAdminPassword'])->name('clinics.admins.reset')->middleware('can:clinics.manage');
 

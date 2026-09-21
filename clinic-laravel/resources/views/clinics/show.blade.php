@@ -22,6 +22,21 @@
     <div class="stat"><span class="stat-n">{{ $stats['appointments'] }}</span><span class="stat-l">موعد</span></div>
     <div class="stat"><span class="stat-n" style="font-size:1.1rem">{{ $stats['last_activity'] ? \Illuminate\Support\Carbon::parse($stats['last_activity'])->format('Y/m/d H:i') : '—' }}</span><span class="stat-l">آخر نشاط</span></div>
 </div>
+@php $srvBadge = ['online' => ['s-confirmed', 'متصل'], 'offline' => ['s-cancelled', 'غير متصل'], 'error' => ['s-cancelled', 'خطأ']]; @endphp
+<div class="card">
+    <h2>سيرفر التابلت</h2>
+    @if($clinic->server_url)
+        <p><span dir="ltr" class="ltr-cell">{{ $clinic->server_url }}</span>
+            @if($clinic->server_status) <span class="badge {{ $srvBadge[$clinic->server_status][0] }}">{{ $srvBadge[$clinic->server_status][1] }}</span> @endif</p>
+        @if($clinic->server_checked_at)
+            <p class="muted small">{{ $clinic->server_message }} — آخر فحص {{ $clinic->server_checked_at->format('Y/m/d H:i') }}@if($clinic->server_latency_ms) ({{ $clinic->server_latency_ms }} م.ث)@endif
+                @if($clinic->server_online_at && $clinic->server_status !== 'online') — آخر مرة كان متصلاً: {{ $clinic->server_online_at->format('Y/m/d H:i') }}@endif</p>
+        @else <p class="muted small">لم يُفحص بعد.</p> @endif
+        <form class="inline" method="post" action="{{ route('clinics.server.check', $clinic) }}">@csrf<button class="btn btn-sm">فحص الاتصال الآن</button></form>
+    @else
+        <p class="muted">لم يُسجَّل عنوان سيرفر. أضفه من «تعديل البيانات» ليتمكن الموقع من فحص اتصال تابلت العيادة.</p>
+    @endif
+</div>
 @if($clinic->notes)<div class="card"><h2>ملاحظات داخلية</h2><p class="prose">{{ $clinic->notes }}</p></div>@endif
 <div class="card table-wrap"><table class="table">
     <thead><tr><th>الموظف</th><th>البريد</th><th>الدور</th><th>آخر دخول</th><th>الحالة</th><th></th></tr></thead>

@@ -11,6 +11,11 @@
         <x-field name="address" label="العنوان" :value="$clinic->address" class="span-2" />
         <x-field name="notes" label="ملاحظات داخلية (لا تظهر للعيادة)" type="textarea" :value="$clinic->notes" class="span-3" />
     </div>
+    <h2 class="sec">سيرفر التابلت</h2>
+    <p class="muted small">كل عيادة تعمل على سيرفرها الخاص داخل تابلت العيادة. اكتب عنوانه العام (مثل <span dir="ltr">https://azoclinic.duckdns.org:8443</span>) ليفحص الموقع اتصاله. اتركه فارغاً إن لم يكن متاحاً على الإنترنت.</p>
+    <div class="form-grid">
+        <x-field name="server_url" label="عنوان السيرفر" :value="$clinic->server_url" dir="ltr" placeholder="https://" class="span-3" />
+    </div>
     @unless($clinic->exists)
         <h2 class="sec">مدير العيادة</h2>
         <p class="muted small">يدير مستخدمي عيادته وإعداداتها. تُنشأ له كلمة مرور مؤقتة يغيّرها عند أول دخول.</p>

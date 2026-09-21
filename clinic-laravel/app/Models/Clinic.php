@@ -12,7 +12,7 @@ class Clinic extends Model
 
     protected function casts(): array
     {
-        return ['is_active' => 'boolean', 'deactivated_at' => 'datetime'];
+        return ['is_active' => 'boolean', 'deactivated_at' => 'datetime', 'server_checked_at' => 'datetime', 'server_online_at' => 'datetime'];
     }
 
     public function users(): HasMany { return $this->hasMany(User::class); }
