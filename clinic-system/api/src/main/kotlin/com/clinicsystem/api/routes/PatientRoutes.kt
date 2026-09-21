@@ -1,5 +1,6 @@
 package com.clinicsystem.api.routes
 
+import com.clinicsystem.api.plugins.clientAddress
 import com.clinicsystem.api.dto.CreatePatientRequest
 import com.clinicsystem.api.dto.PatientResponse
 import com.clinicsystem.api.dto.ShareCaseRequest
@@ -170,7 +171,7 @@ private suspend fun ApplicationCall.findPatientInClinic(patients: PatientService
 private fun ApplicationCall.clinicId(): String =
     parameters["clinicId"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing clinic id")
 
-private fun ApplicationCall.remoteAddress(): String = request.local.remoteHost
+private fun ApplicationCall.remoteAddress(): String = clientAddress()
 
 private fun Patient.toResponse() = PatientResponse(
     id = id,

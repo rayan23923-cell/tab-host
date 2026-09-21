@@ -13,6 +13,8 @@ fun Application.configureRateLimiting(limitPerMinute: Int) {
     install(RateLimit) {
         register(AUTH_RATE_LIMIT) {
             rateLimiter(limit = limitPerMinute, refillPeriod = 1.minutes)
+            // Per real caller, not per connection peer: behind the public proxy the peer is always the proxy.
+            requestKey { call -> call.clientAddress() }
         }
     }
 }

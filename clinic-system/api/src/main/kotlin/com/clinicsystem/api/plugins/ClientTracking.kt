@@ -8,6 +8,6 @@ import io.ktor.server.application.call
 /** Feeds [ConnectedClientsTracker] from every request this server handles. */
 fun Application.configureConnectedClientsTracking() {
     intercept(ApplicationCallPipeline.Monitoring) {
-        ConnectedClientsTracker.recordSeen(call.request.local.remoteHost)
+        ConnectedClientsTracker.recordSeen(call.clientAddress())
     }
 }
