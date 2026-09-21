@@ -1,0 +1,55 @@
+# Clinic system: nginx + PHP-FPM + MySQL.
+# Reached through the existing Caddy (network `headscale_default`) at https://<domain>/clinic .
+services:
+  db:
+    image: mysql:8.0
+    container_name: clinic-db
+    restart: unless-stopped
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --default-time-zone=+03:00
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE}
+      MYSQL_USER: ${DB_USERNAME}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - clinic_db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    networks: [default]
+
+  app:
+    build:
+      context: .
+      target: app
+    image: clinic-app:latest
+    container_name: clinic-app
+    restart: unless-stopped
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - clinic_storage:/var/www/html/storage
+    networks: [default]
+
+  web:
+    build:
+      context: .
+      target: web
+    image: clinic-web:latest
+    container_name: clinic-web
+    restart: unless-stopped
+    depends_on: [app]
+    networks: [default, edge]
+
+volumes:
+  clinic_db:
+  clinic_storage:
+
+networks:
+  edge:
+    external: true
+    name: headscale_default
