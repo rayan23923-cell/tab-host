@@ -78,6 +78,41 @@ class LoopbackCamera {
   static Future<LoopbackCamera> start() async => LoopbackCamera(await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0));
 }
 
+/// Fake camera on loopback for the general command port: answers LED get/set like the real
+/// hardware ([CommandPacket.led]), with mutable state a test can also poke directly to simulate
+/// something other than this tab changing the light — the camera's own physical button, or
+/// another device/app on the same clinic Wi-Fi camera.
+class LoopbackLed {
+  LoopbackLed(this.socket) {
+    socket.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      final dg = socket.receive();
+      if (dg == null) return;
+      final cmd = CommandPacket.parseReply(dg.data);
+      if (cmd == null || cmd.cmd != CommandPacket.led || dg.data.length < 15) return;
+      final channel = dg.data[12] & 0x0F;
+      final isSet = dg.data[12] & 0x10 != 0;
+      if (isSet) {
+        on = dg.data[13] != 0;
+        level = dg.data[14];
+      }
+      final reply = CommandPacket.build(CommandPacket.led, counter: cmd.counter, payload: [channel, on ? 1 : 0, level]);
+      socket.send(reply, dg.address, dg.port);
+    });
+  }
+
+  final RawDatagramSocket socket;
+  bool on = true;
+  int level = 50;
+
+  static Future<LoopbackLed> start({bool on = true, int level = 50}) async {
+    final camera = LoopbackLed(await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0));
+    camera.on = on;
+    camera.level = level;
+    return camera;
+  }
+}
+
 Widget _app({
   required FakePatients patients,
   required bool canModify,
@@ -86,6 +121,7 @@ Widget _app({
   required CameraButtonWatcher button,
   required Directory temp,
   CameraZoomController? zoom,
+  CameraControl? control,
 }) {
   return MultiProvider(
     providers: [
@@ -99,7 +135,7 @@ Widget _app({
           patientId: 'patient-42',
           active: active,
           client: client,
-          control: CameraControl(cameraIp: '127.0.0.1', port: 1, attempts: 1, timeout: const Duration(milliseconds: 30)),
+          control: control ?? CameraControl(cameraIp: '127.0.0.1', port: 1, attempts: 1, timeout: const Duration(milliseconds: 30)),
           button: button,
           zoom: zoom,
           tempDirectory: () async => temp,
@@ -384,6 +420,83 @@ void main() {
         seen.add(turns());
       }
       expect(seen, [0, 1, 2, 3, 0]);
+
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('the light slider follows a change made outside this tab', (tester) async {
+    await tester.runAsync(() async {
+      final camera = await LoopbackCamera.start();
+      final led = await LoopbackLed.start(on: true, level: 50);
+      final client = CameraClient(cameraIp: '127.0.0.1', commandPort: camera.socket.port, announceIpv4: const [0, 0, 0, 0]);
+      final control = CameraControl(cameraIp: '127.0.0.1', port: led.socket.port, attempts: 1, timeout: const Duration(milliseconds: 200));
+      addTearDown(camera.socket.close);
+      addTearDown(led.socket.close);
+
+      await tester.pumpWidget(_app(
+        patients: FakePatients(),
+        canModify: true,
+        active: true,
+        client: client,
+        button: CameraButtonWatcher(port: 47640),
+        temp: temp,
+        control: control,
+      ));
+      await _waitForLive(tester);
+
+      expect(await _waitFor(tester, () => tester.widget<Slider>(find.byType(Slider)).value == 50),
+          isTrue, reason: 'reads the real level on connect');
+
+      // Something other than this tab changes the light — the camera's own physical button, or
+      // another device/app pointed at the same clinic Wi-Fi camera — without this tab's slider
+      // or light button ever being touched.
+      led.on = true;
+      led.level = 80;
+
+      expect(
+        await _waitFor(tester, () => tester.widget<Slider>(find.byType(Slider)).value == 80, timeout: const Duration(seconds: 8)),
+        isTrue,
+        reason: 'the periodic poll should pick up the externally-changed level',
+      );
+      expect(find.text('80%'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('the poll never overwrites a drag in progress', (tester) async {
+    await tester.runAsync(() async {
+      final camera = await LoopbackCamera.start();
+      final led = await LoopbackLed.start(on: true, level: 50);
+      final client = CameraClient(cameraIp: '127.0.0.1', commandPort: camera.socket.port, announceIpv4: const [0, 0, 0, 0]);
+      final control = CameraControl(cameraIp: '127.0.0.1', port: led.socket.port, attempts: 1, timeout: const Duration(milliseconds: 200));
+      addTearDown(camera.socket.close);
+      addTearDown(led.socket.close);
+
+      await tester.pumpWidget(_app(
+        patients: FakePatients(),
+        canModify: true,
+        active: true,
+        client: client,
+        button: CameraButtonWatcher(port: 47641),
+        temp: temp,
+        control: control,
+      ));
+      await _waitForLive(tester);
+      expect(await _waitFor(tester, () => tester.widget<Slider>(find.byType(Slider)).value == 50), isTrue);
+
+      // The camera reporting a different level mid-drag must not yank the thumb out from under
+      // the doctor's finger.
+      led.level = 10;
+      await tester.drag(find.byType(Slider), const Offset(40, 0));
+      await tester.pump();
+      final duringDrag = tester.widget<Slider>(find.byType(Slider)).value;
+      await Future<void>.delayed(const Duration(seconds: 4));
+      await tester.pump();
+      // closeTo, not equals: dragging to an exact pixel offset is itself subject to floating-point
+      // noise, unrelated to the poll-vs-drag guard this test is actually checking.
+      expect(tester.widget<Slider>(find.byType(Slider)).value, closeTo(duringDrag, 0.01), reason: 'poll must not fire while dragging');
 
       await tester.pumpWidget(const SizedBox());
     });

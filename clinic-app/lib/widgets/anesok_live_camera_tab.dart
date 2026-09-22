@@ -77,6 +77,7 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   StreamSubscription<CameraKeyEvent>? _keySub;
   StreamSubscription<CameraStatus>? _statusSub;
   Timer? _fpsTimer;
+  Timer? _ledPollTimer;
 
   Uint8List? _frame;
   CameraState _state = CameraState.idle;
@@ -87,6 +88,7 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   LedState? _led;
   double _sliderLevel = 100;
   bool _ledBusy = false;
+  bool _sliderDragging = false;
 
   bool _mirror = false;
   int _quarterTurns = 0; // 0..3, clockwise 90 degrees each
@@ -109,7 +111,12 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
       if (!mounted) return;
       final becameLive = s == CameraState.streaming && _state != CameraState.streaming;
       setState(() => _state = s);
-      if (becameLive) unawaited(_loadLed());
+      if (becameLive) {
+        unawaited(_loadLed());
+        _startLedPolling();
+      } else if (s != CameraState.streaming) {
+        _ledPollTimer?.cancel();
+      }
     });
     _buttonSub = _button.presses.listen((_) {
       if (widget.active && _state == CameraState.streaming) unawaited(_capture());
@@ -159,6 +166,7 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   @override
   void dispose() {
     _fpsTimer?.cancel();
+    _ledPollTimer?.cancel();
     unawaited(_frameSub?.cancel());
     unawaited(_stateSub?.cancel());
     unawaited(_buttonSub?.cancel());
@@ -180,10 +188,16 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
 
   // ── Light ───────────────────────────────────────────────────────────────
 
+  /// Re-reads the camera's own light state so this tab's slider tracks it even when something
+  /// else changed it — the camera's physical button, or another device/app talking to the same
+  /// camera (a shared clinic Wi-Fi camera is not exclusive to this tab). [_startLedPolling] calls
+  /// this every few seconds while live for exactly that reason; a one-shot read on connect would
+  /// only ever show whatever the light happened to be at the moment this doctor opened the tab.
   Future<void> _loadLed() async {
+    if (_ledBusy || _sliderDragging) return; // never clobber a write in flight or a live drag
     try {
       final led = await _control.readLed();
-      if (mounted) {
+      if (mounted && !_ledBusy && !_sliderDragging) {
         setState(() {
           _led = led;
           _sliderLevel = led.level.toDouble();
@@ -192,6 +206,16 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
     } on CameraTimeout {
       // Light controls stay disabled until the camera answers.
     }
+  }
+
+  /// Polls [_loadLed] periodically while the stream is live. The camera has no push notification
+  /// for "the light changed", so this is the only way to notice a change that did not come from
+  /// this tab's own slider/button.
+  void _startLedPolling() {
+    _ledPollTimer?.cancel();
+    _ledPollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (_state == CameraState.streaming) unawaited(_loadLed());
+    });
   }
 
   Future<void> _applyLed({required bool on, required int level}) async {
@@ -471,8 +495,12 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
                       max: 100,
                       divisions: 20,
                       label: '${_sliderLevel.round()}%',
+                      onChangeStart: led == null || _ledBusy ? null : (_) => setState(() => _sliderDragging = true),
                       onChanged: led == null || _ledBusy ? null : (v) => setState(() => _sliderLevel = v),
-                      onChangeEnd: (v) => _applyLed(on: v > 0, level: v.round()),
+                      onChangeEnd: (v) {
+                        setState(() => _sliderDragging = false);
+                        unawaited(_applyLed(on: v > 0, level: v.round()));
+                      },
                     ),
                   ),
                   SizedBox(width: 44, child: Text(led == null ? '—' : (led.on ? '${led.level}%' : 'off'), textAlign: TextAlign.end)),
