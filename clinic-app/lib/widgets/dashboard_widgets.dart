@@ -205,11 +205,16 @@ class DashboardActionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // A plain, solid card — same treatment as the metric cards above it, no hover-driven color
-    // or shadow change. This used to track hover via MouseRegion, but touch input on a
-    // touchscreen-only device doesn't reliably fire onExit, so a tapped tile could get stuck
-    // showing its translucent "hovered" glow. InkWell's splash/highlight is tied to the actual
-    // touch down/up instead, so it can't get stuck like that.
+    // Same card language as DashboardMetricCard above (white background, this radius/shadow,
+    // an icon roundel followed by left-aligned text) so the grid below reads as one continuation
+    // of the metrics row instead of a visually separate widget. This used to center everything
+    // with a bigger centered icon; that made the two sections look unrelated even though they
+    // sit on the same screen a few pixels apart.
+    //
+    // Hover state was deliberately never added here — this is a touchscreen-only device, and a
+    // MouseRegion-driven hover glow doesn't reliably fire onExit on touch, so a tapped tile could
+    // get stuck showing it. InkWell's splash/highlight is tied to the actual touch down/up and
+    // can't get stuck like that.
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -218,6 +223,7 @@ class DashboardActionTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(DashTheme.cardRadius),
           shadowColor: Colors.transparent,
           child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(DashTheme.cardRadius),
               boxShadow: DashTheme.cardShadow(),
@@ -226,20 +232,21 @@ class DashboardActionTile extends StatelessWidget {
               onTap: onTap,
               borderRadius: BorderRadius.circular(DashTheme.cardRadius),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(color: color.withOpacity(0.12), shape: BoxShape.circle),
-                    child: Icon(icon, color: color, size: 24),
+                    child: Icon(icon, color: color, size: 18),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   Text(
                     title,
-                    textAlign: TextAlign.center,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: DashTheme.textDark),
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: DashTheme.textDark, height: 1.15),
                   ),
                 ],
               ),

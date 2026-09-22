@@ -831,15 +831,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildActionGrid(BuildContext context, List<Map<String, dynamic>> actions) {
+    // Fixed 3 columns — the same column count as the metrics row above (today's patients / queue /
+    // revenue) — so this grid reads as that row continuing downward instead of a differently-tiled
+    // widget. childAspectRatio is tuned for the tile's actual content now (a small icon roundel
+    // plus up to two lines of a short label), not left over from the old bigger centered-icon tile.
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: 4),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 180,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
         crossAxisSpacing: 10,
         mainAxisSpacing: 10,
-        childAspectRatio: 1.0,
+        childAspectRatio: 0.92,
       ),
       itemCount: actions.length,
       itemBuilder: (context, index) {
