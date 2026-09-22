@@ -8,8 +8,10 @@ import 'package:azo_clinic/providers/permission_provider.dart';
 import 'package:azo_clinic/services/anesok_camera/button_watcher.dart';
 import 'package:azo_clinic/services/anesok_camera/camera_client.dart';
 import 'package:azo_clinic/services/anesok_camera/camera_control.dart';
+import 'package:azo_clinic/services/anesok_camera/camera_defaults.dart';
 import 'package:azo_clinic/services/anesok_camera/hex.dart';
 import 'package:azo_clinic/services/anesok_camera/wire.dart';
+import 'package:azo_clinic/services/wifi_switch_service.dart';
 import 'package:azo_clinic/widgets/anesok_live_camera_tab.dart';
 import 'package:azo_clinic/widgets/anesok_live_frame_view.dart';
 import 'package:azo_clinic/widgets/anesok_zoomable_frame.dart';
@@ -33,6 +35,33 @@ class FakePermissions extends ChangeNotifier implements PermissionProvider {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Records what the tab asked for instead of touching a real platform channel (there is none
+/// under `flutter test`) — the fixed [joinResult]/[leaveResult] let a test choose which of the
+/// three real outcomes ([WifiSwitchOutcome.applied]/`.openedPanel`/`.failed`) to simulate.
+class FakeWifiSwitch implements WifiSwitchService {
+  FakeWifiSwitch({this.joinResult = WifiSwitchOutcome.applied, this.leaveResult = WifiSwitchOutcome.applied});
+
+  WifiSwitchOutcome joinResult;
+  WifiSwitchOutcome leaveResult;
+  final joinedSsids = <String>[];
+  final leftSsids = <String>[];
+
+  @override
+  Future<WifiSwitchOutcome> joinOpenNetwork(String ssid) async {
+    joinedSsids.add(ssid);
+    return joinResult;
+  }
+
+  @override
+  Future<WifiSwitchOutcome> leaveOpenNetwork(String ssid) async {
+    leftSsids.add(ssid);
+    return leaveResult;
+  }
+
+  @override
+  bool get switchesSilently => true;
 }
 
 class FakePatients extends ChangeNotifier implements PatientProvider {
@@ -122,6 +151,7 @@ Widget _app({
   required Directory temp,
   CameraZoomController? zoom,
   CameraControl? control,
+  WifiSwitchService? wifiSwitch,
 }) {
   return MultiProvider(
     providers: [
@@ -139,6 +169,7 @@ Widget _app({
           button: button,
           zoom: zoom,
           tempDirectory: () async => temp,
+          wifiSwitch: wifiSwitch,
         ),
       ),
     ),
@@ -497,6 +528,67 @@ void main() {
       // closeTo, not equals: dragging to an exact pixel offset is itself subject to floating-point
       // noise, unrelated to the poll-vs-drag guard this test is actually checking.
       expect(tester.widget<Slider>(find.byType(Slider)).value, closeTo(duringDrag, 0.01), reason: 'poll must not fire while dragging');
+
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('the Wi-Fi buttons ask for the camera SSID prefix and show what actually happened', (tester) async {
+    await tester.runAsync(() async {
+      final camera = await LoopbackCamera.start();
+      final client = CameraClient(cameraIp: '127.0.0.1', commandPort: camera.socket.port, announceIpv4: const [0, 0, 0, 0]);
+      addTearDown(camera.socket.close);
+
+      // iOS-shaped result: the switch actually applied, no picker involved.
+      final wifi = FakeWifiSwitch(joinResult: WifiSwitchOutcome.applied, leaveResult: WifiSwitchOutcome.applied);
+      await tester.pumpWidget(_app(
+        patients: FakePatients(),
+        canModify: true,
+        active: true,
+        client: client,
+        button: CameraButtonWatcher(port: 47642),
+        temp: temp,
+        wifiSwitch: wifi,
+      ));
+      await _waitForLive(tester);
+
+      await tester.tap(find.text('camera_join_wifi'));
+      await tester.pump();
+      expect(wifi.joinedSsids, [CameraDefaults.ssidPrefix]);
+      expect(find.text('camera_wifi_joined'), findsOneWidget);
+
+      await tester.tap(find.text('camera_leave_wifi'));
+      await tester.pump();
+      expect(wifi.leftSsids, [CameraDefaults.ssidPrefix]);
+      expect(find.text('camera_wifi_left'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('Android-shaped outcome: the button says a panel was opened, not that it switched', (tester) async {
+    await tester.runAsync(() async {
+      final camera = await LoopbackCamera.start();
+      final client = CameraClient(cameraIp: '127.0.0.1', commandPort: camera.socket.port, announceIpv4: const [0, 0, 0, 0]);
+      addTearDown(camera.socket.close);
+
+      final wifi = FakeWifiSwitch(joinResult: WifiSwitchOutcome.openedPanel);
+      await tester.pumpWidget(_app(
+        patients: FakePatients(),
+        canModify: true,
+        active: true,
+        client: client,
+        button: CameraButtonWatcher(port: 47643),
+        temp: temp,
+        wifiSwitch: wifi,
+      ));
+      await _waitForLive(tester);
+
+      await tester.tap(find.text('camera_join_wifi'));
+      await tester.pump();
+      // Never claims the switch happened when all it actually did was open the system panel.
+      expect(find.text('camera_wifi_joined'), findsNothing);
+      expect(find.text('camera_wifi_panel_opened'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
     });

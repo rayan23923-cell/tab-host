@@ -8,4 +8,9 @@ class CameraDefaults {
   /// the source port of video datagrams.
   static const generalCommandPort = 10005;
   static const videoCommandPort = 10006;
+
+  /// Common prefix of every unit's SSID — the suffix (e.g. "-12e5") is per physical camera, derived
+  /// from its own MAC/serial, so this is the only part safe to hardcode. Used to join the camera's
+  /// network without knowing which exact unit a given clinic has (see WifiSwitchService).
+  static const ssidPrefix = 'ANESOK-401';
 }

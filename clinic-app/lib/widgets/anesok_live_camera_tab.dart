@@ -14,7 +14,9 @@ import '../providers/permission_provider.dart';
 import '../services/anesok_camera/button_watcher.dart';
 import '../services/anesok_camera/camera_client.dart';
 import '../services/anesok_camera/camera_control.dart';
+import '../services/anesok_camera/camera_defaults.dart';
 import '../services/anesok_camera/wire.dart';
+import '../services/wifi_switch_service.dart';
 import 'anesok_battery_chip.dart';
 import 'anesok_live_frame_view.dart';
 import 'anesok_zoomable_frame.dart';
@@ -46,6 +48,7 @@ class AnesokLiveCameraTab extends StatefulWidget {
     @visibleForTesting this.button,
     @visibleForTesting this.zoom,
     @visibleForTesting this.tempDirectory,
+    @visibleForTesting this.wifiSwitch,
   });
 
   final String patientId;
@@ -57,6 +60,7 @@ class AnesokLiveCameraTab extends StatefulWidget {
   final CameraButtonWatcher? button;
   final CameraZoomController? zoom;
   final Future<Directory> Function()? tempDirectory;
+  final WifiSwitchService? wifiSwitch;
 
   @override
   State<AnesokLiveCameraTab> createState() => _AnesokLiveCameraTabState();
@@ -69,6 +73,8 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   late final CameraControl _control = widget.control ?? CameraControl();
   late final CameraButtonWatcher _button = widget.button ?? CameraButtonWatcher();
   late final CameraZoomController _zoom = widget.zoom ?? CameraZoomController();
+  late final WifiSwitchService _wifiSwitch = widget.wifiSwitch ?? WifiSwitchService();
+  bool _wifiBusy = false;
   final _fullscreenRev = ValueNotifier<int>(0);
   bool _fullscreen = false;
   StreamSubscription<Uint8List>? _frameSub;
@@ -231,6 +237,40 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
     } finally {
       if (mounted) setState(() => _ledBusy = false);
     }
+  }
+
+  // ── Wi-Fi switch ────────────────────────────────────────────────────────
+
+  Future<void> _joinCameraWifi() async {
+    if (_wifiBusy) return;
+    setState(() => _wifiBusy = true);
+    try {
+      final outcome = await _wifiSwitch.joinOpenNetwork(CameraDefaults.ssidPrefix);
+      _toastForWifiOutcome(outcome, joining: true);
+    } finally {
+      if (mounted) setState(() => _wifiBusy = false);
+    }
+  }
+
+  Future<void> _leaveCameraWifi() async {
+    if (_wifiBusy) return;
+    setState(() => _wifiBusy = true);
+    try {
+      final outcome = await _wifiSwitch.leaveOpenNetwork(CameraDefaults.ssidPrefix);
+      _toastForWifiOutcome(outcome, joining: false);
+    } finally {
+      if (mounted) setState(() => _wifiBusy = false);
+    }
+  }
+
+  void _toastForWifiOutcome(WifiSwitchOutcome outcome, {required bool joining}) {
+    final l10n = context.read<L10nProvider>();
+    final key = switch (outcome) {
+      WifiSwitchOutcome.applied => joining ? 'camera_wifi_joined' : 'camera_wifi_left',
+      WifiSwitchOutcome.openedPanel => 'camera_wifi_panel_opened',
+      WifiSwitchOutcome.failed => 'camera_wifi_failed',
+    };
+    _toast(l10n.translate(key));
   }
 
   // ── Capture ─────────────────────────────────────────────────────────────
@@ -504,6 +544,21 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
                     ),
                   ),
                   SizedBox(width: 44, child: Text(led == null ? '—' : (led.on ? '${led.level}%' : 'off'), textAlign: TextAlign.end)),
+                ],
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton.icon(
+                    onPressed: _wifiBusy ? null : _joinCameraWifi,
+                    icon: const Icon(Icons.wifi, size: 18),
+                    label: Text(l10n.translate('camera_join_wifi'), style: const TextStyle(fontSize: 12)),
+                  ),
+                  TextButton.icon(
+                    onPressed: _wifiBusy ? null : _leaveCameraWifi,
+                    icon: const Icon(Icons.wifi_off, size: 18),
+                    label: Text(l10n.translate('camera_leave_wifi'), style: const TextStyle(fontSize: 12)),
+                  ),
                 ],
               ),
               Row(

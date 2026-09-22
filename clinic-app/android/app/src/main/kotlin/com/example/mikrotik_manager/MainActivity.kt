@@ -119,6 +119,34 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+
+        // Android has had no way for a regular (non device-owner) app to silently join or leave a
+        // specific Wi-Fi network since Android 10 — Google removed that for privacy reasons, and
+        // there is no workaround short of the user being the device's MDM owner, which a clinic
+        // tablet is not. The best available substitute is the system's own quick Wi-Fi picker
+        // (a bottom-sheet panel, not the full Settings app) so switching to the camera network and
+        // back at least never leaves this app's task. iOS does the real thing — see AppDelegate.swift.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.example.mikrotik_manager/wifi").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "joinOpenNetwork", "leaveNetwork" -> {
+                    try {
+                        val intent = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                            android.content.Intent(android.provider.Settings.Panel.ACTION_WIFI)
+                        } else {
+                            android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
+                        }
+                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(intent)
+                        result.success("opened_panel")
+                    } catch (e: Exception) {
+                        result.error("ERROR", e.message, null)
+                    }
+                }
+                else -> {
+                    result.notImplemented()
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
