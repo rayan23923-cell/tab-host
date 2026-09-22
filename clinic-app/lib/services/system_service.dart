@@ -13,6 +13,14 @@ class SystemService {
         // Fallback or log
         // print("Error opening settings: $e");
       }
+    } else if (Platform.isIOS) {
+      // Apple gives no deep link straight to Settings > General > Keyboard — `app-settings:` is
+      // the one officially documented scheme, and it only opens this app's own Settings page.
+      // The keyboard help dialog spells out the rest of the manual path from there.
+      final uri = Uri.parse('app-settings:');
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri);
+      }
     } else if (Platform.isWindows) {
       // Try specific keyboard settings first, then region
       final Uri keyboardUrl = Uri.parse('ms-settings:keyboard');
@@ -59,6 +67,18 @@ class SystemService {
       if (await canLaunchUrl(webUri)) {
         await launchUrl(webUri);
       }
+    }
+  }
+
+  /// Opens the App Store search results for [term] — used instead of a specific app id because,
+  /// unlike Gboard on Android, there is no single well-known handwriting keyboard for iOS worth
+  /// hardcoding: Apple's own Scribble needs an iPad and an Apple Pencil (does not exist on
+  /// iPhone), and Gboard's handwriting mode has never shipped on iOS at all, so whoever needs this
+  /// has to compare the third-party keyboard apps themselves.
+  Future<void> searchAppStore(String term) async {
+    final uri = Uri.parse('https://apps.apple.com/search?term=${Uri.encodeComponent(term)}');
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri);
     }
   }
 }

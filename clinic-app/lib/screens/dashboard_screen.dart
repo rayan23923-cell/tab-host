@@ -6,7 +6,6 @@ import '../models/patient.dart';
 import '../services/clinic_system_api_service.dart';
 import 'patient_details_screen.dart';
 import 'profile_screen.dart';
-import 'settings_dialog.dart';
 import '../widgets/shell_menu_scope.dart';
 import '../providers/l10n_provider.dart';
 import '../providers/patient_provider.dart';
@@ -29,7 +28,6 @@ import '../providers/todo_provider.dart';
 import '../providers/expense_provider.dart';
 import '../providers/log_provider.dart';
 import '../providers/update_provider.dart';
-import '../services/system_service.dart';
 import '../widgets/qr_scanner_dialog.dart';
 import '../providers/laboratory_provider.dart';
 
@@ -863,116 +861,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return {'title': title, 'icon': icon, 'color': color, 'onTap': onTap, 'badgeCount': badgeCount};
   }
 
-  void _showSettings(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => const LanguageSettingsDialog(),
-    );
-  }
-
-  void _showKeyboardOptions(BuildContext context) async {
-    const gboardPackage = 'com.google.android.inputmethod.latin';
-    final isGboardInstalled = await SystemService().isAppInstalled(gboardPackage);
-
-    if (!context.mounted) return;
-
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!isGboardInstalled && Theme.of(context).platform == TargetPlatform.android)
-              ListTile(
-                leading: const Icon(Icons.download, color: Colors.red),
-                title: const Text('Install Gboard', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
-                subtitle: const Text('Required for Handwriting'),
-                onTap: () {
-                   Navigator.pop(ctx);
-                   SystemService().openPlayStore(gboardPackage);
-                },
-              ),
-            ListTile(
-              leading: const Icon(Icons.settings),
-              title: const Text('Keyboard Settings'),
-              subtitle: const Text('Enable Gboard / Handwriting'),
-              onTap: () {
-                 Navigator.pop(ctx);
-                 SystemService().openKeyboardSettings();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.keyboard),
-              title: const Text('Switch Input Method'),
-              subtitle: const Text('Select active keyboard'),
-              onTap: () {
-                 Navigator.pop(ctx);
-                 SystemService().openInputMethodPicker();
-              },
-            ),
-             ListTile(
-              leading: const Icon(Icons.help_outline, color: Colors.blue),
-              title: const Text('Help: Handwriting Missing?'),
-              onTap: () {
-                 Navigator.pop(ctx);
-                 _showHandwritingHelp(context);
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showHandwritingHelp(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Troubleshooting Handwriting'),
-        content: const SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('If you cannot see the "Handwriting" option in Gboard/Settings:', style: TextStyle(fontWeight: FontWeight.bold)),
-              SizedBox(height: 12),
-              Text('1. Update Gboard: Ensure you have the latest version from the Play Store.'),
-              SizedBox(height: 8),
-              Text('2. Check Internet: Language packs need Wi-Fi to download initially.'),
-              SizedBox(height: 8),
-              Text('3. Select Specific Region:'),
-              Padding(
-                padding: EdgeInsets.only(left: 16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('• For English: Choose "English (US)".'),
-                    Text('• For Arabic: Choose "Arabic (Morocco)" or "Arabic (Egypt)".'),
-                    Text('  (Note: "Arabic (Morocco)" is confirmed to support handwriting on this device.)', style: TextStyle(fontStyle: FontStyle.italic, color: Colors.green)),
-                  ],
-                ),
-              ),
-              SizedBox(height: 8),
-              Text('Some "Go Edition" or generic Android versions may bar handwriting. Updating Gboard usually fixes this.'),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-          ElevatedButton(
-             onPressed: () {
-               Navigator.pop(ctx);
-               SystemService().openPlayStore('com.google.android.inputmethod.latin');
-             },
-             child: const Text('Check for Updates'),
-          ),
-        ],
-      ),
-    );
-  }
-
+  // Keyboard/handwriting help used to be duplicated here; the one actual entry point (Settings >
+  // Keyboard) lives in settings_screen.dart, which now also covers iOS honestly instead of
+  // silently no-opping there — see SettingsScreen._showKeyboardOptions/_showHandwritingHelp.
 
 
 }

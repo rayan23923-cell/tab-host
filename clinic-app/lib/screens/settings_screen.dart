@@ -402,8 +402,10 @@ class SettingsScreen extends StatelessWidget {
   }
 
   void _showKeyboardOptions(BuildContext context) async {
+    final l10n = context.read<L10nProvider>();
     const gboardPackage = 'com.google.android.inputmethod.latin';
-    final isGboardInstalled = await SystemService().isAppInstalled(gboardPackage);
+    // Only meaningful on Android — Gboard ships no handwriting mode on iOS at all (checked below).
+    final isGboardInstalled = Platform.isAndroid ? await SystemService().isAppInstalled(gboardPackage) : true;
 
     if (!context.mounted) return;
 
@@ -413,11 +415,11 @@ class SettingsScreen extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (!isGboardInstalled && Theme.of(context).platform == TargetPlatform.android)
+            if (Platform.isAndroid && !isGboardInstalled)
               ListTile(
                 leading: const Icon(Icons.download, color: Colors.red),
-                title: const Text('Install Gboard', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
-                subtitle: const Text('Required for Handwriting'),
+                title: Text(l10n.translate('keyboard_install_gboard'), style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                subtitle: Text(l10n.translate('keyboard_install_gboard_desc')),
                 onTap: () {
                    Navigator.pop(ctx);
                    SystemService().openPlayStore(gboardPackage);
@@ -425,8 +427,8 @@ class SettingsScreen extends StatelessWidget {
               ),
             ListTile(
               leading: const Icon(Icons.settings),
-              title: const Text('Keyboard Settings'),
-              subtitle: const Text('Enable Gboard / Handwriting'),
+              title: Text(l10n.translate('keyboard_settings')),
+              subtitle: Text(l10n.translate(Platform.isIOS ? 'keyboard_settings_desc_ios' : 'keyboard_settings_desc_android')),
               onTap: () {
                  Navigator.pop(ctx);
                  SystemService().openKeyboardSettings();
@@ -434,15 +436,85 @@ class SettingsScreen extends StatelessWidget {
             ),
             ListTile(
               leading: const Icon(Icons.keyboard),
-              title: const Text('Switch Input Method'),
-              subtitle: const Text('Select active keyboard'),
+              title: Text(l10n.translate('keyboard_switch_input')),
+              subtitle: Text(l10n.translate(Platform.isIOS ? 'keyboard_switch_input_desc_ios' : 'keyboard_switch_input_desc')),
+              // iOS has no external picker to open — switching keyboards mid-typing is done from
+              // the keyboard itself (the globe key), which the subtitle above already explains.
+              onTap: Platform.isIOS
+                  ? null
+                  : () {
+                      Navigator.pop(ctx);
+                      SystemService().openInputMethodPicker();
+                    },
+            ),
+             ListTile(
+              leading: const Icon(Icons.help_outline, color: Colors.blue),
+              title: Text(l10n.translate(Platform.isIOS ? 'keyboard_handwriting_help_ios' : 'keyboard_handwriting_help')),
               onTap: () {
                  Navigator.pop(ctx);
-                 SystemService().openInputMethodPicker();
+                 _showHandwritingHelp(context);
               },
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _showHandwritingHelp(BuildContext context) {
+    final l10n = context.read<L10nProvider>();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('keyboard_handwriting_dialog_title')),
+        content: SingleChildScrollView(
+          child: Platform.isIOS
+              ? Text(l10n.translate('keyboard_handwriting_ios_body'))
+              // Android body: this device's own confirmed working recipe (Gboard genuinely
+              // supports Arabic handwriting here), kept verbatim rather than generalized.
+              : const Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('If you cannot see the "Handwriting" option in Gboard/Settings:', style: TextStyle(fontWeight: FontWeight.bold)),
+                    SizedBox(height: 12),
+                    Text('1. Update Gboard: Ensure you have the latest version from the Play Store.'),
+                    SizedBox(height: 8),
+                    Text('2. Check Internet: Language packs need Wi-Fi to download initially.'),
+                    SizedBox(height: 8),
+                    Text('3. Select Specific Region:'),
+                    Padding(
+                      padding: EdgeInsets.only(left: 16.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('• For English: Choose "English (US)".'),
+                          Text('• For Arabic: Choose "Arabic (Morocco)" or "Arabic (Egypt)".'),
+                          Text('  (Note: "Arabic (Morocco)" is confirmed to support handwriting on this device.)', style: TextStyle(fontStyle: FontStyle.italic, color: Colors.green)),
+                        ],
+                      ),
+                    ),
+                    SizedBox(height: 8),
+                    Text('Some "Go Edition" or generic Android versions may bar handwriting. Updating Gboard usually fixes this.'),
+                  ],
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(l10n.translate('close')),
+          ),
+          ElevatedButton(
+             onPressed: () {
+               Navigator.pop(ctx);
+               if (Platform.isIOS) {
+                 SystemService().searchAppStore('handwriting keyboard');
+               } else {
+                 SystemService().openPlayStore('com.google.android.inputmethod.latin');
+               }
+             },
+             child: Text(l10n.translate(Platform.isIOS ? 'keyboard_search_app_store' : 'check_for_updates')),
+          ),
+        ],
       ),
     );
   }
