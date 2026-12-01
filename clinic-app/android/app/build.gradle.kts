@@ -23,6 +23,9 @@ android {
     packaging {
         resources.excludes.add("META-INF/INDEX.LIST")
         resources.excludes.add("META-INF/DEPENDENCIES")
+        // OSGi metadata that both jsch (pulled in by the bundled clinic server) and jspecify ship;
+        // Android never reads it, and two copies otherwise fail mergeDebugJavaResource.
+        resources.excludes.add("META-INF/versions/9/OSGI-INF/MANIFEST.MF")
     }
 
     defaultConfig {
