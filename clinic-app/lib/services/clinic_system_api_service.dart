@@ -1037,6 +1037,10 @@ class ClinicSystemApiService {
         'code': drugJson['code'],
         'strength': drugJson['strength'],
         'usageAr': drugJson['usageAr'],
+        'genericName': drugJson['genericName'],
+        'unitsPerPack': drugJson['unitsPerPack'] ?? 1,
+        'unitName': drugJson['unitName'],
+        'unitPrice': drugJson['unitPrice'],
       };
 
   Future<Map<String, dynamic>> createPharmacyDrug({required String clinicId, required Map<String, dynamic> drugJson}) {
@@ -1116,6 +1120,143 @@ class ClinicSystemApiService {
   }
 
   static Map<String, dynamic> pharmacyTransactionResponseToJson(Map<String, dynamic> response) => Map<String, dynamic>.from(response);
+
+  // --- Pharmacy stock (batches, receipts, sales, returns, movements) ---
+
+  Future<List<Map<String, dynamic>>> listPharmacyBatches(String clinicId, {String? drugId, bool includeEmpty = false}) {
+    return _authorized(() async {
+      final query = <String, String>{
+        if (drugId != null) 'drugId': drugId,
+        if (includeEmpty) 'includeEmpty': 'true',
+      };
+      final uri = _uri('/api/v1/clinics/$clinicId/pharmacy-batches').replace(queryParameters: query.isEmpty ? null : query);
+      final response = await http.get(uri, headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> listExpiringPharmacyBatches(String clinicId, {int days = 90}) {
+    return _authorized(() async {
+      final uri = _uri('/api/v1/clinics/$clinicId/pharmacy-batches/expiring').replace(queryParameters: {'days': '$days'});
+      final response = await http.get(uri, headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> updatePharmacyBatch({
+    required String clinicId,
+    required String batchId,
+    String? batchNumber,
+    String? expiryDate,
+    double? purchasePrice,
+  }) {
+    return _authorized(() async {
+      final response = await http.put(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-batches/$batchId'),
+        headers: _authHeaders,
+        body: jsonEncode({'batchNumber': batchNumber, 'expiryDate': expiryDate, 'purchasePrice': purchasePrice}),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  /// [type] is "adjust" (count correction) or "dispose" (expired / damaged).
+  Future<Map<String, dynamic>> adjustPharmacyBatch({
+    required String clinicId,
+    required String batchId,
+    required String type,
+    required int newQuantity,
+    required String reason,
+  }) {
+    return _authorized(() async {
+      final response = await http.post(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-batches/$batchId/adjust'),
+        headers: _authHeaders,
+        body: jsonEncode({'type': type, 'newQuantity': newQuantity, 'reason': reason}),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  /// Returns `PharmacyStockOperationResponse`: transaction, allocations, shortfalls, duplicate, drugs.
+  Future<Map<String, dynamic>> createPharmacyReceipt({required String clinicId, required Map<String, dynamic> body}) {
+    return _authorized(() async {
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/pharmacy-receipts'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> createPharmacySale({required String clinicId, required Map<String, dynamic> body}) {
+    return _authorized(() async {
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/pharmacy-sales'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> createPharmacyReturn({required String clinicId, required Map<String, dynamic> body}) {
+    return _authorized(() async {
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/pharmacy-returns'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> listPharmacyMovements(String clinicId, {String? drugId, int limit = 200}) {
+    return _authorized(() async {
+      final uri = _uri('/api/v1/clinics/$clinicId/pharmacy-movements')
+          .replace(queryParameters: {if (drugId != null) 'drugId': drugId, 'limit': '$limit'});
+      final response = await http.get(uri, headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  /// The drug a scanned barcode belongs to, or null if none does.
+  Future<Map<String, dynamic>?> lookupPharmacyBarcode({required String clinicId, required String barcode}) {
+    return _authorized(() async {
+      final response = await http.get(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-barcodes/${Uri.encodeComponent(barcode)}'),
+        headers: _authHeaders,
+      );
+      if (response.statusCode == 404) return null;
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<List<String>> listPharmacyDrugBarcodes({required String clinicId, required String drugId}) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/pharmacy-drugs/$drugId/barcodes'), headers: _authHeaders);
+      return (_decode(response) as List).cast<String>();
+    });
+  }
+
+  Future<List<String>> addPharmacyDrugBarcode({required String clinicId, required String drugId, required String barcode}) {
+    return _authorized(() async {
+      final response = await http.post(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-drugs/$drugId/barcodes'),
+        headers: _authHeaders,
+        body: jsonEncode({'barcode': barcode}),
+      );
+      return (_decode(response) as List).cast<String>();
+    });
+  }
+
+  Future<void> removePharmacyDrugBarcode({required String clinicId, required String drugId, required String barcode}) {
+    return _authorized(() async {
+      final response = await http.delete(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-drugs/$drugId/barcodes/${Uri.encodeComponent(barcode)}'),
+        headers: _authHeaders,
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) _decode(response);
+    });
+  }
+
+  Future<Map<String, dynamic>> pharmacySalesSummary({required String clinicId, String? from, String? to}) {
+    return _authorized(() async {
+      final uri = _uri('/api/v1/clinics/$clinicId/pharmacy-reports/summary')
+          .replace(queryParameters: {if (from != null) 'from': from, if (to != null) 'to': to});
+      final response = await http.get(uri, headers: _authHeaders);
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
 
   // --- Pharmacy suppliers ---
 

@@ -1,28 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
-import 'dart:convert';
-import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:barcode_widget/barcode_widget.dart';
-import 'package:mobile_scanner/mobile_scanner.dart' as scanner;
 import 'package:intl/intl.dart';
-import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart' as esc_pos;
 import 'dart:io';
-import 'package:image_picker/image_picker.dart';
 import 'package:camera/camera.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:image/image.dart' as imglib;
 import 'package:flutter/foundation.dart';
 
 import '../providers/pharmacy_provider.dart';
-import '../providers/gudea_provider.dart';
-import 'pharmacy/gudea_webview.dart';
+import 'pharmacy/drug_detail_screen.dart';
+import 'pharmacy/drug_form_sheet.dart';
+import 'pharmacy/drug_picker.dart';
+import 'pharmacy/pharmacy_home_tab.dart';
+import 'pharmacy/pharmacy_reports_tab.dart';
+import 'pharmacy/pharmacy_scanner.dart';
+import 'pharmacy/pharmacy_settings_screen.dart';
+import 'pharmacy/ph_strings.dart';
+import 'pharmacy/receiving_tab.dart';
+import '../services/pharmacy_scan_parser.dart';
 import '../providers/permission_provider.dart';
 import '../providers/l10n_provider.dart';
-import '../providers/printer_provider.dart';
-import '../providers/clinic_provider.dart';
-import '../providers/prescription_history_provider.dart';
 import '../models/pharmacy_drug.dart';
 import '../models/pharmacy_supplier.dart';
 import '../models/pharmacy_transaction.dart';
@@ -30,16 +28,9 @@ import '../models/prescription.dart';
 import '../models/cost.dart';
 import '../services/clinic_system_api_service.dart';
 import '../providers/cost_provider.dart';
-import '../services/ocr_service.dart';
-import '../services/printer_service.dart';
 import 'package:pdf/pdf.dart';
-import 'image_markup_screen.dart';
-import 'package:pdf/widgets.dart' as pw;
-import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
-import 'package:http/http.dart' as http;
 import 'printer_screen.dart';
-import '../data/pharmacy_data.dart';
 import '../utils/pdf_utils.dart';
 import '../widgets/health_beauty_loading.dart';
 
@@ -72,19 +63,18 @@ class PharmacyScreen extends StatefulWidget {
 }
 
 class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStateMixin {
-  late TabController _tabController;
-  final OcrService _ocrService = OcrService();
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 10, vsync: this);
-  }
+  TabController? _tabController;
+  List<String> _tabIds = const [];
 
   @override
   void dispose() {
-    _tabController.dispose();
+    _tabController?.dispose();
     super.dispose();
+  }
+
+  void _goTo(String id) {
+    final i = _tabIds.indexOf(id);
+    if (i != -1) _tabController?.animateTo(i);
   }
 
   @override
@@ -93,33 +83,36 @@ class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStat
     final l10n = context.watch<L10nProvider>();
     final pharmacy = context.watch<PharmacyProvider>();
 
-    if (pharmacy.isLoading) {
+    if (pharmacy.isLoading && pharmacy.drugs.isEmpty) {
       return const HealthBeautyLoading();
     }
-    
-    // Define all tabs and their corresponding permissions
-    final allTabs = [
-      {'title': l10n.translate('inventory'), 'icon': Icons.inventory, 'perm': 'pharmacy_tabs_inventory', 'widget': const InventoryTab()},
-      {'title': l10n.translate('sales_pos'), 'icon': Icons.point_of_sale, 'perm': 'pharmacy_tabs_sales', 'widget': const SalesTab()},
-      {'title': l10n.translate('ph_smart_add'), 'icon': Icons.auto_awesome, 'perm': 'pharmacy_tabs_smart_add', 'widget': const SmartAddTab()},
-      {'title': l10n.translate('drug_cats'), 'icon': Icons.category, 'perm': 'pharmacy_tabs_drug_cats', 'widget': const DrugCategoryManagementTab()},
-      {'title': l10n.translate('form_cats'), 'icon': Icons.medication, 'perm': 'pharmacy_tabs_form_cats', 'widget': const FormCategoryManagementTab()},
-      {'title': l10n.translate('boxes'), 'icon': Icons.inbox, 'perm': 'pharmacy_tabs_boxes', 'widget': const BoxManagementTab()},
-      {'title': l10n.translate('pending'), 'icon': Icons.pending_actions, 'perm': 'pharmacy_tabs_pending', 'widget': PendingRequestsTab(tabController: _tabController)},
-      {'title': l10n.translate('alerts'), 'icon': Icons.notifications_active, 'perm': 'pharmacy_tabs_alerts', 'widget': const AlertsTab()},
-      {'title': l10n.translate('history'), 'icon': Icons.history, 'perm': 'pharmacy_tabs_history', 'widget': const HistoryTab()},
-      {'title': l10n.translate('suppliers'), 'icon': Icons.business, 'perm': 'pharmacy_tabs_suppliers', 'widget': const SupplierManagementTab()},
-      {'title': l10n.translate('ph_gudea_portal'), 'icon': Icons.health_and_safety, 'perm': 'pharmacy_tabs_gudea', 'widget': const GudeaTab()},
-      {'title': l10n.translate('label_studio'), 'icon': Icons.label, 'perm': 'pharmacy_tabs_label', 'widget': const LabelStudioTab()},
+
+    bool any(List<String> perms) => perms.any(permissions.canAccess);
+
+    // Five tabs. The old per-list tabs (categories, forms, boxes, suppliers, labels) live under
+    // the settings button; pending prescriptions open from the sales tab; alerts are on Home.
+    final allTabs = <({String id, String title, IconData icon, bool allowed, Widget widget})>[
+      (
+        id: 'home',
+        title: ph(context, 'tab_home'),
+        icon: Icons.space_dashboard,
+        allowed: any(['pharmacy_tabs_alerts', 'pharmacy_tabs_inventory']),
+        widget: PharmacyHomeTab(onOpenSales: () => _goTo('sales')),
+      ),
+      (id: 'sales', title: ph(context, 'tab_sales'), icon: Icons.point_of_sale, allowed: any(['pharmacy_tabs_sales', 'pharmacy_tabs_pending']), widget: const SalesTab()),
+      (id: 'inventory', title: ph(context, 'tab_inventory'), icon: Icons.inventory_2, allowed: any(['pharmacy_tabs_inventory']), widget: const InventoryTab()),
+      (
+        id: 'receiving',
+        title: ph(context, 'tab_receiving'),
+        icon: Icons.local_shipping,
+        allowed: permissions.canModifyData && any(['pharmacy_tabs_smart_add', 'pharmacy_tabs_inventory']),
+        widget: const ReceivingTab(),
+      ),
+      (id: 'reports', title: ph(context, 'tab_reports'), icon: Icons.bar_chart, allowed: any(['pharmacy_tabs_history']), widget: const PharmacyReportsTab()),
     ];
 
-    // Filter available tabs
-    final availableTabs = allTabs.where((tab) {
-      if (!permissions.canAccess('pharmacy')) return false;
-      return permissions.canAccess(tab['perm'] as String);
-    }).toList();
+    final availableTabs = permissions.canAccess('pharmacy') ? allTabs.where((t) => t.allowed).toList() : <({String id, String title, IconData icon, bool allowed, Widget widget})>[];
 
-    // If no tabs available, show access denied
     if (availableTabs.isEmpty) {
       return Scaffold(
         appBar: AppBar(title: Text(l10n.translate('pharmacy_management'))),
@@ -127,45 +120,77 @@ class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStat
       );
     }
 
-    // Re-initialize controller if length changes
-    if (_tabController.length != availableTabs.length) {
-      _tabController.dispose();
-      _tabController = TabController(length: availableTabs.length, vsync: this);
-      _tabController.addListener(() {
-        if (mounted) setState(() {});
-      });
+    final ids = availableTabs.map((t) => t.id).toList();
+    if (_tabController == null || _tabController!.length != ids.length) {
+      _tabController?.dispose();
+      _tabController = TabController(length: ids.length, vsync: this);
     }
+    _tabIds = ids;
+
+    final hasSettings = any(['pharmacy_tabs_drug_cats', 'pharmacy_tabs_form_cats', 'pharmacy_tabs_boxes', 'pharmacy_tabs_suppliers', 'pharmacy_tabs_label']);
 
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight: 0, // Remove title area to increase space
+        toolbarHeight: 0,
         backgroundColor: Colors.teal.shade800,
         foregroundColor: Colors.white,
         elevation: 2,
-        bottom: TabBar(
-          controller: _tabController,
-          isScrollable: true,
-          indicatorColor: Colors.amberAccent,
-          indicatorWeight: 3,
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white70,
-          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-          unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.normal, fontSize: 12),
-          tabs: availableTabs.map((t) => Tab(
-            height: 45,
-            child: Row(
-              children: [
-                Icon(t['icon'] as IconData, size: 18),
-                const SizedBox(width: 8),
-                Text(t['title'] as String),
-              ],
-            ),
-          )).toList(),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(48),
+          child: Row(
+            children: [
+              Expanded(
+                child: TabBar(
+                  controller: _tabController,
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
+                  indicatorColor: Colors.amberAccent,
+                  indicatorWeight: 3,
+                  labelColor: Colors.white,
+                  unselectedLabelColor: Colors.white70,
+                  labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.normal, fontSize: 12),
+                  tabs: availableTabs
+                      .map((t) => Tab(
+                            height: 46,
+                            child: Row(children: [
+                              Icon(t.icon, size: 18),
+                              const SizedBox(width: 8),
+                              Text(t.title),
+                              if (t.id == 'sales' && pharmacy.pendingPrescriptions.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                CircleAvatar(
+                                  radius: 9,
+                                  backgroundColor: Colors.amberAccent,
+                                  child: Text('${pharmacy.pendingPrescriptions.length}', style: const TextStyle(fontSize: 10, color: Colors.black)),
+                                ),
+                              ],
+                            ]),
+                          ))
+                      .toList(),
+                ),
+              ),
+              if (pharmacy.pendingSyncCount > 0)
+                Tooltip(
+                  message: '${ph(context, 'pending_sync')}: ${pharmacy.pendingSyncCount}',
+                  child: IconButton(
+                    icon: Badge(label: Text('${pharmacy.pendingSyncCount}'), child: const Icon(Icons.cloud_upload, color: Colors.white)),
+                    onPressed: () => pharmacy.flushOutbox(),
+                  ),
+                ),
+              if (hasSettings)
+                IconButton(
+                  tooltip: ph(context, 'settings'),
+                  icon: const Icon(Icons.settings, color: Colors.white),
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PharmacySettingsScreen())),
+                ),
+            ],
+          ),
         ),
       ),
       body: TabBarView(
         controller: _tabController,
-        children: availableTabs.map((t) => t['widget'] as Widget).toList(),
+        children: availableTabs.map((t) => t.widget).toList(),
       ),
     );
   }
@@ -182,8 +207,9 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
   String _selectedDrugCategory = 'All';
   String _selectedFormCategory = 'All';
   String _searchQuery = '';
+  bool _inStockOnly = true;
   final TextEditingController _searchController = TextEditingController();
-  
+
   @override
   bool get wantKeepAlive => true;
 
@@ -199,35 +225,34 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
     final pharmacy = context.watch<PharmacyProvider>();
     final l10n = context.watch<L10nProvider>();
     final permissions = context.watch<PermissionProvider>();
-    
+
     // Filter drugs based on category and search query
     var filteredDrugs = pharmacy.drugs.where((d) {
       final matchesDrugCat = _selectedDrugCategory == 'All' || d.category == _selectedDrugCategory;
       final matchesFormCat = _selectedFormCategory == 'All' || d.formCategory == _selectedFormCategory;
-      final matchesSearch = d.name.toLowerCase().contains(_searchQuery.toLowerCase()) || 
-                            (d.code?.toLowerCase().contains(_searchQuery.toLowerCase()) ?? false) ||
-                            (d.strength?.toLowerCase().contains(_searchQuery.toLowerCase()) ?? false);
-      return matchesDrugCat && matchesFormCat && matchesSearch;
+      final matchesSearch = drugMatches(d, _searchQuery);
+      final matchesStock = !_inStockOnly || d.quantity > 0;
+      return matchesDrugCat && matchesFormCat && matchesSearch && matchesStock;
     }).toList();
 
     // Sort by box (master list order) then by name
     filteredDrugs.sort((a, b) {
       final boxA = a.box ?? '';
       final boxB = b.box ?? '';
-      
+
       if (boxA.isEmpty && boxB.isEmpty) return a.name.compareTo(b.name);
       if (boxA.isEmpty) return 1;
       if (boxB.isEmpty) return -1;
-      
+
       final indexA = pharmacy.boxes.indexOf(boxA);
       final indexB = pharmacy.boxes.indexOf(boxB);
-      
+
       if (indexA != -1 && indexB != -1) {
         if (indexA != indexB) return indexA.compareTo(indexB);
       } else {
         if (boxA != boxB) return boxA.compareTo(boxB);
       }
-      
+
       return a.name.compareTo(b.name);
     });
 
@@ -269,12 +294,13 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
                   (val) => setState(() => _selectedFormCategory = val!),
                   Colors.blue,
                 ),
-                if (permissions.canModifyData)
-                  IconButton(
-                    icon: const Icon(Icons.settings, size: 20, color: Colors.grey),
-                    onPressed: () => _manageCategories(context, pharmacy),
-                    tooltip: 'Manage Categories',
-                  ),
+                const VerticalDivider(width: 24, indent: 8, endIndent: 8),
+                FilterChip(
+                  label: Text(ph(context, 'in_stock_only'), style: const TextStyle(fontSize: 11)),
+                  selected: _inStockOnly,
+                  onSelected: (v) => setState(() => _inStockOnly = v),
+                  visualDensity: VisualDensity.compact,
+                ),
               ],
             ),
           ),
@@ -294,9 +320,9 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
                         });
                       },
                       decoration: InputDecoration(
-                        hintText: l10n.translate('ph_search_drugs_hint'),
+                        hintText: ph(context, 'search_drugs'),
                         prefixIcon: const Icon(Icons.search, color: Colors.grey),
-                        suffixIcon: _searchQuery.isNotEmpty 
+                        suffixIcon: _searchQuery.isNotEmpty
                           ? IconButton(
                               icon: const Icon(Icons.clear, color: Colors.grey),
                               onPressed: () {
@@ -306,7 +332,20 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
                                 });
                               },
                             )
-                          : null,
+                          : IconButton(
+                              icon: const Icon(Icons.qr_code_scanner, color: Colors.teal),
+                              onPressed: () async {
+                                final scan = await scanOnce(context);
+                                if (scan == null || !context.mounted) return;
+                                final drug = await pharmacy.findDrugByCodes(scan.lookupCodes);
+                                if (!context.mounted) return;
+                                if (drug != null) {
+                                  Navigator.push(context, MaterialPageRoute(builder: (_) => DrugDetailScreen(drugId: drug.id)));
+                                } else {
+                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ph(context, 'unknown_barcode', args: {'code': scan.code}))));
+                                }
+                              },
+                            ),
                         border: InputBorder.none,
                         contentPadding: const EdgeInsets.symmetric(vertical: 12),
                       ),
@@ -323,7 +362,7 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
                               Icon(Icons.inventory_2_outlined, size: 64, color: Colors.grey[400]),
                               const SizedBox(height: 16),
                               Text(
-                                _searchQuery.isEmpty 
+                                _searchQuery.isEmpty
                                   ? l10n.translate('ph_no_drugs_cat')
                                   : l10n.translate('ph_no_drugs_match').replaceFirst('{query}', _searchQuery),
                                 textAlign: TextAlign.center,
@@ -337,10 +376,11 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
                           itemBuilder: (context, index) {
                             final drug = filteredDrugs[index];
                             final bool isLow = drug.isLowStock;
-                            
+
                             return Card(
                               margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                               child: ListTile(
+                                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DrugDetailScreen(drugId: drug.id))),
                                 leading: CircleAvatar(
                                   backgroundColor: Colors.blue[50],
                                   backgroundImage: _drugImageProvider(drug.imagePath),
@@ -362,7 +402,12 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
                                 subtitle: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text('${l10n.translate('ph_stock')} ${drug.quantity} | Exp: ${drug.expirationDate != null ? DateFormat('yyyy-MM-dd').format(drug.expirationDate!) : 'N/A'}'),
+                                    Text(
+                                      '${ph(context, 'stock')}: ${phStockText(context, drug.quantity, drug.unitsPerPack, unitName: drug.unitName)} | ${ph(context, 'nearest_expiry')}: ${phDate(drug.expirationDate)}',
+                                      style: TextStyle(color: drug.expirationDate == null ? null : expiryColor(drug.expirationDate!.difference(DateTime.now()).inDays)),
+                                    ),
+                                    if (drug.genericName != null && drug.genericName!.isNotEmpty)
+                                      Text(drug.genericName!, style: TextStyle(fontSize: 12, color: Colors.grey[700])),
                                     if (drug.strength != null)
                                       Text('${l10n.translate('ph_strength')} ${drug.strength}', style: const TextStyle(color: Colors.indigo, fontWeight: FontWeight.bold, fontSize: 12)),
                                     Text('${l10n.translate('ph_batch')} ${drug.batchNumber ?? "N/A"} | ${l10n.translate('ph_mfr')} ${drug.manufacturer ?? "N/A"}', style: const TextStyle(fontSize: 11)),
@@ -386,8 +431,10 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
                                       mainAxisAlignment: MainAxisAlignment.center,
                                       crossAxisAlignment: CrossAxisAlignment.end,
                                       children: [
-                                        Text('\$${drug.sellingPrice}', style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
-                                        if (isLow) const Text('LOW STOCK', style: TextStyle(color: Colors.red, fontSize: 10, fontWeight: FontWeight.bold)),
+                                        Text(phMoney(context, drug.sellingPrice), style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
+                                        if (drug.soldByUnit)
+                                          Text('${phMoney(context, drug.effectiveUnitPrice)} / ${drug.unitName?.isNotEmpty == true ? drug.unitName : ph(context, 'unit')}', style: const TextStyle(fontSize: 10, color: Colors.green)),
+                                        if (isLow && drug.quantity > 0) Text(ph(context, 'low_stock_title'), style: const TextStyle(color: Colors.red, fontSize: 10, fontWeight: FontWeight.bold)),
                                       ],
                                     ),
                                     PopupMenuButton<String>(
@@ -426,20 +473,6 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
             foregroundColor: Colors.white,
             tooltip: l10n.translate('ph_add_manual'),
             child: const Icon(Icons.add),
-          ),
-          const SizedBox(height: 16),
-          FloatingActionButton.extended(
-            heroTag: 'smart_add',
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (context) => ImageMarkupScreen(imagePath: '')),
-              );
-            },
-            icon: const Icon(Icons.camera_alt),
-            label: Text(l10n.translate('ph_smart_add')),
-            backgroundColor: Colors.blue,
-            foregroundColor: Colors.white,
           ),
         ],
       ],
@@ -528,23 +561,11 @@ void _confirmDelete(BuildContext context, PharmacyProvider pharmacy, PharmacyDru
 }
 
 void _editDrug(BuildContext context, PharmacyProvider pharmacy, PharmacyDrug drug) {
-  showDialog(
-    context: context,
-    builder: (context) => Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      child: _DrugEditDialog(pharmacy: pharmacy, drug: drug),
-    ),
-  );
+  showDrugForm(context, drug: drug);
 }
 
 void _addNewDrug(BuildContext context, PharmacyProvider pharmacy) {
-  showDialog(
-    context: context,
-    builder: (context) => Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      child: _DrugEditDialog(pharmacy: pharmacy),
-    ),
-  );
+  showDrugForm(context);
 }
 
   IconData _getCategoryIcon(String type) {
@@ -895,1642 +916,10 @@ class _FormCategoryManagementTabState extends State<FormCategoryManagementTab> {
 }
 
 
-class _DrugEditDialog extends StatefulWidget {
-  final PharmacyProvider pharmacy;
-  final PharmacyDrug? drug;
-
-  const _DrugEditDialog({required this.pharmacy, this.drug});
-
-  @override
-  State<_DrugEditDialog> createState() => _DrugEditDialogState();
-}
-
-class _DrugEditDialogState extends State<_DrugEditDialog> {
-  final _nameController = TextEditingController();
-  final _batchController = TextEditingController();
-  final _manufacturerController = TextEditingController();
-  final _expiryController = TextEditingController();
-  final _priceController = TextEditingController();
-  final _quantityController = TextEditingController();
-  final _boxController = TextEditingController();
-  final _boxPositionController = TextEditingController();
-  final _codeController = TextEditingController();
-  final _strengthController = TextEditingController();
-  final _usageArController = TextEditingController();
-  String _selectedFormType = 'Other';
-  String _selectedDrugCategory = 'Other';
-  String? _selectedSupplierId;
-  String? _imagePath;
-  bool _printLabel = false;
-
-  Future<void> _pickImage(ImageSource source) async {
-    final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: source);
-    
-    if (pickedFile != null) {
-      final appDir = await getApplicationDocumentsDirectory();
-      final fileName = '${DateTime.now().millisecondsSinceEpoch}.jpg';
-      final savedImage = await File(pickedFile.path).copy('${appDir.path}/$fileName');
-      
-      setState(() {
-        _imagePath = savedImage.path;
-      });
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.drug != null) {
-      _nameController.text = widget.drug!.name;
-      _batchController.text = widget.drug!.batchNumber ?? '';
-      _manufacturerController.text = widget.drug!.manufacturer ?? '';
-      _expiryController.text = widget.drug!.expirationDate != null 
-          ? DateFormat('yyyy-MM-dd').format(widget.drug!.expirationDate!) 
-          : '';
-      _priceController.text = widget.drug!.sellingPrice.toString();
-      _quantityController.text = widget.drug!.quantity.toString();
-      _boxController.text = widget.drug!.box ?? '';
-      _boxPositionController.text = widget.drug!.boxPosition ?? '';
-      _codeController.text = widget.drug!.code ?? '';
-      _strengthController.text = widget.drug!.strength ?? '';
-      _usageArController.text = widget.drug!.usageAr ?? '';
-      _selectedFormType = widget.drug!.formCategory;
-      _selectedDrugCategory = widget.drug!.category;
-      _selectedSupplierId = widget.drug!.supplierId;
-      _imagePath = widget.drug!.imagePath;
-    } else {
-      if (widget.pharmacy.formCategories.isNotEmpty) {
-        _selectedFormType = widget.pharmacy.formCategories.first;
-      }
-      if (widget.pharmacy.drugCategories.isNotEmpty) {
-        _selectedDrugCategory = widget.pharmacy.drugCategories.first;
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Theme.of(context).dialogBackgroundColor,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.all(24), // Increased padding generally
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(context).size.height * 0.95, // Increase height max
-          maxWidth: MediaQuery.of(context).size.width * 0.98, // Almost full width
-        ),
-        child: Column(
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  widget.drug == null ? context.read<L10nProvider>().translate('ph_add_new_drug') : context.read<L10nProvider>().translate('ph_edit_drug'),
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                ),
-                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close)),
-              ],
-            ),
-            const Divider(),
-            Expanded(
-              child: SingleChildScrollView(
-                child: Column(
-                  children: [
-                    // Image Picker
-                    Center(
-                      child: GestureDetector(
-                        onTap: () {
-                          showModalBottomSheet(
-                            context: context,
-                            builder: (context) => SafeArea(
-                              child: Wrap(
-                                children: [
-                                  ListTile(
-                                    leading: const Icon(Icons.photo_library),
-                                    title: Text(Provider.of<L10nProvider>(context).translate('ph_gallery')),
-                                    onTap: () {
-                                      Navigator.pop(context);
-                                      _pickImage(ImageSource.gallery);
-                                    },
-                                  ),
-                                  ListTile(
-                                    leading: const Icon(Icons.camera_alt),
-                                    title: Text(Provider.of<L10nProvider>(context).translate('ph_camera')),
-                                    onTap: () {
-                                      Navigator.pop(context);
-                                      _pickImage(ImageSource.camera);
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                        child: Container(
-                          width: 120,
-                          height: 120,
-                          decoration: BoxDecoration(
-                            color: Colors.grey[200],
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.grey[400]!),
-                            image: _drugImageProvider(_imagePath) != null
-                              ? DecorationImage(
-                                  image: _drugImageProvider(_imagePath)!,
-                                  fit: BoxFit.cover,
-                                )
-                              : null,
-                          ),
-                          child: _drugImageProvider(_imagePath) == null
-                            ? const Icon(Icons.add_a_photo, size: 40, color: Colors.grey)
-                            : null,
-                        ),
-                      ),
-                    ),
-                    // Master Catalog Suggestion
-                    Autocomplete<Map<String, dynamic>>(
-                      displayStringForOption: (drug) => '${drug['name']} (${drug['strength']}) - ${drug['code']}',
-                      optionsBuilder: (TextEditingValue textEditingValue) {
-                        if (textEditingValue.text.isEmpty) return const Iterable.empty();
-                        return PharmacyData.fullCatalog.where((drug) {
-                          final name = drug['name'].toString().toLowerCase();
-                          final code = drug['code'].toString().toLowerCase();
-                          final search = textEditingValue.text.toLowerCase();
-                          return name.contains(search) || code.contains(search);
-                        });
-                      },
-                      onSelected: (Map<String, dynamic> selection) {
-                        setState(() {
-                          _nameController.text = selection['name'] ?? '';
-                          _codeController.text = selection['code'] ?? '';
-                          _strengthController.text = selection['strength'] ?? '';
-                          _usageArController.text = selection['usage_ar'] ?? '';
-                          
-                          final type = selection['type'] ?? 'Other';
-                          final form = selection['form'] ?? 'Other';
-                          
-                          _selectedDrugCategory = type;
-                          _selectedFormType = form;
-                          
-                          // Ensure provider knows about these categories
-                          if (!widget.pharmacy.drugCategories.contains(type)) {
-                            widget.pharmacy.addDrugCategory(type);
-                          }
-                          if (!widget.pharmacy.formCategories.contains(form)) {
-                            widget.pharmacy.addFormCategory(form);
-                          }
-                        });
-                      },
-                      fieldViewBuilder: (context, controller, focusNode, onFieldSubmitted) {
-                        return TextField(
-                          controller: controller,
-                          focusNode: focusNode,
-                          decoration: InputDecoration(
-                            labelText: Provider.of<L10nProvider>(context).translate('ph_search_master_catalog'),
-                            hintText: Provider.of<L10nProvider>(context).translate('ph_search_name_code_hint'),
-                            prefixIcon: const Icon(Icons.saved_search, color: Colors.purple),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                            suffixIcon: controller.text.isNotEmpty 
-                                ? IconButton(icon: const Icon(Icons.clear, size: 18), onPressed: () => controller.clear()) 
-                                : null,
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 20),
-                    const Divider(),
-                    const SizedBox(height: 12),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(Provider.of<L10nProvider>(context).translate('ph_manual_entry_details'), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.grey)),
-                    ),
-                    const SizedBox(height: 12),
-
-                    TextField(
-                      controller: _nameController,
-                      decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_drug_name_label'), prefixIcon: const Icon(Icons.medication)),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _codeController,
-                            decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_national_code_label'), prefixIcon: const Icon(Icons.qr_code), hintText: '02-B...'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: _strengthController,
-                            decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_strength_label'), prefixIcon: const Icon(Icons.bolt), hintText: '500mg'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _usageArController,
-                      textDirection: ui.TextDirection.rtl,
-                      decoration: InputDecoration(
-                        labelText: Provider.of<L10nProvider>(context).translate('ph_usage_ar_label'), 
-                        prefixIcon: const Icon(Icons.translate),
-                        hintText: Provider.of<L10nProvider>(context).translate('ph_usage_hint')
-                      ),
-                      maxLines: 2,
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: widget.pharmacy.drugCategories.contains(_selectedDrugCategory) ? _selectedDrugCategory : (widget.pharmacy.drugCategories.isNotEmpty ? widget.pharmacy.drugCategories.first : 'Other'),
-                            decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_drug_cat_label'), prefixIcon: const Icon(Icons.category)),
-                            items: widget.pharmacy.drugCategories.map((type) => DropdownMenuItem(value: type, child: Text(type))).toList(),
-                            onChanged: (val) => setState(() => _selectedDrugCategory = val!),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: () {
-                             Navigator.push(context, MaterialPageRoute(builder: (context) => DrugCategoryManagementTab(isStandalone: true, pharmacy: widget.pharmacy)));
-                          },
-                          icon: const Icon(Icons.settings, color: Colors.grey),
-                          tooltip: Provider.of<L10nProvider>(context).translate('ph_manage_drug_cats'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: widget.pharmacy.formCategories.contains(_selectedFormType) ? _selectedFormType : (widget.pharmacy.formCategories.isNotEmpty ? widget.pharmacy.formCategories.first : 'Other'),
-                            decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_form_cat_label'), prefixIcon: const Icon(Icons.medication)),
-                            items: widget.pharmacy.formCategories.map((type) => DropdownMenuItem(value: type, child: Text(type))).toList(),
-                            onChanged: (val) => setState(() => _selectedFormType = val!),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: () {
-                             Navigator.push(context, MaterialPageRoute(builder: (context) => FormCategoryManagementTab(isStandalone: true, pharmacy: widget.pharmacy)));
-                          },
-                          icon: const Icon(Icons.settings, color: Colors.grey),
-                          tooltip: Provider.of<L10nProvider>(context).translate('ph_manage_form_cats'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _batchController,
-                      decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_batch_label'), prefixIcon: const Icon(Icons.qr_code)),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _manufacturerController,
-                      decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_manufacturer_label'), prefixIcon: const Icon(Icons.business)),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String?>(
-                            value: widget.pharmacy.suppliers.any((s) => s.id == _selectedSupplierId) ? _selectedSupplierId : null,
-                            decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_supplier_label'), prefixIcon: const Icon(Icons.local_shipping)),
-                            items: [
-                              DropdownMenuItem<String?>(value: null, child: Text(Provider.of<L10nProvider>(context).translate('desc_none'))),
-                              ...widget.pharmacy.suppliers.map((s) => DropdownMenuItem(value: s.id, child: Text(s.name))),
-                            ],
-                            onChanged: (val) => setState(() => _selectedSupplierId = val),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: () {
-                             Navigator.push(context, MaterialPageRoute(builder: (context) => SupplierManagementTab(isStandalone: true, pharmacy: widget.pharmacy)));
-                          },
-                          icon: const Icon(Icons.settings, color: Colors.grey),
-                          tooltip: 'Manage Suppliers',
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _expiryController,
-                      decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_expiry_label'), prefixIcon: const Icon(Icons.calendar_today)),
-                      readOnly: true,
-                      onTap: () async {
-                        final picked = await showDatePicker(
-                          context: context,
-                          initialDate: DateTime.now(),
-                          firstDate: DateTime(2000),
-                          lastDate: DateTime(2050),
-                        );
-                        if (picked != null) {
-                          setState(() => _expiryController.text = DateFormat('yyyy-MM-dd').format(picked));
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _priceController,
-                            decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_price_label'), prefixIcon: const Icon(Icons.attach_money)),
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextField(
-                            controller: _quantityController,
-                            decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_quantity_label'), prefixIcon: const Icon(Icons.inventory)),
-                            keyboardType: TextInputType.number,
-                          ),
-                        ),
-                      ],
-                    ),
-                     Row(
-                       children: [
-                         Expanded(
-                           child: DropdownButtonFormField<String?>(
-                             value: widget.pharmacy.boxes.contains(_boxController.text) ? _boxController.text : null,
-                             decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_box_label'), prefixIcon: const Icon(Icons.inventory_2)),
-                             items: [
-                               DropdownMenuItem<String?>(value: null, child: Text(Provider.of<L10nProvider>(context).translate('desc_none'))),
-                               ...widget.pharmacy.boxes.map((box) => DropdownMenuItem(value: box, child: Text(box, overflow: TextOverflow.ellipsis))),
-                             ],
-                             onChanged: (val) => setState(() => _boxController.text = val ?? ''),
-                             isExpanded: true,
-                           ),
-                         ),
-                         IconButton(
-                           onPressed: () {
-                             showDialog(
-                               context: context,
-                               builder: (context) => AlertDialog(
-                                 title: Text(Provider.of<L10nProvider>(context).translate('ph_manage_boxes')),
-                                 content: SizedBox(width: 400, height: 500, child: BoxManagementTab()),
-                               ),
-                             );
-                           },
-                           icon: const Icon(Icons.settings, color: Colors.grey),
-                           tooltip: Provider.of<L10nProvider>(context).translate('ph_manage_boxes'),
-                         ),
-                       ],
-                     ),
-                     const SizedBox(height: 12),
-                     TextField(
-                       controller: _boxPositionController,
-                       decoration: InputDecoration(labelText: Provider.of<L10nProvider>(context).translate('ph_position_label'), prefixIcon: const Icon(Icons.place)),
-                     ),
-                     const SizedBox(height: 12),
-                     Container(
-                       decoration: BoxDecoration(
-                         border: Border.all(color: Colors.grey.shade300),
-                         borderRadius: BorderRadius.circular(8),
-                       ),
-                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                       child: Row(
-                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                         children: [
-                           Row(
-                             children: [
-                               const Icon(Icons.print, color: Colors.blue),
-                               const SizedBox(width: 8),
-                               Text(Provider.of<L10nProvider>(context).translate('ph_print_on_save'), style: const TextStyle(fontWeight: FontWeight.w500)),
-                             ],
-                           ),
-                           CupertinoSwitch(
-                             value: _printLabel,
-                             onChanged: (val) => setState(() => _printLabel = val),
-                             activeColor: Colors.blue,
-                           ),
-                         ],
-                       ),
-                     ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: context.read<PermissionProvider>().canModifyData ? _save : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blue,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                child: Text(widget.drug == null ? Provider.of<L10nProvider>(context).translate('ph_save_drug') : Provider.of<L10nProvider>(context).translate('ph_update_drug')),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _save() {
-    if (_nameController.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(Provider.of<L10nProvider>(context).translate('ph_name_required'))));
-      return;
-    }
-
-    final drug = PharmacyDrug(
-      id: widget.drug?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
-      name: _nameController.text,
-      category: _selectedDrugCategory,
-      formCategory: _selectedFormType,
-      batchNumber: _batchController.text.isNotEmpty ? _batchController.text : null,
-      manufacturer: _manufacturerController.text.isNotEmpty ? _manufacturerController.text : null,
-      expirationDate: _expiryController.text.isNotEmpty ? DateTime.tryParse(_expiryController.text) : null,
-      sellingPrice: double.tryParse(_priceController.text) ?? 0.0,
-      quantity: int.tryParse(_quantityController.text) ?? 0,
-      box: _boxController.text.isNotEmpty ? _boxController.text : null,
-      boxPosition: _boxPositionController.text.isNotEmpty ? _boxPositionController.text : null,
-      imagePath: _imagePath,
-      supplierId: _selectedSupplierId,
-      code: _codeController.text.isNotEmpty ? _codeController.text : null,
-      strength: _strengthController.text.isNotEmpty ? _strengthController.text : null,
-      usageAr: _usageArController.text.isNotEmpty ? _usageArController.text : null,
-    );
-
-    if (widget.drug == null) {
-      widget.pharmacy.addDrug(drug);
-    } else {
-      widget.pharmacy.updateDrug(drug);
-    }
-
-    // A freshly-picked photo is still a local device path at this point — upload it so it's
-    // visible from other devices too, same as patient photos. Nothing to do if it's already a
-    // clinic-system URL (unedited) or null.
-    if (_imagePath != null && !ClinicSystemApiService.isRemoteFileRef(_imagePath!)) {
-      widget.pharmacy.uploadDrugImage(drug.id, File(_imagePath!));
-    }
-
-    if (_printLabel) {
-       final printer = context.read<PrinterProvider>();
-       printer.printDrugLabel(drug.name, drug.sellingPrice, drug.id);
-    }
-
-    Navigator.pop(context);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.drug == null ? Provider.of<L10nProvider>(context).translate('ph_drug_added') : Provider.of<L10nProvider>(context).translate('ph_drug_updated'))));
-  }
-}
-
-
-
-class SmartAddTab extends StatefulWidget {
-  const SmartAddTab({super.key});
-
-  @override
-  State<SmartAddTab> createState() => _SmartAddTabState();
-}
-
-class _SmartAddTabState extends State<SmartAddTab> with WidgetsBindingObserver {
-  final OcrService _ocrService = OcrService();
-  CameraController? _cameraController;
-  bool _isProcessing = false;
-  bool _isCapturing = false;
-  bool _isCameraInitialized = false;
-  Map<String, dynamic>? _latestOcrResult;
-  DateTime? _lastProcessTime;
-  
-  final TextEditingController _nameController = TextEditingController();
-  final TextEditingController _expiryController = TextEditingController();
-  final TextEditingController _batchController = TextEditingController();
-  final TextEditingController _manufacturerController = TextEditingController();
-  final TextEditingController _priceController = TextEditingController();
-  final TextEditingController _quantityController = TextEditingController();
-  final TextEditingController _boxController = TextEditingController();
-  
-  String _selectedFormType = 'Tablet';
-  String _selectedDrugCategory = 'Other';
-  bool _showForm = false;
-  bool _isFlashOn = false;
-  int _selectedCameraIndex = 0;
-  List<CameraDescription> _cameras = [];
-  String _currentLanguage = 'latin';
-  bool _isManualEntry = false;
-  
-  // Focus area rectangle (in normalized coordinates 0.0 to 1.0)
-  final Rect _focusArea = const Rect.fromLTRB(0.1, 0.3, 0.9, 0.5);
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _initializeCamera();
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _cameraController?.dispose();
-    _nameController.dispose();
-    _expiryController.dispose();
-    _batchController.dispose();
-    _manufacturerController.dispose();
-    _priceController.dispose();
-    _quantityController.dispose();
-    _boxController.dispose();
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    final CameraController? cameraController = _cameraController;
-    if (cameraController == null || !cameraController.value.isInitialized) {
-      return;
-    }
-
-    if (state == AppLifecycleState.inactive) {
-      cameraController.dispose();
-    } else if (state == AppLifecycleState.resumed) {
-      _initializeCamera();
-    }
-  }
-
-  Future<void> _initializeCamera() async {
-    _cameras = await availableCameras();
-    if (_cameras.isEmpty) return;
-
-    _cameraController = CameraController(
-      _cameras[_selectedCameraIndex],
-      ResolutionPreset.high,
-      enableAudio: false,
-    );
-
-    try {
-      await _cameraController!.initialize();
-      if (mounted) {
-        setState(() {
-          _isCameraInitialized = true;
-        });
-        _startImageStream();
-      }
-    } catch (e) {
-      debugPrint('Camera initialization error: $e');
-    }
-  }
-
-  void _startImageStream() {
-    // Continuous OCR disabled to support "OCR After Capture"
-  }
-
-  Future<void> _captureAndEdit() async {
-    if (_cameraController == null || !_cameraController!.value.isInitialized) return;
-    if (_isCapturing) return;
-
-    setState(() {
-      _isCapturing = true;
-      _latestOcrResult = null; // Clear previous result
-    });
-
-    try {
-      // Provide haptic feedback
-      HapticFeedback.mediumImpact();
-
-      // Take a high-resolution picture
-      final XFile imageFile = await _cameraController!.takePicture();
-      
-      // Calculate crop rectangle relative to actual image size
-      // We need to know the image dimensions.
-      // takePicture returns an XFile which we can read as bytes to get dimensions
-      final bytes = await imageFile.readAsBytes();
-      final decodedImage = imglib.decodeImage(bytes);
-      
-      if (decodedImage == null) {
-        throw Exception('Failed to decode captured image');
-      }
-
-      final double imgWidth = decodedImage.width.toDouble();
-      final double imgHeight = decodedImage.height.toDouble();
-
-      final cropRect = ui.Rect.fromLTRB(
-        _focusArea.left * imgWidth,
-        _focusArea.top * imgHeight,
-        _focusArea.right * imgWidth,
-        _focusArea.bottom * imgHeight,
-      );
-
-      // Process with OCR (using the captured file path)
-      final result = await _ocrService.processCroppedImage(imageFile.path, cropRect);
-      
-      if (mounted) {
-        setState(() {
-          _latestOcrResult = result;
-          _nameController.text = result['name'] ?? '';
-          _expiryController.text = result['expiry'] ?? '';
-          _batchController.text = result['batch'] ?? '';
-          _manufacturerController.text = result['manufacturer'] ?? '';
-          _selectedFormType = result['type'] ?? 'Tablet';
-          _selectedDrugCategory = 'Other';
-          _showForm = true;
-          _isCapturing = false;
-        });
-      }
-      
-      // Clean up the captured file
-      try {
-        await File(imageFile.path).delete();
-      } catch (_) {}
-      
-    } catch (e) {
-      debugPrint('Capture and OCR error: $e');
-      if (mounted) {
-        setState(() {
-          _isCapturing = false;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(context.read<L10nProvider>().translate('ph_ocr_error').replaceFirst('{error}', e.toString()))),
-        );
-      }
-    }
-  }
-  
-  void _enterManually() {
-    setState(() {
-      _showForm = true;
-      _isManualEntry = true;
-      _latestOcrResult = null;
-    });
-  }
-
-  Future<void> _toggleFlash() async {
-    if (_cameraController == null || !_cameraController!.value.isInitialized) return;
-    
-    try {
-      await _cameraController!.setFlashMode(
-        _isFlashOn ? FlashMode.off : FlashMode.torch,
-      );
-      setState(() {
-        _isFlashOn = !_isFlashOn;
-      });
-    } catch (e) {
-      debugPrint('Flash toggle error: $e');
-    }
-  }
-  
-  Future<void> _switchCamera() async {
-    if (_cameras.length < 2) return;
-    
-    setState(() {
-      _selectedCameraIndex = (_selectedCameraIndex + 1) % _cameras.length;
-      _isCameraInitialized = false;
-    });
-    
-    await _cameraController?.dispose();
-    await _initializeCamera();
-  }
-
-  void _cancelForm() {
-    setState(() {
-      _showForm = false;
-      _nameController.clear();
-      _expiryController.clear();
-      _batchController.clear();
-      _manufacturerController.clear();
-      _priceController.clear();
-      _quantityController.clear();
-      _boxController.clear();
-      _latestOcrResult = null;
-    });
-    _startImageStream();
-  }
-
-  void _saveDrug() {
-    if (_nameController.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.read<L10nProvider>().translate('ph_name_required'))),
-      );
-      return;
-    }
-
-    final pharmacy = context.read<PharmacyProvider>();
-    final drug = PharmacyDrug(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      name: _nameController.text,
-      category: _selectedDrugCategory,
-      formCategory: _selectedFormType,
-      batchNumber: _batchController.text.isNotEmpty ? _batchController.text : null,
-      manufacturer: _manufacturerController.text.isNotEmpty ? _manufacturerController.text : null,
-      expirationDate: _expiryController.text.isNotEmpty 
-        ? _parseDate(_expiryController.text) 
-        : null,
-      sellingPrice: double.tryParse(_priceController.text) ?? 0.0,
-      quantity: int.tryParse(_quantityController.text) ?? 0,
-      box: _boxController.text.isNotEmpty ? _boxController.text : null,
-    );
-
-    pharmacy.addDrug(drug);
-    
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.read<L10nProvider>().translate('ph_drug_added'))),
-    );
-
-    _cancelForm();
-  }
-
-  DateTime? _parseDate(String dateStr) {
-    try {
-      final formats = [
-        RegExp(r'(\d{1,2})[/-](\d{4})'),
-        RegExp(r'(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})'),
-      ];
-
-      for (var format in formats) {
-        final match = format.firstMatch(dateStr);
-        if (match != null) {
-          if (match.groupCount == 2) {
-            final month = int.parse(match.group(1)!);
-            final year = int.parse(match.group(2)!);
-            return DateTime(year, month);
-          } else if (match.groupCount == 3) {
-            final day = int.parse(match.group(1)!);
-            final month = int.parse(match.group(2)!);
-            var year = int.parse(match.group(3)!);
-            if (year < 100) year += 2000;
-            return DateTime(year, month, day);
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint('Date parsing error: $e');
-    }
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final permissions = context.watch<PermissionProvider>();
-    final l10n = context.watch<L10nProvider>();
-    if (_showForm) {
-      return _buildEditForm();
-    }
-
-    return Stack(
-      children: [
-        // Live Camera Preview
-        if (_isCameraInitialized && _cameraController != null)
-          SizedBox.expand(
-            child: CameraPreview(_cameraController!),
-          )
-        else
-          const Center(child: CircularProgressIndicator()),
-
-        // Focus Rectangle (Four Angles)
-        if (_isCameraInitialized && !_showForm)
-          Positioned.fill(
-            child: CustomPaint(
-              painter: FocusAreaPainter(area: _focusArea),
-            ),
-          ),
-
-        // Camera Controls
-        Positioned(
-          top: 16,
-          left: 16,
-          right: 16,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              // Camera switch button
-              if (_cameras.length > 1)
-                IconButton(
-                  onPressed: _switchCamera,
-                  icon: const Icon(Icons.flip_camera_ios, color: Colors.white),
-                  style: IconButton.styleFrom(
-                    backgroundColor: Colors.black.withOpacity(0.5),
-                  ),
-                ),
-              
-              // Language Switcher
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.5),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildLanguageChip('latin', 'ABC'),
-                    _buildLanguageChip('arabic', 'عربي'),
-                  ],
-                ),
-              ),
-
-              // Manual Entry Toggle
-              IconButton(
-                onPressed: _enterManually,
-                icon: const Icon(Icons.edit_note, color: Colors.white),
-                style: IconButton.styleFrom(
-                  backgroundColor: Colors.black.withOpacity(0.5),
-                ),
-              ),
-
-              // Flash toggle button
-              IconButton(
-                onPressed: _toggleFlash,
-                icon: Icon(
-                  _isFlashOn ? Icons.flash_on : Icons.flash_off,
-                  color: Colors.white,
-                ),
-                style: IconButton.styleFrom(
-                  backgroundColor: Colors.black.withOpacity(0.5),
-                ),
-              ),
-            ],
-          ),
-        ),
-
-        // Overlay with OCR results
-        if (_latestOcrResult != null)
-          Positioned(
-            top: 70,
-            left: 0,
-            right: 0,
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withOpacity(0.7),
-                    Colors.transparent,
-                  ],
-                ),
-              ),
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        _latestOcrResult!['confidence'] > 0.7 
-                          ? Icons.check_circle 
-                          : Icons.warning,
-                        color: _getConfidenceColor(_latestOcrResult!['confidence']),
-                        size: 24,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        l10n.translate('ph_confidence').replaceFirst('{value}', (_latestOcrResult!['confidence'] * 100).toStringAsFixed(0)),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  if (_latestOcrResult!['name'] != null) ...[
-                    Text(
-                      '${l10n.translate('ph_drug_name_label')}:',
-                      style: const TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                    Text(
-                      _latestOcrResult!['name'],
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                  if (_latestOcrResult!['type'] != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      '${l10n.translate('ph_form_cat_label')}: ${_latestOcrResult!['type']}',
-                      style: const TextStyle(color: Colors.white70, fontSize: 14),
-                    ),
-                  ],
-                  if (_latestOcrResult!['expiry'] != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      '${l10n.translate('ph_expiry_label')}:',
-                      style: const TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                    Text(
-                      _latestOcrResult!['expiry'],
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                  if (_latestOcrResult!['batch'] != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      '${l10n.translate('ph_batch_label')}: ${_latestOcrResult!['batch']}',
-                      style: const TextStyle(color: Colors.white70, fontSize: 14),
-                    ),
-                  ],
-                  if (_latestOcrResult!['manufacturer'] != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      '${l10n.translate('ph_mfr')}: ${_latestOcrResult!['manufacturer']}',
-                      style: const TextStyle(color: Colors.white70, fontSize: 14),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-
-        // Capture button
-        Positioned(
-          bottom: 32,
-          left: 0,
-          right: 0,
-          child: Center(
-            child: Column(
-              children: [
-                if (_latestOcrResult != null &&
-                    _latestOcrResult!['suggestions'] != null &&
-                    (_latestOcrResult!['suggestions'] as List).isNotEmpty)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 16),
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Wrap(
-                      spacing: 8,
-                      alignment: WrapAlignment.center,
-                      children: (_latestOcrResult!['suggestions'] as List<String>)
-                          .map((suggestion) {
-                        return ActionChip(
-                          label: Text(suggestion),
-                          backgroundColor: Colors.white,
-                          onPressed: () {
-                            setState(() {
-                              _latestOcrResult!['name'] = suggestion;
-                            });
-                          },
-                        );
-                      }).toList(),
-                    ),
-                  ),
-
-                // Manual Entry Shortcut if no OCR result
-                if (_latestOcrResult == null && !_isCapturing)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: TextButton.icon(
-                      onPressed: _enterManually,
-                      icon: const Icon(Icons.keyboard, color: Colors.white70),
-                      label: Text(l10n.translate('ph_manual_entry_details').split(' /')[0], style: const TextStyle(color: Colors.white70)),
-                    ),
-                  ),
-
-                FloatingActionButton.extended(
-                  onPressed: _isCapturing ? null : _captureAndEdit,
-                  backgroundColor: _isCapturing ? Colors.grey : Colors.green,
-                  icon: _isCapturing 
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.camera_alt),
-                  label: Text(_isCapturing ? l10n.translate('ph_processing') : l10n.translate('ph_capture_scan')),
-                ),
-              ],
-            ),
-          ),
-        ),
-
-        // Processing indicator (overlay)
-        if (_isCapturing)
-          Positioned.fill(
-            child: Container(
-              color: Colors.black.withOpacity(0.3),
-              child: Center(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.7),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const CircularProgressIndicator(color: Colors.white),
-                      const SizedBox(height: 16),
-                      Text(
-                        l10n.translate('ph_processing_image'),
-                        style: const TextStyle(color: Colors.white, fontSize: 16),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildEditForm() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: _cancelForm,
-              ),
-              Text(
-                context.watch<L10nProvider>().translate('ph_edit_drug_details'),
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          
-          TextField(
-            controller: _nameController,
-            decoration: InputDecoration(
-              labelText: '${context.watch<L10nProvider>().translate('ph_drug_name_label')} *',
-              border: const OutlineInputBorder(),
-              prefixIcon: const Icon(Icons.medication),
-            ),
-          ),
-          const SizedBox(height: 12),
-          
-          Row(
-            children: [
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  value: context.read<PharmacyProvider>().drugCategories.contains(_selectedDrugCategory) ? _selectedDrugCategory : (context.read<PharmacyProvider>().drugCategories.isNotEmpty ? context.read<PharmacyProvider>().drugCategories.first : 'Other'),
-                  decoration: InputDecoration(
-                    labelText: context.watch<L10nProvider>().translate('ph_drug_cat_label'),
-                    border: const OutlineInputBorder(),
-                    prefixIcon: const Icon(Icons.category),
-                  ),
-                  items: context.read<PharmacyProvider>().drugCategories.map((type) => DropdownMenuItem(value: type, child: Text(type))).toList(),
-                  onChanged: (value) {
-                    if (value != null) {
-                      setState(() {
-                        _selectedDrugCategory = value;
-                      });
-                    }
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
-                onPressed: () {
-                   Navigator.push(context, MaterialPageRoute(builder: (context) => DrugCategoryManagementTab(isStandalone: true, pharmacy: context.read<PharmacyProvider>())));
-                },
-                icon: const Icon(Icons.settings),
-                tooltip: context.watch<L10nProvider>().translate('ph_manage_drug_cats'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  value: context.read<PharmacyProvider>().formCategories.contains(_selectedFormType) ? _selectedFormType : (context.read<PharmacyProvider>().formCategories.isNotEmpty ? context.read<PharmacyProvider>().formCategories.first : 'Other'),
-                  decoration: InputDecoration(
-                    labelText: context.watch<L10nProvider>().translate('ph_form_cat_label'),
-                    border: const OutlineInputBorder(),
-                    prefixIcon: const Icon(Icons.medication),
-                  ),
-                  items: context.read<PharmacyProvider>().formCategories.map((type) => DropdownMenuItem(value: type, child: Text(type))).toList(),
-                  onChanged: (value) {
-                    if (value != null) {
-                      setState(() {
-                        _selectedFormType = value;
-                      });
-                    }
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
-                onPressed: () {
-                   Navigator.push(context, MaterialPageRoute(builder: (context) => FormCategoryManagementTab(isStandalone: true, pharmacy: context.read<PharmacyProvider>())));
-                },
-                icon: const Icon(Icons.settings),
-                tooltip: context.watch<L10nProvider>().translate('ph_manage_form_cats'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          
-          TextField(
-            controller: _expiryController,
-            decoration: InputDecoration(
-              labelText: context.watch<L10nProvider>().translate('ph_expiry_label'),
-              border: const OutlineInputBorder(),
-              prefixIcon: const Icon(Icons.calendar_today),
-              hintText: context.watch<L10nProvider>().translate('ph_date_format_hint'),
-            ),
-          ),
-          const SizedBox(height: 12),
-          
-          TextField(
-            controller: _batchController,
-            decoration: InputDecoration(
-              labelText: context.watch<L10nProvider>().translate('ph_batch_label'),
-              border: const OutlineInputBorder(),
-              prefixIcon: const Icon(Icons.qr_code),
-            ),
-          ),
-          const SizedBox(height: 12),
-          
-          TextField(
-            controller: _manufacturerController,
-            decoration: InputDecoration(
-              labelText: context.watch<L10nProvider>().translate('ph_manufacturer_label'),
-              border: const OutlineInputBorder(),
-              prefixIcon: const Icon(Icons.business),
-            ),
-          ),
-          const SizedBox(height: 12),
-          
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _priceController,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: context.watch<L10nProvider>().translate('ph_price_label'),
-                    border: const OutlineInputBorder(),
-                    prefixIcon: const Icon(Icons.attach_money),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: _quantityController,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: context.watch<L10nProvider>().translate('ph_quantity_label'),
-                    border: const OutlineInputBorder(),
-                    prefixIcon: const Icon(Icons.inventory),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: DropdownButtonFormField<String?>(
-                  value: context.read<PharmacyProvider>().boxes.contains(_boxController.text) ? _boxController.text : null,
-                  decoration: const InputDecoration(
-                    labelText: 'Box / Container',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.inventory_2),
-                  ),
-                  items: [
-                    const DropdownMenuItem<String?>(value: null, child: Text('None')),
-                    ...context.read<PharmacyProvider>().boxes.map((box) => DropdownMenuItem(value: box, child: Text(box))),
-                  ],
-                  onChanged: (value) {
-                    setState(() {
-                      _boxController.text = value ?? '';
-                    });
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
-                onPressed: () {
-                  showDialog(
-                    context: context,
-                    builder: (context) => const AlertDialog(
-                      title: Text('Manage Boxes'),
-                      content: SizedBox(width: 400, height: 500, child: BoxManagementTab()),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.settings),
-                tooltip: 'Manage Boxes',
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          
-          ElevatedButton.icon(
-            onPressed: context.read<PermissionProvider>().canModifyData ? _saveDrug : null,
-            icon: const Icon(Icons.save),
-            label: const Text('Save Drug'),
-            style: ElevatedButton.styleFrom(
-              padding: const EdgeInsets.all(16),
-              backgroundColor: Colors.green,
-              foregroundColor: Colors.white,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Color _getConfidenceColor(double confidence) {
-    if (confidence > 0.7) return Colors.green;
-    if (confidence > 0.4) return Colors.orange;
-    return Colors.red;
-  }
-
-  Widget _buildLanguageChip(String lang, String label) {
-    final bool isSelected = _currentLanguage == lang;
-    return GestureDetector(
-      onTap: () => _switchLanguage(lang),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: isSelected ? Colors.blue : Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: Colors.white,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _switchLanguage(String lang) async {
-    if (_currentLanguage == lang) return;
-    
-    setState(() {
-      _currentLanguage = lang;
-      _isProcessing = true; // Show scanning/loading
-    });
-    
-    // In a real scenario, we might show a downloading dialog here
-    // For now, we update the service
-    await _ocrService.setLanguage(lang);
-    
-    if (mounted) {
-      setState(() {
-        _isProcessing = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Language switched to ${lang.toUpperCase()}')),
-      );
-    }
-  }
-}
-
-class GudeaTab extends StatefulWidget {
-  const GudeaTab({super.key});
-
-  @override
-  State<GudeaTab> createState() => _GudeaTabState();
-}
-
-class _GudeaTabState extends State<GudeaTab> with AutomaticKeepAliveClientMixin {
-  final TextEditingController _searchController = TextEditingController();
-  final scanner.MobileScannerController _scannerController = scanner.MobileScannerController();
-  bool _isScannerActive = false;
-
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    _scannerController.dispose();
-    super.dispose();
-  }
-
-  void _onSearch(GudeaProvider gudea) {
-    if (_searchController.text.isNotEmpty) {
-      gudea.search(_searchController.text);
-    }
-  }
-
-  void _openWebView() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => GudeaWebView(
-          initialUrl: 'https://gudea.gov.iq/',
-          onImport: (data) {
-             if (data['batch'] != null && data['batch']!.isNotEmpty) {
-               setState(() {
-                 _searchController.text = data['batch']!;
-               });
-               // Auto search
-               context.read<GudeaProvider>().search(data['batch']!);
-               
-               ScaffoldMessenger.of(context).showSnackBar(
-                 SnackBar(content: Text('Imported: ${data['name'] ?? 'Unknown'} (Batch: ${data['batch']})'))
-               );
-             } else {
-               ScaffoldMessenger.of(context).showSnackBar(
-                 const SnackBar(content: Text('No batch number detected on page. Try navigating to a specific drug page.'))
-               );
-             }
-          },
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    final gudea = context.watch<GudeaProvider>();
-    final pharmacy = context.watch<PharmacyProvider>();
-
-    return Scaffold(
-      backgroundColor: Colors.grey[50],
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _openWebView,
-        icon: const Icon(Icons.public),
-        label: Text(context.watch<L10nProvider>().translate('ph_open_portal')),
-        backgroundColor: Colors.teal,
-        foregroundColor: Colors.white,
-      ),
-      body: Column(
-        children: [
-          // Search Header
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _searchController,
-                        decoration: InputDecoration(
-                          hintText: Provider.of<L10nProvider>(context).translate('ph_enter_batch_hint'),
-                          prefixIcon: const Icon(Icons.search, color: Colors.blue),
-                          suffixIcon: _searchController.text.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.clear),
-                                  onPressed: () {
-                                    _searchController.clear();
-                                    gudea.clearResults();
-                                  },
-                                )
-                              : null,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide.none,
-                          ),
-                          filled: true,
-                          fillColor: Colors.grey[100],
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
-                        ),
-                        onSubmitted: (_) => _onSearch(gudea),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    ElevatedButton(
-                      onPressed: () => _onSearch(gudea),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.blue,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                      ),
-                      child: Text(Provider.of<L10nProvider>(context).translate('search')),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    TextButton.icon(
-                      onPressed: () => setState(() => _isScannerActive = !_isScannerActive),
-                      icon: Icon(_isScannerActive ? Icons.camera_alt : Icons.qr_code_scanner, color: _isScannerActive ? Colors.red : Colors.green),
-                      label: Text(_isScannerActive ? Provider.of<L10nProvider>(context).translate('ph_close_scanner') : Provider.of<L10nProvider>(context).translate('ph_scan_gudea_qr'), style: TextStyle(color: _isScannerActive ? Colors.red : Colors.green)),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          if (_isScannerActive)
-            Container(
-              height: 250,
-              width: double.infinity,
-              color: Colors.black,
-              child: scanner.MobileScanner(
-                controller: _scannerController,
-                onDetect: (capture) {
-                  final List<scanner.Barcode> barcodes = capture.barcodes;
-                  for (final barcode in barcodes) {
-                    if (barcode.rawValue != null) {
-                      String code = barcode.rawValue!;
-                      // Check if it's the long hex string from Gudea
-                      // For now, assume we use it as is or try to extract batch if possible
-                      // The user said the app reads it without login.
-                      setState(() {
-                        _searchController.text = code;
-                        _isScannerActive = false;
-                      });
-                      gudea.search(code);
-                      break;
-                    }
-                  }
-                },
-              ),
-            ),
-
-          // Results Section
-          Expanded(
-            child: gudea.isLoading
-                ? const Center(child: CircularProgressIndicator())
-                : gudea.errorMessage != null
-                    ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.error_outline, size: 48, color: Colors.red),
-                            const SizedBox(height: 16),
-                            Text(gudea.errorMessage!, style: const TextStyle(color: Colors.red)),
-                            const SizedBox(height: 8),
-                            ElevatedButton(onPressed: () => _onSearch(gudea), child: Text(Provider.of<L10nProvider>(context).translate('ph_retry'))),
-                          ],
-                        ),
-                      )
-                    : gudea.searchResults.isEmpty
-                        ? Center(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.medical_services_outlined, size: 64, color: Colors.grey[200]),
-                                const SizedBox(height: 16),
-                                Text(Provider.of<L10nProvider>(context).translate('ph_no_gudea_results'), style: TextStyle(color: Colors.grey[400])),
-                              ],
-                            ),
-                          )
-                        : ListView.builder(
-                            padding: const EdgeInsets.all(16),
-                            itemCount: gudea.searchResults.length,
-                            itemBuilder: (context, index) {
-                              final drug = gudea.searchResults[index];
-                              final product = drug['product'] ?? {};
-                              final manufactory = product['manufactory'] ?? {};
-                              
-                              return Card(
-                                margin: const EdgeInsets.only(bottom: 16),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-                                elevation: 2,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(16),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Container(
-                                            height: 80,
-                                            width: 80,
-                                            decoration: BoxDecoration(
-                                              color: Colors.grey[100],
-                                              borderRadius: BorderRadius.circular(10),
-                                            ),
-                                            child: product['main_photo'] != null
-                                                ? Image.network(product['main_photo'], fit: BoxFit.contain)
-                                                : const Icon(Icons.medication, size: 40, color: Colors.grey),
-                                          ),
-                                          const SizedBox(width: 16),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  product['trading_name'] ?? product['name'] ?? Provider.of<L10nProvider>(context).translate('unknown'),
-                                                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                                                ),
-                                                const SizedBox(height: 4),
-                                                Text(
-                                                  product['name'] ?? '',
-                                                  style: TextStyle(fontSize: 14, color: Colors.grey[600], fontStyle: FontStyle.italic),
-                                                ),
-                                                const SizedBox(height: 8),
-                                                Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                                  decoration: BoxDecoration(
-                                                    color: Colors.blue[50],
-                                                    borderRadius: BorderRadius.circular(20),
-                                                  ),
-                                                  child: Text(
-                                                    '${Provider.of<L10nProvider>(context).translate('ph_batch_label')}: ${drug['batch_num']}',
-                                                    style: TextStyle(fontSize: 12, color: Colors.blue[800], fontWeight: FontWeight.bold),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const Divider(height: 24),
-                                      _buildInfoRow(Icons.event, Provider.of<L10nProvider>(context).translate('ph_expiry_label'), drug['expire_date'] ?? 'N/A'),
-                                      _buildInfoRow(Icons.business, Provider.of<L10nProvider>(context).translate('ph_manufacturer_label'), '${manufactory['name'] ?? 'N/A'} (${manufactory['country'] ?? ''})'),
-                                      _buildInfoRow(Icons.layers, Provider.of<L10nProvider>(context).translate('ph_dosage_form'), product['dosage_form'] ?? 'N/A'),
-                                      _buildInfoRow(Icons.inventory_2, Provider.of<L10nProvider>(context).translate('ph_pack_unit'), product['pack_unit'] ?? 'N/A'),
-                                      const SizedBox(height: 16),
-                                      SizedBox(
-                                        width: double.infinity,
-                                        child: ElevatedButton.icon(
-                                          onPressed: context.read<PermissionProvider>().canModifyData ? () => _importToInventory(pharmacy, drug) : null,
-                                          icon: const Icon(Icons.add_business),
-                                          label: Text(Provider.of<L10nProvider>(context).translate('ph_import_local')),
-                                          style: ElevatedButton.styleFrom(
-                                            backgroundColor: Colors.teal,
-                                            foregroundColor: Colors.white,
-                                            padding: const EdgeInsets.symmetric(vertical: 12),
-                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInfoRow(IconData icon, String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8.0),
-      child: Row(
-        children: [
-          Icon(icon, size: 16, color: Colors.grey[400]),
-          const SizedBox(width: 8),
-          Text('$label: ', style: TextStyle(fontSize: 14, color: Colors.grey[600])),
-          Expanded(child: Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500))),
-        ],
-      ),
-    );
-  }
-
-  void _importToInventory(PharmacyProvider pharmacy, dynamic gudeaData) {
-    final product = gudeaData['product'] ?? {};
-    final manufactory = product['manufactory'] ?? {};
-    
-    // Parse expiry date if possible
-    DateTime? expiry;
-    if (gudeaData['expire_date'] != null) {
-      expiry = DateTime.tryParse(gudeaData['expire_date']);
-    }
-
-    final newDrug = PharmacyDrug(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      name: product['trading_name'] ?? product['name'] ?? Provider.of<L10nProvider>(context).translate('ph_imported_drug_label'),
-      category: 'Other',
-      formCategory: product['dosage_form'] ?? 'Other',
-      batchNumber: gudeaData['batch_num'],
-      manufacturer: manufactory['name'],
-      expirationDate: expiry,
-      sellingPrice: 0.0,
-      quantity: 0,
-      strength: product['dosage_form'], // Use dosage form as fallback for strength if not separate
-      // We can also store the Gudea image URL in a custom field if we had one, 
-      // but for now we'll just populate what we can.
-    );
-
-    showDialog(
-      context: context,
-      builder: (context) => _DrugEditDialog(pharmacy: pharmacy, drug: newDrug),
-    );
-  }
-}
-
 class PendingRequestsTab extends StatefulWidget {
-  final TabController tabController;
-  const PendingRequestsTab({super.key, required this.tabController});
+  /// Called after a prescription is sent to the sales cart.
+  final VoidCallback? onSentToPos;
+  const PendingRequestsTab({super.key, this.onSentToPos});
 
   @override
   State<PendingRequestsTab> createState() => _PendingRequestsTabState();
@@ -2612,8 +1001,7 @@ class _PendingRequestsTabState extends State<PendingRequestsTab> with AutomaticK
             onPressed: () {
               pharmacy.startProcessingPrescription(prescription);
               Navigator.pop(context);
-              // Switch to Sales Tab (Index 1)
-              widget.tabController.animateTo(1);
+              widget.onSentToPos?.call();
             },
             child: Text(Provider.of<L10nProvider>(context).translate('ph_send_to_pos')),
           ),
@@ -2634,9 +1022,7 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 // Cart is now managed by PharmacyProvider sessions
-  final scanner.MobileScannerController _cameraController = scanner.MobileScannerController();
 
-  bool _isCameraActive = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -2644,89 +1030,196 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
   @override
   void dispose() {
     _searchController.dispose();
-    _cameraController.dispose();
     super.dispose();
   }
 
-  void _addToCart(PharmacyDrug drug, int quantity, PharmacyProvider pharmacy) {
+  /// Adds [packs] packs of [drug] to the cart (stock and cart quantities are in units).
+  /// Returns false when there isn't enough stock.
+  bool _addToCart(PharmacyDrug drug, int packs, PharmacyProvider pharmacy, {int units = 0}) {
+    final add = packs * drug.unitsPerPack + units;
     final cart = List<TransactionItem>.from(pharmacy.currentSession.cart);
-    final existingItemIndex = cart.indexWhere((item) => item.drugId == drug.id);
-
-    if (existingItemIndex != -1) {
-      final existing = cart[existingItemIndex];
-      final newQty = existing.quantity + quantity;
-      cart[existingItemIndex] = TransactionItem(
-        drugId: drug.id,
-        drugName: drug.name,
-        quantity: newQty,
-        pricePerUnit: drug.sellingPrice,
-        subtotal: newQty * drug.sellingPrice,
-      );
+    final i = cart.indexWhere((item) => item.drugId == drug.id);
+    final already = i == -1 ? 0 : cart[i].quantity;
+    final messenger = ScaffoldMessenger.of(context);
+    if (already + add > drug.quantity) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          backgroundColor: Colors.red.shade700,
+          content: Text('${ph(context, 'not_enough_stock')}: ${drug.name} (${phStockText(context, drug.quantity, drug.unitsPerPack, unitName: drug.unitName)})'),
+        ));
+      return false;
+    }
+    final qty = already + add;
+    final price = drug.effectiveUnitPrice;
+    final item = TransactionItem(drugId: drug.id, drugName: drug.name, quantity: qty, pricePerUnit: price, subtotal: qty * price);
+    if (i == -1) {
+      cart.add(item);
     } else {
-      cart.add(TransactionItem(
-        drugId: drug.id,
-        drugName: drug.name,
-        quantity: quantity,
-        pricePerUnit: drug.sellingPrice,
-        subtotal: quantity * drug.sellingPrice,
-      ));
+      cart[i] = item;
     }
     pharmacy.updateCurrentSessionCart(cart);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(Provider.of<L10nProvider>(context).translate('ph_added_to_cart').replaceFirst('{name}', drug.name))),
+    final days = drug.expirationDate?.difference(DateTime.now()).inDays;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        duration: const Duration(seconds: 2),
+        backgroundColor: days != null && days <= 30 ? Colors.orange.shade800 : null,
+        content: Text(days != null && days <= 30
+            ? '${ph(context, 'scanned_added', args: {'name': drug.name})} · ${ph(context, 'expiring_warning', args: {'n': days})}'
+            : ph(context, 'scanned_added', args: {'name': drug.name})),
+      ));
+    return true;
+  }
+
+  Future<void> _openContinuousScan(PharmacyProvider pharmacy) async {
+    String? unknown;
+    await Navigator.of(context).push<PharmacyScan>(MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => PharmacyScannerPage(
+        title: ph(context, 'continuous_scan'),
+        onScan: (scan) async {
+          final drug = await pharmacy.findDrugByCodes(scan.lookupCodes);
+          if (drug == null) {
+            unknown = scan.code;
+            return false;
+          }
+          _addToCart(drug, 1, pharmacy);
+          return true;
+        },
+      ),
+    ));
+    if (unknown != null && mounted) {
+      _showFilteredDrugBrowser(context, pharmacy, scannedBarcode: unknown);
+    }
+  }
+
+  void _openPendingPrescriptions(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => SizedBox(
+        height: MediaQuery.of(ctx).size.height * 0.7,
+        child: Column(children: [
+          ListTile(title: Text(ph(ctx, 'pending_rx'), style: const TextStyle(fontWeight: FontWeight.bold))),
+          Expanded(child: PendingRequestsTab(onSentToPos: () => Navigator.of(ctx).maybePop())),
+        ]),
+      ),
     );
   }
 
   void _processCheckout(BuildContext context, PharmacyProvider pharmacy) {
     final session = pharmacy.currentSession;
+    final gross = session.cart.fold(0.0, (sum, item) => sum + item.subtotal);
+    final discountController = TextEditingController();
+    String payment = 'cash';
+    bool busy = false;
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(Provider.of<L10nProvider>(context).translate('ph_confirm_sale')),
-        content: Text('${Provider.of<L10nProvider>(context).translate('patient')}: ${session.patientName}\n${Provider.of<L10nProvider>(context).translate('ph_total')}: \$${session.cart.fold(0.0, (sum, item) => sum + item.subtotal).toStringAsFixed(2)}'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: Text(Provider.of<L10nProvider>(context).translate('cancel'))),
-          ElevatedButton(
-            onPressed: () {
-              final total = session.cart.fold(0.0, (sum, item) => sum + item.subtotal);
-              pharmacy.recordSale(session.cart, customerName: session.patientName);
-              
-              // Record in CostProvider for departmental finances
-              final costId = DateTime.now().millisecondsSinceEpoch.toString() + "_pharmacy";
-              final cost = Cost(
-                id: costId,
-                patientId: "pharmacy_sale", // Generic or specific patient if available
-                serviceName: "Pharmacy: Sale for ${session.patientName}",
-                totalAmount: total,
-                paidAmount: total, // Assuming cash/direct pay for now
-                date: DateTime.now(),
-                department: 'Pharmacy',
-              );
-              context.read<CostProvider>().addCost(cost);
-
-              pharmacy.removeSession(pharmacy.currentSessionIndex);
-              Navigator.pop(context);
-              
-              // Show success snackbar with print option
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(Provider.of<L10nProvider>(context).translate('ph_sale_recorded')),
-                  action: SnackBarAction(
-                    label: 'PRINT',
-                    onPressed: () {
-                      final details = session.cart.map((item) => {
-                        'name': item.drugName,
-                        'qty': 'x${item.quantity}',
-                      }).toList();
-                      _printAccountantReceipt(context, cost, session.patientName, details);
-                    },
-                  ),
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setLocal) {
+          final discount = (double.tryParse(discountController.text.trim()) ?? 0).clamp(0, gross).toDouble();
+          final total = gross - discount;
+          return AlertDialog(
+            title: Text(ph(dialogContext, 'confirm_sale')),
+            content: SizedBox(
+              width: 420,
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('${context.read<L10nProvider>().translate('patient')}: ${session.patientName}'),
+                const SizedBox(height: 8),
+                ...session.cart.map((item) {
+                  final drug = pharmacy.drugs.where((d) => d.id == item.drugId).firstOrNull;
+                  return Row(children: [
+                    Expanded(child: Text(item.drugName, overflow: TextOverflow.ellipsis)),
+                    Text(phStockText(dialogContext, item.quantity, drug?.unitsPerPack ?? 1, unitName: drug?.unitName), style: const TextStyle(fontSize: 12)),
+                    const SizedBox(width: 8),
+                    Text(phMoney(dialogContext, item.subtotal)),
+                  ]);
+                }),
+                const Divider(),
+                TextField(
+                  controller: discountController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(labelText: ph(dialogContext, 'discount'), isDense: true, border: const OutlineInputBorder()),
+                  onChanged: (_) => setLocal(() {}),
                 ),
-              );
-            },
-            child: Text(Provider.of<L10nProvider>(context).translate('confirm')),
-          ),
-        ],
+                const SizedBox(height: 8),
+                Wrap(spacing: 6, children: [
+                  for (final m in ['cash', 'card', 'credit'])
+                    ChoiceChip(label: Text(ph(dialogContext, 'pay_$m')), selected: payment == m, onSelected: (_) => setLocal(() => payment = m)),
+                ]),
+                const SizedBox(height: 12),
+                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  Text(ph(dialogContext, 'total'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  Text(phMoney(dialogContext, total), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20, color: Colors.teal)),
+                ]),
+              ]),
+            ),
+            actions: [
+              TextButton(onPressed: busy ? null : () => Navigator.pop(dialogContext), child: Text(ph(dialogContext, 'cancel'))),
+              FilledButton.icon(
+                icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.check),
+                label: Text(ph(dialogContext, 'confirm_sale')),
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setLocal(() => busy = true);
+                        final messenger = ScaffoldMessenger.of(context);
+                        final queuedBefore = pharmacy.pendingSyncCount;
+                        try {
+                          final tx = await pharmacy.sell(
+                            session.cart,
+                            discount: discount,
+                            paymentMethod: payment,
+                            customerName: session.patientName,
+                            patientId: session.originalPrescription?.patientId,
+                            prescriptionId: session.originalPrescription?.id,
+                          );
+                          if (!context.mounted) return;
+                          // Departmental finance keeps its own record of pharmacy income.
+                          final cost = Cost(
+                            id: '${tx.id}_pharmacy',
+                            patientId: session.originalPrescription?.patientId ?? 'pharmacy_sale',
+                            serviceName: 'Pharmacy: Sale for ${session.patientName}',
+                            totalAmount: tx.totalAmount,
+                            paidAmount: payment == 'credit' ? 0 : tx.totalAmount,
+                            date: DateTime.now(),
+                            department: 'Pharmacy',
+                          );
+                          context.read<CostProvider>().addCost(cost);
+                          pharmacy.removeSession(pharmacy.currentSessionIndex);
+                          Navigator.pop(dialogContext);
+                          final queued = pharmacy.pendingSyncCount > queuedBefore;
+                          messenger.showSnackBar(SnackBar(
+                            backgroundColor: queued ? Colors.orange.shade800 : Colors.green.shade700,
+                            content: Text(ph(context, queued ? 'sale_queued' : 'sale_done')),
+                            action: SnackBarAction(
+                              label: ph(context, 'print_receipt'),
+                              textColor: Colors.white,
+                              onPressed: () {
+                                final details = session.cart.map((item) => {'name': item.drugName, 'qty': 'x${item.quantity}'}).toList();
+                                _printAccountantReceipt(context, cost, session.patientName, details);
+                              },
+                            ),
+                          ));
+                        } on ClinicSystemApiException catch (e) {
+                          setLocal(() => busy = false);
+                          messenger.showSnackBar(SnackBar(
+                            backgroundColor: Colors.red.shade700,
+                            content: Text(e.code == 'PHARMACY_INSUFFICIENT_STOCK' ? '${ph(context, 'not_enough_stock')}: ${e.message}' : e.message),
+                          ));
+                          pharmacy.syncDrugsRemote();
+                        } catch (e) {
+                          setLocal(() => busy = false);
+                          messenger.showSnackBar(SnackBar(backgroundColor: Colors.red.shade700, content: Text('$e')));
+                        }
+                      },
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -2783,7 +1276,7 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
     final pharmacy = context.watch<PharmacyProvider>();
     final currentSession = pharmacy.currentSession;
     final cart = currentSession.cart;
-    
+
     // Calculate total price
     double total = cart.fold(0, (sum, item) => sum + item.subtotal);
 
@@ -2808,7 +1301,7 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
                       final session = pharmacy.activeSessions[index];
                       final isSelected = pharmacy.currentSessionIndex == index;
                       final sessionTotal = session.cart.fold(0.0, (sum, item) => sum + item.subtotal);
-                      
+
                       return Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: ChoiceChip(
@@ -2901,14 +1394,14 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
                           ),
                           isDense: true,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                          suffixIcon: _searchQuery.isNotEmpty 
+                          suffixIcon: _searchQuery.isNotEmpty
                             ? IconButton(
-                                icon: const Icon(Icons.clear, size: 18), 
+                                icon: const Icon(Icons.clear, size: 18),
                                 onPressed: () {
                                   _searchController.clear();
                                   setState(() => _searchQuery = '');
                                 }
-                              ) 
+                              )
                             : null,
                         ),
                         onChanged: (val) => setState(() => _searchQuery = val),
@@ -2917,33 +1410,19 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
                       // Control Row
                       Row(
                         children: [
-                          // Camera Toggle
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: _isCameraActive ? Colors.green.withOpacity(0.1) : Colors.grey[100],
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Row(
-                              children: [
-                                Transform.scale(
-                                  scale: 0.7,
-                                  child: CupertinoSwitch(
-                                    value: _isCameraActive,
-                                    activeColor: Colors.green,
-                                    onChanged: (val) => setState(() => _isCameraActive = val),
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  _isCameraActive 
-                                    ? context.watch<L10nProvider>().translate('ph_scan_on') 
-                                    : context.watch<L10nProvider>().translate('ph_scan_off'), 
-                                  style: TextStyle(fontSize: 12, color: _isCameraActive ? Colors.green[700] : Colors.grey[700], fontWeight: FontWeight.bold)
-                                ),
-                              ],
-                            ),
+                          FilledButton.tonalIcon(
+                            onPressed: () => _openContinuousScan(pharmacy),
+                            icon: const Icon(Icons.qr_code_scanner),
+                            label: Text(ph(context, 'continuous_scan')),
                           ),
+                          const SizedBox(width: 8),
+                          if (pharmacy.pendingPrescriptions.isNotEmpty)
+                            ActionChip(
+                              avatar: const Icon(Icons.assignment, size: 18, color: Colors.blue),
+                              label: Text('${pharmacy.pendingPrescriptions.length}'),
+                              tooltip: ph(context, 'pending_rx'),
+                              onPressed: () => _openPendingPrescriptions(context),
+                            ),
                           const Spacer(),
                           // Actions
                           TextButton.icon(
@@ -2965,73 +1444,6 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
                     ],
                   ),
                 ),
-                
-                // Camera Section (Conditional)
-                if (_isCameraActive)
-                  Container(
-                    height: 250,
-                    width: double.infinity,
-                    color: Colors.black,
-                    margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: (!kIsWeb && Platform.isWindows) 
-                        ? WindowsBarcodeScanner(
-                            onDetect: (value) {
-                              if (value != null) {
-                                 final drug = pharmacy.drugs.firstWhere(
-                                   (d) => d.barcode == value,
-                                   orElse: () => PharmacyDrug(id: '', name: '', category: '', formCategory: '', sellingPrice: 0, quantity: 0),
-                                 );
-                                 
-                                 setState(() => _isCameraActive = false);
-                                 _showFilteredDrugBrowser(
-                                   context,
-                                   pharmacy,
-                                   scannedBarcode: value,
-                                   highlightDrugId: drug.id.isNotEmpty ? drug.id : null,
-                                 );
-                              }
-                            },
-                            onClose: () => setState(() => _isCameraActive = false),
-                          )
-                        : Stack(
-                        children: [
-                          scanner.MobileScanner(
-                            controller: _cameraController,
-                            onDetect: (capture) {
-                              final List<scanner.Barcode> barcodes = capture.barcodes;
-                              for (final barcode in barcodes) {
-                                if (barcode.rawValue != null) {
-                                   final drug = pharmacy.drugs.firstWhere(
-                                     (d) => d.barcode == barcode.rawValue,
-                                     orElse: () => PharmacyDrug(id: '', name: '', category: '', formCategory: '', sellingPrice: 0, quantity: 0),
-                                   );
-                                   
-                                   setState(() => _isCameraActive = false);
-                                   _showFilteredDrugBrowser(
-                                     context,
-                                     pharmacy,
-                                     scannedBarcode: barcode.rawValue,
-                                     highlightDrugId: drug.id.isNotEmpty ? drug.id : null,
-                                   );
-                                   break;
-                                }
-                              }
-                            },
-                          ),
-                          Positioned(
-                            bottom: 10,
-                            right: 10,
-                            child: IconButton(
-                              icon: const Icon(Icons.flash_on, color: Colors.white),
-                              onPressed: () => _cameraController.toggleTorch(),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
 
                 // Cart List
                 Expanded(
@@ -3044,10 +1456,9 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
                               Icon(Icons.shopping_cart_outlined, size: 64, color: Colors.grey[200]),
                               const SizedBox(height: 16),
                               Text(
-                                context.watch<L10nProvider>().translate('ph_empty_cart').replaceFirst('{name}', currentSession.patientName), 
+                                context.watch<L10nProvider>().translate('ph_empty_cart').replaceFirst('{name}', currentSession.patientName),
                                 style: TextStyle(color: Colors.grey[500], fontSize: 16)
                               ),
-                              if (!_isCameraActive)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 8.0),
                                   child: Text(context.watch<L10nProvider>().translate('ph_scan_search_hint'), style: TextStyle(fontSize: 12, color: Colors.grey[400])),
@@ -3062,6 +1473,7 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
                         separatorBuilder: (ctx, i) => const Divider(height: 1),
                         itemBuilder: (context, index) {
                           final item = cart[index];
+                          final cartDrug = pharmacy.drugs.where((d) => d.id == item.drugId).firstOrNull;
                           return InkWell(
                             onTap: permissions.canModifyData ? () => _editCartItem(context, index, item, pharmacy) : null,
                             borderRadius: BorderRadius.circular(8),
@@ -3072,7 +1484,7 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
                                   CircleAvatar(
                                     radius: 20,
                                     backgroundColor: Colors.teal.shade50,
-                                    child: Text('${item.quantity}', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal)),
+                                    child: Text('${cartDrug != null && cartDrug.unitsPerPack > 1 && item.quantity % cartDrug.unitsPerPack == 0 ? item.quantity ~/ cartDrug.unitsPerPack : item.quantity}', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.teal)),
                                   ),
                                   const SizedBox(width: 16),
                                   Expanded(
@@ -3080,14 +1492,17 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text(item.drugName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                                        Text('\$${item.pricePerUnit.toStringAsFixed(2)} / unit', style: TextStyle(color: Colors.grey[600], fontSize: 13)),
+                                        Text(
+                                          '${phStockText(context, item.quantity, cartDrug?.unitsPerPack ?? 1, unitName: cartDrug?.unitName)} · ${phMoney(context, cartDrug?.sellingPrice ?? item.pricePerUnit)} / ${ph(context, 'pack')}',
+                                          style: TextStyle(color: Colors.grey[600], fontSize: 13),
+                                        ),
                                       ],
                                     ),
                                   ),
                                   Column(
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
-                                      Text('\$${item.subtotal.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Colors.teal)),
+                                      Text(phMoney(context, item.subtotal), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Colors.teal)),
                                       const Icon(Icons.edit, size: 14, color: Colors.grey),
                                     ],
                                   ),
@@ -3098,7 +1513,7 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
                         },
                       ),
                 ),
-                
+
                 // Checkout Bar
                 Container(
                   padding: const EdgeInsets.all(20),
@@ -3114,7 +1529,7 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(context.watch<L10nProvider>().translate('ph_total'), style: const TextStyle(color: Colors.grey, fontSize: 14)),
-                          Text('\$${total.toStringAsFixed(2)}', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.teal)),
+                          Text(phMoney(context, total), style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.teal)),
                         ],
                       ),
                       ElevatedButton.icon(
@@ -3123,7 +1538,7 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
                         label: Text(context.watch<L10nProvider>().translate('ph_checkout'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 16),
-                          backgroundColor: Colors.teal, 
+                          backgroundColor: Colors.teal,
                           foregroundColor: Colors.white,
                           elevation: 4,
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
@@ -3142,49 +1557,70 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
 
 
   void _editCartItem(BuildContext context, int index, TransactionItem item, PharmacyProvider pharmacy) {
-    final qtyController = TextEditingController(text: item.quantity.toString());
+    final drug = pharmacy.drugs.where((d) => d.id == item.drugId).firstOrNull;
+    final upp = drug?.unitsPerPack ?? 1;
+    final packs = TextEditingController(text: '${item.quantity ~/ upp}');
+    final units = TextEditingController(text: '${item.quantity % upp}');
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         title: Text(item.drugName),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: qtyController,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(labelText: context.watch<L10nProvider>().translate('ph_quantity'), border: const OutlineInputBorder()),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (drug != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text('${ph(dialogContext, 'stock')}: ${phStockText(dialogContext, drug.quantity, upp, unitName: drug.unitName)}'),
             ),
-          ],
-        ),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: packs,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(labelText: ph(dialogContext, 'packs_qty'), border: const OutlineInputBorder()),
+              ),
+            ),
+            if (upp > 1) ...[
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: units,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(labelText: drug?.unitName?.isNotEmpty == true ? drug!.unitName : ph(dialogContext, 'unit'), border: const OutlineInputBorder()),
+                ),
+              ),
+            ],
+          ]),
+        ]),
         actions: [
           TextButton(
-            onPressed: context.read<PermissionProvider>().canModifyData ? () {
-              final cart = List<TransactionItem>.from(pharmacy.currentSession.cart);
-              cart.removeAt(index);
+            onPressed: () {
+              final cart = List<TransactionItem>.from(pharmacy.currentSession.cart)..removeAt(index);
               pharmacy.updateCurrentSessionCart(cart);
-              Navigator.pop(context);
-            } : null,
+              Navigator.pop(dialogContext);
+            },
             style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: Text(context.watch<L10nProvider>().translate('ph_remove_cart')),
+            child: Text(ph(dialogContext, 'remove')),
           ),
-          ElevatedButton(
-            onPressed: context.read<PermissionProvider>().canModifyData ? () {
-              final newQty = int.tryParse(qtyController.text) ?? item.quantity;
-              if (newQty > 0) {
-                 final cart = List<TransactionItem>.from(pharmacy.currentSession.cart);
-                 cart[index] = TransactionItem(
-                   drugId: item.drugId,
-                   drugName: item.drugName,
-                   quantity: newQty,
-                   pricePerUnit: item.pricePerUnit,
-                   subtotal: newQty * item.pricePerUnit,
-                 );
-                 pharmacy.updateCurrentSessionCart(cart);
-                 Navigator.pop(context);
+          FilledButton(
+            onPressed: () {
+              final newQty = (int.tryParse(packs.text.trim()) ?? 0) * upp + (upp > 1 ? (int.tryParse(units.text.trim()) ?? 0) : 0);
+              if (newQty <= 0) return;
+              if (drug != null && newQty > drug.quantity) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor: Colors.red.shade700, content: Text(ph(context, 'not_enough_stock'))));
+                return;
               }
-            } : null,
-            child: const Text('Update'),
+              final cart = List<TransactionItem>.from(pharmacy.currentSession.cart);
+              cart[index] = TransactionItem(
+                drugId: item.drugId,
+                drugName: item.drugName,
+                quantity: newQty,
+                pricePerUnit: item.pricePerUnit,
+                subtotal: newQty * item.pricePerUnit,
+              );
+              pharmacy.updateCurrentSessionCart(cart);
+              Navigator.pop(dialogContext);
+            },
+            child: Text(ph(dialogContext, 'save')),
           ),
         ],
       ),
@@ -3216,56 +1652,6 @@ class _SalesTabState extends State<SalesTab> with AutomaticKeepAliveClientMixin 
   }
 }
 
-
-class FocusAreaPainter extends CustomPainter {
-  final Rect area;
-  
-  FocusAreaPainter({required this.area});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = Colors.white.withOpacity(0.8)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.0;
-
-    final rect = Rect.fromLTRB(
-      area.left * size.width,
-      area.top * size.height,
-      area.right * size.width,
-      area.bottom * size.height,
-    );
-
-    // Draw four angles
-    const cornerSize = 30.0;
-    
-    // Top Left
-    canvas.drawLine(Offset(rect.left, rect.top), Offset(rect.left + cornerSize, rect.top), paint);
-    canvas.drawLine(Offset(rect.left, rect.top), Offset(rect.left, rect.top + cornerSize), paint);
-    
-    // Top Right
-    canvas.drawLine(Offset(rect.right, rect.top), Offset(rect.right - cornerSize, rect.top), paint);
-    canvas.drawLine(Offset(rect.right, rect.top), Offset(rect.right, rect.top + cornerSize), paint);
-    
-    // Bottom Left
-    canvas.drawLine(Offset(rect.left, rect.bottom), Offset(rect.left + cornerSize, rect.bottom), paint);
-    canvas.drawLine(Offset(rect.left, rect.bottom), Offset(rect.left, rect.bottom - cornerSize), paint);
-    
-    // Bottom Right
-    canvas.drawLine(Offset(rect.right, rect.bottom), Offset(rect.right - cornerSize, rect.bottom), paint);
-    canvas.drawLine(Offset(rect.right, rect.bottom), Offset(rect.right, rect.bottom - cornerSize), paint);
-
-    // Darken exterior
-    final outsidePaint = Paint()..color = Colors.black.withOpacity(0.4);
-    canvas.drawRect(Rect.fromLTRB(0, 0, size.width, rect.top), outsidePaint); // Top
-    canvas.drawRect(Rect.fromLTRB(0, rect.bottom, size.width, size.height), outsidePaint); // Bottom
-    canvas.drawRect(Rect.fromLTRB(0, rect.top, rect.left, rect.bottom), outsidePaint); // Left
-    canvas.drawRect(Rect.fromLTRB(rect.right, rect.top, size.width, rect.bottom), outsidePaint); // Right
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
 
 class _DrugBrowserModal extends StatefulWidget {
   final PharmacyProvider pharmacy;
@@ -3302,7 +1688,7 @@ class _DrugBrowserModalState extends State<_DrugBrowserModal> {
 
     // Search filter
     if (_searchQuery.isNotEmpty) {
-      filtered = filtered.where((d) => 
+      filtered = filtered.where((d) =>
         d.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
         (d.barcode?.toLowerCase().contains(_searchQuery.toLowerCase()) ?? false)
       ).toList();
@@ -3490,16 +1876,16 @@ class _DrugBrowserModalState extends State<_DrugBrowserModal> {
                                 ),
                               ),
                             ),
-                          
+
                           _buildSidebarHeader(context, l10n.translate('category'), Icons.category),
                           _buildSidebarItem(context, 'All Categories', _selectedCategory == null, () => setState(() => _selectedCategory = null)),
                           ...categories.map((cat) => _buildSidebarItem(context, cat, _selectedCategory == cat, () => setState(() => _selectedCategory = cat))),
-                          
+
                           const Divider(),
                           _buildSidebarHeader(context, l10n.translate('ph_dosage_form'), Icons.medication_liquid),
                           _buildSidebarItem(context, 'All Forms', _selectedForm == null, () => setState(() => _selectedForm = null)),
                           ...forms.map((form) => _buildSidebarItem(context, form, _selectedForm == form, () => setState(() => _selectedForm = form))),
-                          
+
                           const Divider(),
                           _buildSidebarHeader(context, l10n.translate('boxes'), Icons.inbox),
                           _buildSidebarItem(context, 'All Boxes', _selectedBox == null, () => setState(() => _selectedBox = null)),
@@ -3543,9 +1929,9 @@ class _DrugBrowserModalState extends State<_DrugBrowserModal> {
                                   itemCount: _filteredDrugs.length,
                                   itemBuilder: (context, index) {
                                     final drug = _filteredDrugs[index];
-                                    final isHighlighted = drug.id == widget.highlightDrugId || 
+                                    final isHighlighted = drug.id == widget.highlightDrugId ||
                                                          drug.barcode == widget.scannedBarcode;
-                      
+
                       return Container(
                         margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                         decoration: BoxDecoration(
@@ -3812,7 +2198,7 @@ class _DrugBrowserModalState extends State<_DrugBrowserModal> {
                 ],
               ),
               const SizedBox(height: 8),
-              Text('${context.watch<L10nProvider>().translate('total')}: \$${(drug.sellingPrice * quantity).toStringAsFixed(2)}', 
+              Text('${context.watch<L10nProvider>().translate('total')}: \$${(drug.sellingPrice * quantity).toStringAsFixed(2)}',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.teal)),
             ],
           ),
@@ -3835,114 +2221,6 @@ class _DrugBrowserModalState extends State<_DrugBrowserModal> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class AlertsTab extends StatelessWidget {
-  const AlertsTab({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final pharmacy = context.watch<PharmacyProvider>();
-    final List<PharmacyDrug> sortedDrugs = List.from(pharmacy.drugs);
-    sortedDrugs.sort((a, b) {
-      // Primary sort by box (using master list order)
-      final boxA = a.box ?? '';
-      final boxB = b.box ?? '';
-      
-      if (boxA.isEmpty && boxB.isEmpty) return a.name.compareTo(b.name);
-      if (boxA.isEmpty) return 1;
-      if (boxB.isEmpty) return -1;
-      
-      final indexA = pharmacy.boxes.indexOf(boxA);
-      final indexB = pharmacy.boxes.indexOf(boxB);
-      
-      if (indexA != -1 && indexB != -1) {
-        if (indexA != indexB) return indexA.compareTo(indexB);
-      } else {
-        if (boxA != boxB) return boxA.compareTo(boxB);
-      }
-      
-      return a.name.compareTo(b.name);
-    });
-    final lowStock = sortedDrugs.where((d) => d.isLowStock).toList();
-    final expiring = sortedDrugs.where((d) => d.isExpiringSoon).toList();
-
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        if (lowStock.isNotEmpty) ...[
-          Text(context.watch<L10nProvider>().translate('ph_low_stock'), style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
-          ...lowStock.map((d) => ListTile(title: Text(d.name), subtitle: Text('Qty: ${d.quantity}'))),
-          const Divider(),
-        ],
-        if (expiring.isNotEmpty) ...[
-          Text(context.watch<L10nProvider>().translate('ph_expiring_soon'), style: const TextStyle(color: Colors.orange, fontWeight: FontWeight.bold)),
-          ...expiring.map((d) => ListTile(title: Text(d.name), subtitle: Text('Exp: ${DateFormat('yyyy-MM-dd').format(d.expirationDate!)}'))),
-        ],
-        if (lowStock.isEmpty && expiring.isEmpty)
-          Center(child: Padding(padding: const EdgeInsets.only(top: 100), child: Text(context.watch<L10nProvider>().translate('ph_no_alerts')))),
-      ],
-    );
-  }
-}
-
-class HistoryTab extends StatelessWidget {
-  const HistoryTab({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final pharmacy = context.watch<PharmacyProvider>();
-    return Column(
-      children: [
-        Container(
-          padding: const EdgeInsets.all(20),
-          color: Colors.blue.shade900, // Helper for dark blue
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              _StatCard(label: context.watch<L10nProvider>().translate('ph_total_income'), amount: pharmacy.totalIncome, color: Colors.greenAccent),
-              _StatCard(label: context.watch<L10nProvider>().translate('ph_total_expenses'), amount: pharmacy.totalExpenses, color: Colors.orangeAccent),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            itemCount: pharmacy.transactions.length,
-            itemBuilder: (context, index) {
-              final tx = pharmacy.transactions[index];
-              final isSale = tx.type == TransactionType.sale;
-              return Card(
-                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                child: ExpansionTile(
-                  leading: Icon(isSale ? Icons.arrow_upward : Icons.arrow_downward, color: isSale ? Colors.green : Colors.red),
-                  title: Text('${isSale ? context.watch<L10nProvider>().translate('ph_sale') : context.watch<L10nProvider>().translate('ph_purchase')} - \$${tx.totalAmount.toStringAsFixed(2)}'),
-                  subtitle: Text(DateFormat('yyyy-MM-dd HH:mm').format(tx.date)),
-                  children: tx.items.map((it) => ListTile(title: Text(it.drugName), subtitle: Text('${it.quantity} ${context.watch<L10nProvider>().translate('ph_units')}'), trailing: Text('\$${it.subtotal.toStringAsFixed(2)}'))).toList(),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _StatCard extends StatelessWidget {
-  final String label;
-  final double amount;
-  final Color color;
-  const _StatCard({required this.label, required this.amount, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-        Text('\$${amount.toStringAsFixed(0)}', style: TextStyle(color: color, fontSize: 20, fontWeight: FontWeight.bold)),
-      ],
     );
   }
 }
@@ -4027,7 +2305,7 @@ class _BoxManagementTabState extends State<BoxManagementTab> {
                 pharmacy.updateBox(oldName, controller.text);
                 Navigator.pop(context);
               }
-            }, 
+            },
             child: const Text('Save')
           ),
         ],
@@ -4047,7 +2325,7 @@ class _BoxManagementTabState extends State<BoxManagementTab> {
             onPressed: () {
               pharmacy.deleteBox(box);
               Navigator.pop(context);
-            }, 
+            },
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
             child: Text(context.watch<L10nProvider>().translate('delete'))
           ),
@@ -4189,7 +2467,7 @@ class _SupplierManagementTabState extends State<SupplierManagementTab> with Auto
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (supplier.contactNumber != null && supplier.contactNumber!.isNotEmpty) 
+                        if (supplier.contactNumber != null && supplier.contactNumber!.isNotEmpty)
                           Text('${context.watch<L10nProvider>().translate('phone')}: ${supplier.contactNumber}'),
                         if (supplier.email != null && supplier.email!.isNotEmpty)
                           Text('${context.watch<L10nProvider>().translate('email')}: ${supplier.email}'),
@@ -4257,7 +2535,7 @@ class _SupplierManagementTabState extends State<SupplierManagementTab> with Auto
           ElevatedButton(
             onPressed: context.read<PermissionProvider>().canModifyData ? () {
               if (nameCtrl.text.isEmpty) return;
-              
+
               final newSupplier = PharmacySupplier(
                 id: supplier?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
                 name: nameCtrl.text,
@@ -4299,22 +2577,6 @@ class _SupplierManagementTabState extends State<SupplierManagementTab> with Auto
           ),
         ],
       ),
-    );
-  }
-}
-
-class SmartAddScreen extends StatelessWidget {
-  const SmartAddScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(context.watch<L10nProvider>().translate('ph_smart_drug_add_title')),
-        backgroundColor: Colors.purple,
-        foregroundColor: Colors.white,
-      ),
-      body: const SmartAddTab(),
     );
   }
 }

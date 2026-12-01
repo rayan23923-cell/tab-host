@@ -79,7 +79,6 @@ import 'providers/laboratory_provider.dart';
 import 'providers/xray_provider.dart';
 import 'providers/notification_control_provider.dart';
 import 'screens/tv_setup_screen.dart';
-import 'providers/gudea_provider.dart';
 import 'providers/cosmetic_provider.dart';
 import 'screens/cosmetic_screen.dart';
 import 'screens/medical_assessment_screen.dart';
@@ -299,7 +298,6 @@ void main() {
             create: (_) => NotificationControlProvider(),
             update: (_, permissions, notifier) => notifier!..initListeners(permissions),
           ),
-          ChangeNotifierProvider(create: (_) => GudeaProvider()),
           ChangeNotifierProxyProvider<PermissionProvider, CosmeticProvider>(
             create: (_) => CosmeticProvider(),
             update: (_, permissionProvider, cosmeticProvider) => cosmeticProvider!..updateCurrentUser(permissionProvider.currentUser),

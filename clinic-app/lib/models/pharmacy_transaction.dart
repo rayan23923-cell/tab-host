@@ -1,4 +1,16 @@
-enum TransactionType { sale, purchase }
+enum TransactionType {
+  sale,
+  purchase,
+  /// A customer return of (part of) a sale. Stored as "return" on the server.
+  refund;
+
+  String get wireName => this == TransactionType.refund ? 'return' : name;
+
+  static TransactionType fromWire(String? value) {
+    if (value == 'return') return TransactionType.refund;
+    return TransactionType.values.firstWhere((t) => t.name == value, orElse: () => TransactionType.sale);
+  }
+}
 
 class PharmacyTransaction {
   final String id;
@@ -9,6 +21,15 @@ class PharmacyTransaction {
   final String? customerName;
   final String? handledBy;
   final String clinicId;
+  final double discount;
+  /// What the sold stock cost (from batch purchase prices), for profit.
+  final double costAmount;
+  final String? paymentMethod;
+  /// For a return: the id of the sale it returns.
+  final String? referenceId;
+  final String? invoiceNumber;
+  /// False while the sale waits on this device to reach the server.
+  final bool synced;
 
   PharmacyTransaction({
     required this.id,
@@ -19,31 +40,49 @@ class PharmacyTransaction {
     this.customerName,
     this.handledBy,
     this.clinicId = 'main_clinic',
+    this.discount = 0,
+    this.costAmount = 0,
+    this.paymentMethod,
+    this.referenceId,
+    this.invoiceNumber,
+    this.synced = true,
   });
 
   Map<String, dynamic> toMap() {
     return {
       'id': id,
-      'type': type.name,
+      'type': type.wireName,
       'items': items.map((i) => i.toMap()).toList(),
       'totalAmount': totalAmount,
       'date': date.toIso8601String(),
       'customerName': customerName,
       'handledBy': handledBy,
       'clinicId': clinicId,
+      'discount': discount,
+      'costAmount': costAmount,
+      'paymentMethod': paymentMethod,
+      'referenceId': referenceId,
+      'invoiceNumber': invoiceNumber,
+      'synced': synced,
     };
   }
 
   factory PharmacyTransaction.fromMap(Map<String, dynamic> map) {
     return PharmacyTransaction(
       id: map['id'],
-      type: TransactionType.values.byName(map['type']),
-      items: (map['items'] as List).map((i) => TransactionItem.fromMap(i)).toList(),
+      type: TransactionType.fromWire(map['type'] as String?),
+      items: ((map['items'] as List?) ?? const []).map((i) => TransactionItem.fromMap(Map<String, dynamic>.from(i as Map))).toList(),
       totalAmount: (map['totalAmount'] as num).toDouble(),
-      date: DateTime.parse(map['date']),
+      date: DateTime.tryParse(map['date']?.toString() ?? '') ?? DateTime.now(),
       customerName: map['customerName'],
       handledBy: map['handledBy'],
       clinicId: map['clinicId'] ?? 'main_clinic',
+      discount: (map['discount'] as num?)?.toDouble() ?? 0,
+      costAmount: (map['costAmount'] as num?)?.toDouble() ?? 0,
+      paymentMethod: map['paymentMethod'],
+      referenceId: map['referenceId'],
+      invoiceNumber: map['invoiceNumber'],
+      synced: map['synced'] ?? true,
     );
   }
 
@@ -56,6 +95,7 @@ class PharmacyTransaction {
     String? customerName,
     String? handledBy,
     String? clinicId,
+    bool? synced,
   }) {
     return PharmacyTransaction(
       id: id ?? this.id,
@@ -66,6 +106,12 @@ class PharmacyTransaction {
       customerName: customerName ?? this.customerName,
       handledBy: handledBy ?? this.handledBy,
       clinicId: clinicId ?? this.clinicId,
+      discount: discount,
+      costAmount: costAmount,
+      paymentMethod: paymentMethod,
+      referenceId: referenceId,
+      invoiceNumber: invoiceNumber,
+      synced: synced ?? this.synced,
     );
   }
 }
@@ -97,11 +143,11 @@ class TransactionItem {
 
   factory TransactionItem.fromMap(Map<String, dynamic> map) {
     return TransactionItem(
-      drugId: map['drugId'],
-      drugName: map['drugName'],
-      quantity: map['quantity'],
-      pricePerUnit: (map['pricePerUnit'] as num).toDouble(),
-      subtotal: (map['subtotal'] as num).toDouble(),
+      drugId: map['drugId'] ?? '',
+      drugName: map['drugName'] ?? '',
+      quantity: (map['quantity'] as num?)?.toInt() ?? 0,
+      pricePerUnit: (map['pricePerUnit'] as num?)?.toDouble() ?? 0,
+      subtotal: (map['subtotal'] as num?)?.toDouble() ?? 0,
     );
   }
 }
