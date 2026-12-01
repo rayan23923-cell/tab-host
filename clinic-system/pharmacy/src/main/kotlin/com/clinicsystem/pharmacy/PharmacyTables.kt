@@ -24,6 +24,10 @@ object PharmacyDrugsTable : Table("pharmacy_drugs") {
     val code = varchar("code", 128).nullable()
     val strength = varchar("strength", 128).nullable()
     val usageAr = text("usage_ar").nullable()
+    val genericName = varchar("generic_name", 255).nullable()
+    val unitsPerPack = integer("units_per_pack").default(1)
+    val unitName = varchar("unit_name", 64).nullable()
+    val unitPrice = double("unit_price").nullable()
 
     override val primaryKey = PrimaryKey(id)
 }
@@ -38,6 +42,14 @@ object PharmacyTransactionsTable : Table("pharmacy_transactions") {
     val customerName = varchar("customer_name", 255).nullable()
     val handledBy = varchar("handled_by", 255).nullable()
     val createdAt = varchar("created_at", 64)
+    val discount = double("discount").default(0.0)
+    val costAmount = double("cost_amount").default(0.0)
+    val paymentMethod = varchar("payment_method", 32).nullable()
+    val patientId = varchar("patient_id", 36).nullable()
+    val prescriptionId = varchar("prescription_id", 64).nullable()
+    val referenceId = varchar("reference_id", 64).nullable()
+    val supplierId = varchar("supplier_id", 36).nullable()
+    val invoiceNumber = varchar("invoice_number", 128).nullable()
 
     override val primaryKey = PrimaryKey(id)
 }
@@ -69,4 +81,47 @@ object PharmacyBoxesTable : Table("pharmacy_boxes") {
     val name = varchar("name", 128)
 
     override val primaryKey = PrimaryKey(clinicId, name)
+}
+
+object PharmacyBatchesTable : Table("pharmacy_batches") {
+    val id = varchar("id", 64)
+    val clinicId = varchar("clinic_id", 36)
+    val drugId = varchar("drug_id", 36)
+    val batchNumber = varchar("batch_number", 128).nullable()
+    val expiryDate = varchar("expiry_date", 32).nullable()
+    val quantity = integer("quantity").default(0)
+    val initialQuantity = integer("initial_quantity").default(0)
+    val purchasePrice = double("purchase_price").default(0.0)
+    val supplierId = varchar("supplier_id", 36).nullable()
+    val invoiceNumber = varchar("invoice_number", 128).nullable()
+    val receivedAt = varchar("received_at", 64)
+    val createdAt = varchar("created_at", 64)
+
+    override val primaryKey = PrimaryKey(id)
+}
+
+object PharmacyStockMovementsTable : Table("pharmacy_stock_movements") {
+    val id = varchar("id", 64)
+    val clinicId = varchar("clinic_id", 36)
+    val drugId = varchar("drug_id", 36)
+    val batchId = varchar("batch_id", 64).nullable()
+    val type = varchar("type", 16)
+    val quantityDelta = integer("quantity_delta")
+    val unitCost = double("unit_cost").nullable()
+    val unitPrice = double("unit_price").nullable()
+    val reason = text("reason").nullable()
+    val referenceId = varchar("reference_id", 64).nullable()
+    val userId = varchar("user_id", 36).nullable()
+    val userName = varchar("user_name", 255).nullable()
+    val createdAt = varchar("created_at", 64)
+
+    override val primaryKey = PrimaryKey(id)
+}
+
+object PharmacyDrugBarcodesTable : Table("pharmacy_drug_barcodes") {
+    val clinicId = varchar("clinic_id", 36)
+    val barcode = varchar("barcode", 128)
+    val drugId = varchar("drug_id", 36)
+
+    override val primaryKey = PrimaryKey(clinicId, barcode)
 }

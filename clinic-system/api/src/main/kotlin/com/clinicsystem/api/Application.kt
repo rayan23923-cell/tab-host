@@ -33,6 +33,7 @@ import com.clinicsystem.api.routes.conditionsRoutes
 import com.clinicsystem.api.routes.notesRoutes
 import com.clinicsystem.api.routes.cosmeticRoutes
 import com.clinicsystem.api.routes.pharmacyRoutes
+import com.clinicsystem.api.routes.pharmacyStockRoutes
 import com.clinicsystem.api.routes.queueRoutes
 import com.clinicsystem.api.routes.queueWindowRoutes
 import com.clinicsystem.api.routes.xrayRoutes
@@ -93,6 +94,7 @@ import com.clinicsystem.pharmacy.PharmacyDrugImageStorage
 import com.clinicsystem.pharmacy.PharmacyDrugRepository
 import com.clinicsystem.pharmacy.PharmacyDrugService
 import com.clinicsystem.pharmacy.PharmacyMigrations
+import com.clinicsystem.pharmacy.PharmacyStockService
 import com.clinicsystem.pharmacy.PharmacySupplierService
 import com.clinicsystem.pharmacy.PharmacyTransactionService
 import com.clinicsystem.patients.ExposedPatientFileRepository
@@ -277,6 +279,7 @@ fun Application.module(
     val pharmacySupplierService = PharmacySupplierService(ExposedPharmacySupplierRepository(database))
     val pharmacyCategoryService = PharmacyCategoryService(ExposedPharmacyCategoryRepository(database))
     val pharmacyBoxService = PharmacyBoxService(ExposedPharmacyBoxRepository(database))
+    val pharmacyStockService = PharmacyStockService(database)
     val medicalConditionService = MedicalConditionService(ExposedMedicalConditionRepository(database))
     val oralConditionService = OralConditionService(ExposedOralConditionRepository(database))
     val noteService = NoteService(ExposedNoteRepository(database))
@@ -326,9 +329,11 @@ fun Application.module(
             pharmacySupplierService,
             pharmacyCategoryService,
             pharmacyBoxService,
+            pharmacyStockService,
             clinicUsers,
             jwtService,
         )
+        pharmacyStockRoutes(pharmacyDrugService, pharmacyStockService, clinicUsers, jwtService)
         pharmacyDrugImageRoutes(pharmacyDrugImageService, clinicUsers, jwtService)
         conditionsRoutes(medicalConditionService, oralConditionService, clinicUsers, jwtService)
         notesRoutes(noteService, todoItemService, clinicUsers, jwtService)

@@ -24,6 +24,10 @@ data class PharmacyDrugRequest(
     val strength: String? = null,
     val usageAr: String? = null,
     val id: String? = null,
+    val genericName: String? = null,
+    val unitsPerPack: Int = 1,
+    val unitName: String? = null,
+    val unitPrice: Double? = null,
 )
 
 @Serializable
@@ -48,6 +52,10 @@ data class PharmacyDrugResponse(
     val code: String?,
     val strength: String?,
     val usageAr: String?,
+    val genericName: String? = null,
+    val unitsPerPack: Int = 1,
+    val unitName: String? = null,
+    val unitPrice: Double? = null,
 )
 
 /** [items] is a free-form JSON array: the client's own `TransactionItem` list, round-tripped
@@ -74,6 +82,14 @@ data class PharmacyTransactionResponse(
     val customerName: String?,
     val handledBy: String?,
     val createdAt: String,
+    val discount: Double = 0.0,
+    val costAmount: Double = 0.0,
+    val paymentMethod: String? = null,
+    val patientId: String? = null,
+    val prescriptionId: String? = null,
+    val referenceId: String? = null,
+    val supplierId: String? = null,
+    val invoiceNumber: String? = null,
 )
 
 @Serializable

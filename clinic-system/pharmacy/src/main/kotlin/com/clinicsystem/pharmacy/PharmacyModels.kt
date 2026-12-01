@@ -25,6 +25,12 @@ data class PharmacyDrug(
     val code: String?,
     val strength: String?,
     val usageAr: String?,
+    val genericName: String? = null,
+    /** How many sellable units (strips, ampoules...) make one pack. Stock quantities are in units. */
+    val unitsPerPack: Int = 1,
+    val unitName: String? = null,
+    /** Price of one unit; null means sellingPrice / unitsPerPack. */
+    val unitPrice: Double? = null,
 )
 
 /** Matches the Flutter client's `PharmacyTransaction` model (a sale or a purchase).
@@ -41,6 +47,16 @@ data class PharmacyTransaction(
     val customerName: String?,
     val handledBy: String?,
     val createdAt: String,
+    val discount: Double = 0.0,
+    /** What the sold stock cost, from each batch's purchase price — for profit reports. */
+    val costAmount: Double = 0.0,
+    val paymentMethod: String? = null,
+    val patientId: String? = null,
+    val prescriptionId: String? = null,
+    /** For a return: the sale it returns. */
+    val referenceId: String? = null,
+    val supplierId: String? = null,
+    val invoiceNumber: String? = null,
 )
 
 /** Matches the Flutter client's `PharmacySupplier` model. */

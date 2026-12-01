@@ -23,6 +23,9 @@ import com.clinicsystem.pharmacy.PharmacyCategory
 import com.clinicsystem.pharmacy.PharmacyCategoryService
 import com.clinicsystem.pharmacy.PharmacyDrug
 import com.clinicsystem.pharmacy.PharmacyDrugService
+import com.clinicsystem.identity.user.ClinicUser
+import com.clinicsystem.pharmacy.PharmacyStockService
+import com.clinicsystem.pharmacy.StockActor
 import com.clinicsystem.pharmacy.PharmacySupplier
 import com.clinicsystem.pharmacy.PharmacySupplierService
 import com.clinicsystem.pharmacy.PharmacyTransaction
@@ -49,6 +52,7 @@ fun Route.pharmacyRoutes(
     suppliers: PharmacySupplierService,
     categories: PharmacyCategoryService,
     boxes: PharmacyBoxService,
+    stock: PharmacyStockService,
     clinicUsers: ClinicUserRepository,
     jwtService: JwtService,
 ) {
@@ -84,8 +88,13 @@ fun Route.pharmacyRoutes(
                 strength = request.strength,
                 usageAr = request.usageAr,
                 id = request.id,
+                genericName = request.genericName,
+                unitsPerPack = request.unitsPerPack,
+                unitName = request.unitName,
+                unitPrice = request.unitPrice,
             )
-            call.respond(HttpStatusCode.Created, drug.toResponse())
+            stock.onDrugCreated(drug, caller.toActor())
+            call.respond(HttpStatusCode.Created, drugs.getDrug(drug.id).toResponse())
         }
         put("/{id}") {
             val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
@@ -115,9 +124,14 @@ fun Route.pharmacyRoutes(
                     code = request.code,
                     strength = request.strength,
                     usageAr = request.usageAr,
+                    genericName = request.genericName,
+                    unitsPerPack = request.unitsPerPack.coerceAtLeast(1),
+                    unitName = request.unitName,
+                    unitPrice = request.unitPrice,
                 )
             }
-            call.respond(updated.toResponse())
+            stock.onDrugEdited(existing, updated, caller.toActor())
+            call.respond(drugs.getDrug(updated.id).toResponse())
         }
         delete("/{id}") {
             val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PHARMACY)
@@ -125,6 +139,7 @@ fun Route.pharmacyRoutes(
             call.requireClinicAccess(caller, clinicId)
             val existing = call.findDrugInClinic(drugs, clinicId)
             drugs.deleteDrug(existing.id)
+            stock.onDrugDeleted(clinicId, existing.id)
             call.respond(HttpStatusCode.NoContent)
         }
     }
@@ -285,7 +300,9 @@ fun Route.pharmacyRoutes(
     }
 }
 
-private suspend fun ApplicationCall.findDrugInClinic(drugs: PharmacyDrugService, clinicId: String): PharmacyDrug {
+internal fun ClinicUser.toActor() = StockActor(userId = id, userName = username)
+
+internal suspend fun ApplicationCall.findDrugInClinic(drugs: PharmacyDrugService, clinicId: String): PharmacyDrug {
     val id = parameters["id"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing pharmacy drug id")
     val drug = drugs.getDrug(id)
     if (drug.clinicId != clinicId) throw AppException.NotFound(code = "PHARMACY_DRUG_NOT_FOUND", message = "Pharmacy drug not found")
@@ -313,6 +330,9 @@ private fun ApplicationCall.categoryType(): String = request.queryParameters["ty
 private fun ApplicationCall.categoryName(): String =
     parameters["name"] ?: throw AppException.Validation(code = "MISSING_NAME", message = "Missing name")
 
+internal fun ApplicationCall.pharmacyClinicId(): String =
+    parameters["clinicId"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing clinic id")
+
 private fun ApplicationCall.clinicId(): String =
     parameters["clinicId"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing clinic id")
 
@@ -326,11 +346,14 @@ internal fun PharmacyDrug.toResponse() = PharmacyDrugResponse(
     box = box, boxPosition = boxPosition, lowStockThreshold = lowStockThreshold,
     imagePath = if (imagePath != null) "/api/v1/clinics/$clinicId/pharmacy-drugs/$id/image" else null,
     supplierId = supplierId, code = code, strength = strength, usageAr = usageAr,
+    genericName = genericName, unitsPerPack = unitsPerPack, unitName = unitName, unitPrice = unitPrice,
 )
 
-private fun PharmacyTransaction.toResponse() = PharmacyTransactionResponse(
+internal fun PharmacyTransaction.toResponse() = PharmacyTransactionResponse(
     id = id, clinicId = clinicId, type = type, items = Json.parseToJsonElement(itemsJson),
     totalAmount = totalAmount, date = date, customerName = customerName, handledBy = handledBy, createdAt = createdAt,
+    discount = discount, costAmount = costAmount, paymentMethod = paymentMethod, patientId = patientId,
+    prescriptionId = prescriptionId, referenceId = referenceId, supplierId = supplierId, invoiceNumber = invoiceNumber,
 )
 
 private fun PharmacySupplier.toResponse() = PharmacySupplierResponse(

@@ -1,0 +1,147 @@
+package com.clinicsystem.api.dto
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class PharmacyBatchResponse(
+    val id: String,
+    val drugId: String,
+    val batchNumber: String?,
+    val expiryDate: String?,
+    val quantity: Int,
+    val initialQuantity: Int,
+    val purchasePrice: Double,
+    val supplierId: String?,
+    val invoiceNumber: String?,
+    val receivedAt: String,
+    val isExpired: Boolean,
+)
+
+@Serializable
+data class PharmacyExpiringBatchResponse(
+    val batch: PharmacyBatchResponse,
+    val drugName: String,
+)
+
+@Serializable
+data class PharmacyStockMovementResponse(
+    val id: String,
+    val drugId: String,
+    val batchId: String?,
+    val type: String,
+    val quantityDelta: Int,
+    val unitCost: Double?,
+    val unitPrice: Double?,
+    val reason: String?,
+    val referenceId: String?,
+    val userId: String?,
+    val userName: String?,
+    val createdAt: String,
+)
+
+@Serializable
+data class PharmacyReceiptLineRequest(
+    val drugId: String,
+    val batchNumber: String? = null,
+    val expiryDate: String? = null,
+    val quantity: Int,
+    val purchasePrice: Double = 0.0,
+    val sellingPrice: Double? = null,
+    val unitPrice: Double? = null,
+)
+
+@Serializable
+data class PharmacyReceiptRequest(
+    val items: List<PharmacyReceiptLineRequest>,
+    val supplierId: String? = null,
+    val invoiceNumber: String? = null,
+    val date: String? = null,
+    val id: String? = null,
+)
+
+@Serializable
+data class PharmacySaleLineRequest(
+    val drugId: String,
+    val quantity: Int,
+    val unitPrice: Double? = null,
+)
+
+@Serializable
+data class PharmacySaleRequest(
+    val items: List<PharmacySaleLineRequest>,
+    val discount: Double = 0.0,
+    val paymentMethod: String? = null,
+    val customerName: String? = null,
+    val patientId: String? = null,
+    val prescriptionId: String? = null,
+    val date: String? = null,
+    /** Set by a client syncing a sale it already made while offline: sells even when the server
+     * has less stock on record, and reports the difference in `shortfalls`. */
+    val allowShortfall: Boolean = false,
+    val id: String? = null,
+)
+
+@Serializable
+data class PharmacyReturnLineRequest(val drugId: String, val quantity: Int)
+
+@Serializable
+data class PharmacyReturnRequest(
+    val saleId: String,
+    val items: List<PharmacyReturnLineRequest>,
+    val reason: String? = null,
+    val id: String? = null,
+)
+
+@Serializable
+data class PharmacyAllocationResponse(
+    val drugId: String,
+    val drugName: String,
+    val batchId: String?,
+    val batchNumber: String?,
+    val expiryDate: String?,
+    val quantity: Int,
+    val unitPrice: Double,
+    val unitCost: Double,
+)
+
+@Serializable
+data class PharmacyStockOperationResponse(
+    val transaction: PharmacyTransactionResponse,
+    val allocations: List<PharmacyAllocationResponse>,
+    val shortfalls: Map<String, Int>,
+    val duplicate: Boolean,
+    /** The drugs touched, with their new totals, so the client can update without a full reload. */
+    val drugs: List<PharmacyDrugResponse>,
+)
+
+@Serializable
+data class PharmacyBatchAdjustRequest(
+    /** "adjust" (stock count correction) or "dispose" (expired / damaged). */
+    val type: String,
+    val newQuantity: Int,
+    val reason: String,
+)
+
+@Serializable
+data class PharmacyBatchUpdateRequest(
+    val batchNumber: String? = null,
+    val expiryDate: String? = null,
+    val purchasePrice: Double? = null,
+)
+
+@Serializable
+data class PharmacyBarcodeRequest(val barcode: String)
+
+@Serializable
+data class PharmacySalesSummaryResponse(
+    val salesCount: Int,
+    val salesTotal: Double,
+    val discountTotal: Double,
+    val costTotal: Double,
+    val returnsCount: Int,
+    val returnsTotal: Double,
+    val netSales: Double,
+    val grossProfit: Double,
+    val purchasesTotal: Double,
+    val disposedCost: Double,
+)

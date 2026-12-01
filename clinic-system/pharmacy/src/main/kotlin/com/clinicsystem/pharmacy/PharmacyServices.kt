@@ -25,7 +25,14 @@ class PharmacyDrugService(private val drugs: PharmacyDrugRepository) {
         strength: String?,
         usageAr: String?,
         id: String? = null,
+        genericName: String? = null,
+        unitsPerPack: Int = 1,
+        unitName: String? = null,
+        unitPrice: Double? = null,
     ): PharmacyDrug {
+        if (unitsPerPack < 1) {
+            throw AppException.Validation(code = "PHARMACY_UNITS_PER_PACK_INVALID", message = "unitsPerPack must be at least 1")
+        }
         if (id != null && drugs.findById(id) != null) {
             throw AppException.Conflict(code = "PHARMACY_DRUG_ID_TAKEN", message = "A pharmacy drug with this id already exists")
         }
@@ -52,6 +59,10 @@ class PharmacyDrugService(private val drugs: PharmacyDrugRepository) {
             code = code,
             strength = strength,
             usageAr = usageAr,
+            genericName = genericName,
+            unitsPerPack = unitsPerPack,
+            unitName = unitName,
+            unitPrice = unitPrice,
         )
         drugs.insert(drug)
         return drug

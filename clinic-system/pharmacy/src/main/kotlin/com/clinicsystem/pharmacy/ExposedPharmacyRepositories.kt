@@ -41,16 +41,20 @@ class ExposedPharmacyDrugRepository(private val database: Database) : PharmacyDr
                 it[code] = drug.code
                 it[strength] = drug.strength
                 it[usageAr] = drug.usageAr
+                it[genericName] = drug.genericName
+                it[unitsPerPack] = drug.unitsPerPack
+                it[unitName] = drug.unitName
+                it[unitPrice] = drug.unitPrice
             }
         }
     }
 
     override suspend fun findById(id: String): PharmacyDrug? = query(database) {
-        PharmacyDrugsTable.selectAll().where { PharmacyDrugsTable.id eq id }.map(::toDrug).singleOrNull()
+        PharmacyDrugsTable.selectAll().where { PharmacyDrugsTable.id eq id }.map(::rowToDrug).singleOrNull()
     }
 
     override suspend fun listForClinic(clinicId: String): List<PharmacyDrug> = query(database) {
-        PharmacyDrugsTable.selectAll().where { PharmacyDrugsTable.clinicId eq clinicId }.map(::toDrug)
+        PharmacyDrugsTable.selectAll().where { PharmacyDrugsTable.clinicId eq clinicId }.map(::rowToDrug)
     }
 
     override suspend fun update(drug: PharmacyDrug) {
@@ -75,6 +79,10 @@ class ExposedPharmacyDrugRepository(private val database: Database) : PharmacyDr
                 it[code] = drug.code
                 it[strength] = drug.strength
                 it[usageAr] = drug.usageAr
+                it[genericName] = drug.genericName
+                it[unitsPerPack] = drug.unitsPerPack
+                it[unitName] = drug.unitName
+                it[unitPrice] = drug.unitPrice
             }
         }
     }
@@ -83,7 +91,8 @@ class ExposedPharmacyDrugRepository(private val database: Database) : PharmacyDr
         query(database) { PharmacyDrugsTable.deleteWhere { PharmacyDrugsTable.id eq id } }
     }
 
-    private fun toDrug(row: ResultRow) = PharmacyDrug(
+    companion object {
+        fun rowToDrug(row: ResultRow) = PharmacyDrug(
         id = row[PharmacyDrugsTable.id],
         clinicId = row[PharmacyDrugsTable.clinicId],
         name = row[PharmacyDrugsTable.name],
@@ -105,12 +114,37 @@ class ExposedPharmacyDrugRepository(private val database: Database) : PharmacyDr
         code = row[PharmacyDrugsTable.code],
         strength = row[PharmacyDrugsTable.strength],
         usageAr = row[PharmacyDrugsTable.usageAr],
+        genericName = row[PharmacyDrugsTable.genericName],
+        unitsPerPack = row[PharmacyDrugsTable.unitsPerPack],
+        unitName = row[PharmacyDrugsTable.unitName],
+        unitPrice = row[PharmacyDrugsTable.unitPrice],
     )
+    }
 }
 
 class ExposedPharmacyTransactionRepository(private val database: Database) : PharmacyTransactionRepository {
     override suspend fun insert(transaction: PharmacyTransaction) {
-        query(database) {
+        query(database) { insertRow(transaction) }
+    }
+
+    override suspend fun findById(id: String): PharmacyTransaction? = query(database) {
+        PharmacyTransactionsTable.selectAll().where { PharmacyTransactionsTable.id eq id }.map(::rowToTransaction).singleOrNull()
+    }
+
+    override suspend fun listForClinic(clinicId: String): List<PharmacyTransaction> = query(database) {
+        PharmacyTransactionsTable.selectAll()
+            .where { PharmacyTransactionsTable.clinicId eq clinicId }
+            .orderBy(PharmacyTransactionsTable.date, SortOrder.DESC)
+            .map(::rowToTransaction)
+    }
+
+    override suspend fun delete(id: String) {
+        query(database) { PharmacyTransactionsTable.deleteWhere { PharmacyTransactionsTable.id eq id } }
+    }
+
+    companion object {
+        /** Must run inside a transaction. */
+        fun insertRow(transaction: PharmacyTransaction) {
             PharmacyTransactionsTable.insert {
                 it[id] = transaction.id
                 it[clinicId] = transaction.clinicId
@@ -121,36 +155,37 @@ class ExposedPharmacyTransactionRepository(private val database: Database) : Pha
                 it[customerName] = transaction.customerName
                 it[handledBy] = transaction.handledBy
                 it[createdAt] = transaction.createdAt
+                it[discount] = transaction.discount
+                it[costAmount] = transaction.costAmount
+                it[paymentMethod] = transaction.paymentMethod
+                it[patientId] = transaction.patientId
+                it[prescriptionId] = transaction.prescriptionId
+                it[referenceId] = transaction.referenceId
+                it[supplierId] = transaction.supplierId
+                it[invoiceNumber] = transaction.invoiceNumber
             }
         }
-    }
 
-    override suspend fun findById(id: String): PharmacyTransaction? = query(database) {
-        PharmacyTransactionsTable.selectAll().where { PharmacyTransactionsTable.id eq id }.map(::toTransaction).singleOrNull()
+        fun rowToTransaction(row: ResultRow) = PharmacyTransaction(
+            id = row[PharmacyTransactionsTable.id],
+            clinicId = row[PharmacyTransactionsTable.clinicId],
+            type = row[PharmacyTransactionsTable.type],
+            itemsJson = row[PharmacyTransactionsTable.itemsJson],
+            totalAmount = row[PharmacyTransactionsTable.totalAmount],
+            date = row[PharmacyTransactionsTable.date],
+            customerName = row[PharmacyTransactionsTable.customerName],
+            handledBy = row[PharmacyTransactionsTable.handledBy],
+            createdAt = row[PharmacyTransactionsTable.createdAt],
+            discount = row[PharmacyTransactionsTable.discount],
+            costAmount = row[PharmacyTransactionsTable.costAmount],
+            paymentMethod = row[PharmacyTransactionsTable.paymentMethod],
+            patientId = row[PharmacyTransactionsTable.patientId],
+            prescriptionId = row[PharmacyTransactionsTable.prescriptionId],
+            referenceId = row[PharmacyTransactionsTable.referenceId],
+            supplierId = row[PharmacyTransactionsTable.supplierId],
+            invoiceNumber = row[PharmacyTransactionsTable.invoiceNumber],
+        )
     }
-
-    override suspend fun listForClinic(clinicId: String): List<PharmacyTransaction> = query(database) {
-        PharmacyTransactionsTable.selectAll()
-            .where { PharmacyTransactionsTable.clinicId eq clinicId }
-            .orderBy(PharmacyTransactionsTable.date, SortOrder.DESC)
-            .map(::toTransaction)
-    }
-
-    override suspend fun delete(id: String) {
-        query(database) { PharmacyTransactionsTable.deleteWhere { PharmacyTransactionsTable.id eq id } }
-    }
-
-    private fun toTransaction(row: ResultRow) = PharmacyTransaction(
-        id = row[PharmacyTransactionsTable.id],
-        clinicId = row[PharmacyTransactionsTable.clinicId],
-        type = row[PharmacyTransactionsTable.type],
-        itemsJson = row[PharmacyTransactionsTable.itemsJson],
-        totalAmount = row[PharmacyTransactionsTable.totalAmount],
-        date = row[PharmacyTransactionsTable.date],
-        customerName = row[PharmacyTransactionsTable.customerName],
-        handledBy = row[PharmacyTransactionsTable.handledBy],
-        createdAt = row[PharmacyTransactionsTable.createdAt],
-    )
 }
 
 class ExposedPharmacySupplierRepository(private val database: Database) : PharmacySupplierRepository {
