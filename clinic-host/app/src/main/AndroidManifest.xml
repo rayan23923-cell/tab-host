@@ -1,79 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
-    <!-- Required by WifiManager.startLocalOnlyHotspot() on all supported API levels, per
-         Android's own docs — the hotspot feature itself grants no location access. -->
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <!-- Only used if this device actually has a SIM/cellular radio — see SmsReminderSender's
-         hasSystemFeature(FEATURE_TELEPHONY) guard; declaring it here doesn't require one. -->
-    <uses-permission android:name="android.permission.SEND_SMS" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-
-    <!-- Android 11+ package visibility: without this, getPackageInfo("com.tailscale.ipn", ...)
-         throws NameNotFoundException even when Tailscale is actually installed, and the
-         market://details intent below can fail to resolve. See TailscaleStatus.kt. -->
-    <queries>
-        <package android:name="com.tailscale.ipn" />
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="market" />
-        </intent>
-    </queries>
-
+    <!-- Everything else (permissions, MainActivity, services, receivers) comes from the :host
+         library's manifest via manifest merging. -->
     <application
-        android:name=".ClinicHostApplication"
         android:allowBackup="false"
-        android:label="@string/app_name"
-        android:icon="@mipmap/ic_launcher"
+        android:label="@string/clinic_host_app_name"
+        android:icon="@mipmap/clinic_host_launcher"
         android:networkSecurityConfig="@xml/network_security_config"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:theme="@style/Theme.ClinicHost">
-
-        <activity
-            android:name=".ui.MainActivity"
-            android:exported="true"
-            android:launchMode="singleTop">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <!-- foregroundServiceType dataSync: this hosts a local HTTP server, not media/location/etc. -->
-        <service
-            android:name=".service.ClinicHostForegroundService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <service
-            android:name=".service.TailscaleReconnectAccessibilityService"
-            android:exported="false"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/tailscale_reconnect_service" />
-        </service>
-
-        <receiver
-            android:name=".service.BootReceiver"
-            android:exported="true"
-            android:enabled="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-        </receiver>
-
-    </application>
+        android:theme="@style/Theme.ClinicHost" />
 </manifest>
