@@ -13,6 +13,7 @@ object PharmacyMigrations {
         MigrationEntry(version = 25, name = "pharmacy_stock", fileName = "V25__pharmacy_stock.sql"),
         MigrationEntry(version = 26, name = "pharmacy_customers", fileName = "V26__pharmacy_customers.sql"),
         MigrationEntry(version = 27, name = "pharmacy_supplier_accounts_shifts", fileName = "V27__pharmacy_supplier_accounts_shifts.sql"),
+        MigrationEntry(version = 28, name = "pharmacy_settings_loyalty", fileName = "V28__pharmacy_settings_loyalty.sql"),
     )
 
     fun all(): List<Migration> = MigrationLoader.load(entries)

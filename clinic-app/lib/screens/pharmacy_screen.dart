@@ -13,7 +13,10 @@ import '../services/clinic_system_api_service.dart';
 import '../widgets/health_beauty_loading.dart';
 import 'pharmacy/accounts_screens.dart';
 import 'pharmacy/customers_screen.dart';
+import 'pharmacy/import_drugs_screen.dart';
 import 'pharmacy/insights_screen.dart';
+import 'pharmacy/price_tools_screen.dart';
+import 'pharmacy/stock_count_screen.dart';
 import 'pharmacy/drug_detail_screen.dart';
 import 'pharmacy/drug_form_sheet.dart';
 import 'pharmacy/drug_picker.dart';
@@ -72,6 +75,9 @@ class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStat
       'insights' => const InsightsScreen(initialTab: 1),
       'shift' => const ShiftScreen(),
       'supplier_accounts' => const SupplierAccountsScreen(),
+      'stock_count' => const StockCountScreen(),
+      'price_tools' => const PriceToolsScreen(),
+      'import_drugs' => const ImportDrugsScreen(),
       _ => const PharmacySettingsScreen(),
     };
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
@@ -187,6 +193,9 @@ class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStat
                   PopupMenuItem(value: 'shift', child: ListTile(leading: const Icon(Icons.point_of_sale_outlined), title: Text(ph(ctx, 'shift')))),
                   PopupMenuItem(value: 'reorder', child: ListTile(leading: const Icon(Icons.playlist_add_check), title: Text(ph(ctx, 'reorder')))),
                   PopupMenuItem(value: 'insights', child: ListTile(leading: const Icon(Icons.insights), title: Text(ph(ctx, 'insights')))),
+                  PopupMenuItem(value: 'stock_count', child: ListTile(leading: const Icon(Icons.fact_check), title: Text(ph(ctx, 'stock_count')))),
+                  PopupMenuItem(value: 'price_tools', child: ListTile(leading: const Icon(Icons.price_change), title: Text(ph(ctx, 'price_tools')))),
+                  PopupMenuItem(value: 'import_drugs', child: ListTile(leading: const Icon(Icons.upload_file), title: Text(ph(ctx, 'import_drugs')))),
                   PopupMenuItem(value: 'settings', child: ListTile(leading: const Icon(Icons.settings), title: Text(ph(ctx, 'settings')))),
                 ],
               ),

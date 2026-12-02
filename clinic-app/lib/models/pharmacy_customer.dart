@@ -7,6 +7,8 @@ class PharmacyCustomer {
   final double? creditLimit;
   final double balance;
   final DateTime? lastActivity;
+  /// Loyalty points the customer can spend.
+  final int points;
 
   const PharmacyCustomer({
     required this.id,
@@ -16,6 +18,7 @@ class PharmacyCustomer {
     this.creditLimit,
     this.balance = 0,
     this.lastActivity,
+    this.points = 0,
   });
 
   bool get overLimit => creditLimit != null && balance > creditLimit!;
@@ -28,6 +31,7 @@ class PharmacyCustomer {
         creditLimit: (m['creditLimit'] as num?)?.toDouble(),
         balance: (m['balance'] as num?)?.toDouble() ?? 0,
         lastActivity: DateTime.tryParse(m['lastActivity']?.toString() ?? '')?.toLocal(),
+        points: (m['points'] as num?)?.toInt() ?? 0,
       );
 
   Map<String, dynamic> toMap() => {
@@ -38,6 +42,7 @@ class PharmacyCustomer {
         'creditLimit': creditLimit,
         'balance': balance,
         'lastActivity': lastActivity?.toUtc().toIso8601String(),
+        'points': points,
       };
 }
 

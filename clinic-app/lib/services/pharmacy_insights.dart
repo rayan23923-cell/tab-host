@@ -8,7 +8,7 @@ Map<String, ItemStats> itemStats(List<PharmacyTransaction> transactions, List<Ph
   final byId = {for (final d in drugs) d.id: d};
   final stats = <String, ItemStats>{};
   for (final t in transactions) {
-    if (t.type == TransactionType.purchase) continue;
+    if (t.type != TransactionType.sale && t.type != TransactionType.refund) continue;
     if (t.date.isBefore(from) || (to != null && !t.date.isBefore(to))) continue;
     final sign = t.type == TransactionType.refund ? -1 : 1;
     for (final i in t.items) {

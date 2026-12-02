@@ -1329,6 +1329,41 @@ class ClinicSystemApiService {
     });
   }
 
+  Future<Map<String, dynamic>> pharmacyStockCount({required String clinicId, required Map<String, dynamic> body}) {
+    return _authorized(() async {
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/pharmacy-stock-counts'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> pharmacySupplierReturn({required String clinicId, required Map<String, dynamic> body}) {
+    return _authorized(() async {
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/pharmacy-supplier-returns'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> pharmacyReprice({required String clinicId, required Map<String, dynamic> body}) {
+    return _authorized(() async {
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/pharmacy-reprice'), headers: _authHeaders, body: jsonEncode(body));
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, String>> pharmacySettings(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/pharmacy-settings'), headers: _authHeaders);
+      return (_decode(response) as Map).map((k, v) => MapEntry('$k', '$v'));
+    });
+  }
+
+  Future<Map<String, String>> savePharmacySettings({required String clinicId, required Map<String, String?> values}) {
+    return _authorized(() async {
+      final response = await http.put(_uri('/api/v1/clinics/$clinicId/pharmacy-settings'), headers: _authHeaders, body: jsonEncode(values));
+      return (_decode(response) as Map).map((k, v) => MapEntry('$k', '$v'));
+    });
+  }
+
   /// The open cash shift, or null when none is open.
   Future<Map<String, dynamic>?> currentPharmacyShift(String clinicId) {
     return _authorized(() async {

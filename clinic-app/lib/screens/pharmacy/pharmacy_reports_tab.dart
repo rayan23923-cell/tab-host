@@ -184,6 +184,7 @@ class _PharmacyReportsTabState extends State<PharmacyReportsTab> with AutomaticK
   String _typeLabel(BuildContext context, TransactionType t) => switch (t) {
         TransactionType.sale => ph(context, 'tx_sale'),
         TransactionType.purchase => ph(context, 'tx_purchase'),
+        TransactionType.supplierReturn => ph(context, 'st_supplier_return'),
         TransactionType.refund => ph(context, 'tx_return'),
       };
 
@@ -225,6 +226,7 @@ class _PharmacyReportsTabState extends State<PharmacyReportsTab> with AutomaticK
                     TransactionType.sale => Colors.green.shade700,
                     TransactionType.purchase => Colors.blue.shade700,
                     TransactionType.refund => Colors.red.shade700,
+                    TransactionType.supplierReturn => Colors.brown.shade700,
                   };
                   return Card(
                     margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),

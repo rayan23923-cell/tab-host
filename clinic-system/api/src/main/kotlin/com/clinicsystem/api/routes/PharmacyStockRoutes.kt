@@ -7,6 +7,13 @@ import com.clinicsystem.api.dto.PharmacyBatchResponse
 import com.clinicsystem.api.dto.PharmacyBatchUpdateRequest
 import com.clinicsystem.api.dto.PharmacyExpiringBatchResponse
 import com.clinicsystem.api.dto.PharmacyReceiptRequest
+import com.clinicsystem.api.dto.PharmacyCountLineResponse
+import com.clinicsystem.api.dto.PharmacyCountRequest
+import com.clinicsystem.api.dto.PharmacyCountResponse
+import com.clinicsystem.api.dto.PharmacyRepriceRequest
+import com.clinicsystem.api.dto.PharmacySupplierReturnRequest
+import com.clinicsystem.pharmacy.CountLine
+import com.clinicsystem.pharmacy.SupplierReturnLine
 import com.clinicsystem.api.dto.PharmacyReturnRequest
 import com.clinicsystem.api.dto.PharmacySaleRequest
 import com.clinicsystem.api.dto.PharmacySalesSummaryResponse
@@ -133,6 +140,7 @@ fun Route.pharmacyStockRoutes(
                 id = request.id,
                 customerId = request.customerId,
                 paidNow = request.paidNow,
+                redeemPoints = request.redeemPoints,
             )
             call.respond(if (result.duplicate) HttpStatusCode.OK else HttpStatusCode.Created, result.toResponse())
         }
@@ -151,6 +159,37 @@ fun Route.pharmacyStockRoutes(
                 id = request.id,
             )
             call.respond(if (result.duplicate) HttpStatusCode.OK else HttpStatusCode.Created, result.toResponse())
+        }
+    }
+
+    route("/api/v1/clinics/{clinicId}/pharmacy-stock-counts") {
+        post {
+            val (caller, clinicId) = call.authorized()
+            val r = call.receive<PharmacyCountRequest>()
+            val results = stock.countStock(clinicId, caller.toActor(), r.id, r.lines.map { CountLine(it.drugId, it.counted) }, r.note)
+            call.respond(
+                PharmacyCountResponse(
+                    lines = results.map { PharmacyCountLineResponse(it.drugId, it.drugName, it.before, it.after, it.difference) },
+                    drugs = results.mapNotNull { res -> runCatching { drugs.getDrug(res.drugId) }.getOrNull()?.toResponse() },
+                ),
+            )
+        }
+    }
+
+    route("/api/v1/clinics/{clinicId}/pharmacy-supplier-returns") {
+        post {
+            val (caller, clinicId) = call.authorized()
+            val r = call.receive<PharmacySupplierReturnRequest>()
+            val result = stock.returnToSupplier(clinicId, caller.toActor(), r.supplierId, r.items.map { SupplierReturnLine(it.batchId, it.quantity) }, r.reason, r.id)
+            call.respond(if (result.duplicate) HttpStatusCode.OK else HttpStatusCode.Created, result.toResponse())
+        }
+    }
+
+    route("/api/v1/clinics/{clinicId}/pharmacy-reprice") {
+        post {
+            val (_, clinicId) = call.authorized()
+            val r = call.receive<PharmacyRepriceRequest>()
+            call.respond(stock.reprice(clinicId, r.drugIds, r.percent, r.roundTo).map { it.toResponse() })
         }
     }
 

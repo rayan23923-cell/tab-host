@@ -3,9 +3,12 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/pharmacy_accounts.dart';
+import '../../models/pharmacy_batch.dart';
 import '../../models/pharmacy_customer.dart';
+import '../../models/pharmacy_drug.dart';
 import '../../providers/permission_provider.dart';
 import '../../providers/pharmacy_provider.dart';
+import 'drug_picker.dart';
 import 'ph_strings.dart';
 
 void _snack(BuildContext context, String text, {bool error = false}) {
@@ -197,7 +200,22 @@ class _SupplierStatementScreenState extends State<SupplierStatementScreen> {
     final a = _account;
     final canEdit = context.watch<PermissionProvider>().canModifyData;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.name)),
+      appBar: AppBar(title: Text(widget.name), actions: [
+        if (canEdit)
+          TextButton.icon(
+            icon: const Icon(Icons.assignment_return),
+            label: Text(ph(context, 'return_to_supplier')),
+            onPressed: () async {
+              final done = await showModalBottomSheet<bool>(
+                context: context,
+                isScrollControlled: true,
+                useSafeArea: true,
+                builder: (_) => SupplierReturnSheet(supplierId: widget.supplierId, supplierName: widget.name),
+              );
+              if (done == true) _load();
+            },
+          ),
+      ]),
       floatingActionButton: a != null && a.balance > 0 && canEdit
           ? FloatingActionButton.extended(icon: const Icon(Icons.payments), label: Text(ph(context, 'pay_supplier')), onPressed: _pay)
           : null,
@@ -227,11 +245,11 @@ class _SupplierStatementScreenState extends State<SupplierStatementScreen> {
                       ListTile(
                         dense: true,
                         leading: Icon(
-                          e.type == 'payment' ? Icons.payments_outlined : Icons.local_shipping_outlined,
+                          e.type == 'payment' ? Icons.payments_outlined : e.type == 'supplier_return' ? Icons.assignment_return : Icons.local_shipping_outlined,
                           color: e.amount > 0 ? Colors.indigo.shade800 : e.amount < 0 ? Colors.green.shade700 : Colors.grey,
                         ),
                         title: Text([ph(context, 'st_${e.type}'), if (e.invoiceNumber != null) '#${e.invoiceNumber}'].join(' ')),
-                        subtitle: Text(DateFormat('yyyy-MM-dd HH:mm').format(e.date)),
+                        subtitle: Text([DateFormat('yyyy-MM-dd HH:mm').format(e.date), if (e.type == 'supplier_return' && e.note != null) e.note!].join(' · ')),
                         trailing: e.type == 'cash_purchase'
                             ? Text(phMoney(context, double.tryParse(e.note ?? '') ?? 0), style: const TextStyle(color: Colors.grey))
                             : Text(
@@ -440,6 +458,122 @@ class _ShiftCard extends StatelessWidget {
           Text(ph(context, 'expected_formula'), style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
         ]),
       ),
+    );
+  }
+}
+
+// ============================================================================ return to supplier
+
+/// Choose batches to send back to a supplier; their cost comes off what is owed to them.
+class SupplierReturnSheet extends StatefulWidget {
+  final String supplierId;
+  final String supplierName;
+  const SupplierReturnSheet({super.key, required this.supplierId, required this.supplierName});
+
+  @override
+  State<SupplierReturnSheet> createState() => _SupplierReturnSheetState();
+}
+
+class _SupplierReturnSheetState extends State<SupplierReturnSheet> {
+  /// batch -> (its drug, units to send back)
+  final Map<String, (PharmacyBatch, PharmacyDrug, int)> _lines = {};
+  final _reason = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add() async {
+    final pharmacy = context.read<PharmacyProvider>();
+    final drug = await pickDrug(context);
+    if (drug == null || !mounted) return;
+    List<PharmacyBatch> batches;
+    try {
+      batches = (await pharmacy.fetchBatches(drug.id)).where((b) => b.quantity > 0).toList();
+    } catch (e) {
+      if (mounted) _snack(context, phError(context, e), error: true);
+      return;
+    }
+    if (!mounted) return;
+    if (batches.isEmpty) {
+      _snack(context, ph(context, 'no_batches'), error: true);
+      return;
+    }
+    final batch = batches.length == 1
+        ? batches.first
+        : await showDialog<PharmacyBatch>(
+            context: context,
+            builder: (ctx) => SimpleDialog(
+              title: Text(drug.name),
+              children: [
+                for (final b in batches)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(ctx, b),
+                    child: Text('${b.batchNumber ?? '-'} · ${phDate(b.expiryDate)} · ${phStockText(ctx, b.quantity, drug.unitsPerPack, unitName: drug.unitName)}'),
+                  ),
+              ],
+            ),
+          );
+    if (batch == null || !mounted) return;
+    final upp = drug.unitsPerPack <= 0 ? 1 : drug.unitsPerPack;
+    final qty = await _askAmount(context, title: drug.name, label: '${ph(context, 'packs')} (${ph(context, 'max')}: ${batch.quantity ~/ upp})', initial: (batch.quantity ~/ upp).toDouble());
+    if (qty == null || qty <= 0) return;
+    final units = (qty * upp).round().clamp(1, batch.quantity);
+    setState(() => _lines[batch.id] = (batch, drug, units));
+  }
+
+  Future<void> _send() async {
+    setState(() => _busy = true);
+    try {
+      await context.read<PharmacyProvider>().returnToSupplier(
+            widget.supplierId,
+            {for (final e in _lines.entries) e.key: e.value.$3},
+            reason: _reason.text.trim().isEmpty ? null : _reason.text.trim(),
+          );
+      if (!mounted) return;
+      _snack(context, ph(context, 'return_sent'));
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _snack(context, phError(context, e), error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = _lines.values.fold<double>(0, (s, l) => s + l.$1.purchasePrice * l.$3 / (l.$2.unitsPerPack <= 0 ? 1 : l.$2.unitsPerPack));
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('${ph(context, 'return_to_supplier')}: ${widget.supplierName}', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        for (final e in _lines.entries)
+          ListTile(
+            dense: true,
+            title: Text(e.value.$2.name),
+            subtitle: Text('${e.value.$1.batchNumber ?? '-'} · ${phDate(e.value.$1.expiryDate)}'),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(phStockText(context, e.value.$3, e.value.$2.unitsPerPack, unitName: e.value.$2.unitName)),
+              IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() => _lines.remove(e.key))),
+            ]),
+          ),
+        OutlinedButton.icon(onPressed: _add, icon: const Icon(Icons.add), label: Text(ph(context, 'add_item'))),
+        const SizedBox(height: 8),
+        TextField(controller: _reason, decoration: InputDecoration(labelText: ph(context, 'return_reason'), hintText: ph(context, 'return_reason_hint'), border: const OutlineInputBorder(), isDense: true)),
+        const SizedBox(height: 8),
+        Text('${ph(context, 'return_value')}: ${phMoney(context, total)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+          icon: const Icon(Icons.assignment_return),
+          label: Text(ph(context, 'return_send')),
+          onPressed: _lines.isEmpty || _busy ? null : _send,
+        ),
+      ]),
     );
   }
 }

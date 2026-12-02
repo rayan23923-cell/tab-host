@@ -103,6 +103,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   title: Text(c.name, style: const TextStyle(fontWeight: FontWeight.bold)),
                   subtitle: Text([
                     if (c.phone != null) c.phone!,
+                    if (c.points > 0) '⭐ ${c.points}',
                     if (c.lastActivity != null) DateFormat('yyyy-MM-dd').format(c.lastActivity!),
                   ].join(' · ')),
                   trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -275,6 +276,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
                           Text(ph(context, 'balance'), style: TextStyle(color: Colors.grey.shade700)),
                           Text(phMoney(context, c.balance), style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: c.balance > 0 ? Colors.orange.shade900 : Colors.green.shade800)),
                           if (c.phone != null) Text('☎ ${c.phone}'),
+                          if (c.points > 0) Text('⭐ ${ph(context, 'points_n', args: {'n': c.points})}', style: TextStyle(color: Colors.amber.shade900, fontWeight: FontWeight.bold)),
                           if (c.creditLimit != null) Text('${ph(context, 'credit_limit')}: ${phMoney(context, c.creditLimit!)}', style: const TextStyle(fontSize: 12)),
                           if (c.notes != null) Text(c.notes!, style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
                         ]),

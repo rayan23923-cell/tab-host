@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../models/pharmacy_drug.dart';
 import '../../models/pharmacy_transaction.dart';
+import '../../providers/l10n_provider.dart';
 import '../../providers/permission_provider.dart';
 import '../../providers/pharmacy_provider.dart';
 import '../../services/pharmacy_scan_parser.dart';
@@ -17,6 +18,7 @@ import 'pos_checkout.dart';
 import 'price_check_screen.dart';
 import 'returns_screen.dart';
 import 'whatsapp.dart';
+import '../../services/drug_interactions.dart';
 
 /// Price of [units] of [drug]: whole packs at the pack price, the rest at the unit price.
 double linePrice(PharmacyDrug drug, int units, {double? packPrice, double? unitPrice}) {
@@ -242,6 +244,39 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
               },
             ),
         ]),
+      ),
+    );
+  }
+
+  /// Warns when two items in the sale are a known risky combination.
+  Widget _interactionBanner(BuildContext context, PharmacyProvider pharmacy, List<TransactionItem> cart) {
+    final texts = <String, String>{};
+    for (final i in cart) {
+      final d = _drug(pharmacy, i.drugId);
+      texts[i.drugName] = '${i.drugName} ${d?.genericName ?? ''}';
+    }
+    final found = findInteractions(texts);
+    if (found.isEmpty) return const SizedBox.shrink();
+    final ar = context.read<L10nProvider>().isArabic;
+    final major = found.any((w) => w.interaction.severity == 'major');
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+      color: major ? Colors.red.shade50 : Colors.amber.shade50,
+      child: ExpansionTile(
+        leading: Icon(Icons.warning_amber_rounded, color: major ? Colors.red.shade700 : Colors.amber.shade800),
+        title: Text(ph(context, 'interaction_title', args: {'n': found.length}), style: TextStyle(fontWeight: FontWeight.bold, color: major ? Colors.red.shade800 : Colors.amber.shade900)),
+        children: [
+          for (final w in found)
+            ListTile(
+              dense: true,
+              title: Text('${w.first} + ${w.second}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text(ar ? w.interaction.ar : w.interaction.en),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: Text(ph(context, 'interaction_disclaimer'), style: TextStyle(fontSize: 11, color: Colors.grey.shade700)),
+          ),
+        ],
       ),
     );
   }
@@ -530,6 +565,7 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
             onPressed: _openPrescriptions,
           ),
         ),
+      if (_q.trim().isEmpty && cart.length > 1) _interactionBanner(context, pharmacy, cart),
       Expanded(
         child: _q.trim().isNotEmpty
             ? _results(context, pharmacy, results, canSell)

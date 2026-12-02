@@ -189,3 +189,24 @@ object PharmacyShiftsTable : Table("pharmacy_shifts") {
 
     override val primaryKey = PrimaryKey(id)
 }
+
+object PharmacySettingsTable : Table("pharmacy_settings") {
+    val clinicId = varchar("clinic_id", 36)
+    val key = varchar("key", 64)
+    val value = text("value")
+    val updatedAt = varchar("updated_at", 64)
+
+    override val primaryKey = PrimaryKey(clinicId, key)
+}
+
+object PharmacyLoyaltyEntriesTable : Table("pharmacy_loyalty_entries") {
+    val id = varchar("id", 64)
+    val clinicId = varchar("clinic_id", 36)
+    val customerId = varchar("customer_id", 36)
+    val points = integer("points")
+    val referenceId = varchar("reference_id", 64).nullable()
+    val note = text("note").nullable()
+    val createdAt = varchar("created_at", 64)
+
+    override val primaryKey = PrimaryKey(id)
+}

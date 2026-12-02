@@ -44,7 +44,7 @@ fun Route.pharmacyCustomerRoutes(
     route("/api/v1/clinics/{clinicId}/pharmacy-customers") {
         get {
             val (_, clinicId) = call.authorized()
-            call.respond(customers.list(clinicId).map { it.customer.toResponse(it.balance, it.lastActivity) })
+            call.respond(customers.list(clinicId).map { it.customer.toResponse(it.balance, it.lastActivity, it.points) })
         }
         post {
             val (_, clinicId) = call.authorized()
@@ -69,7 +69,7 @@ fun Route.pharmacyCustomerRoutes(
             val s = customers.statement(clinicId, call.customerId())
             call.respond(
                 PharmacyCustomerStatementResponse(
-                    customer = s.customer.toResponse(s.balance, s.entries.lastOrNull()?.date),
+                    customer = s.customer.toResponse(s.balance, s.entries.lastOrNull()?.date, s.points),
                     entries = s.entries.map { PharmacyStatementEntryResponse(it.type, it.id, it.date, it.amount, it.invoiceNumber, it.note) },
                 ),
             )
@@ -86,7 +86,7 @@ fun Route.pharmacyCustomerRoutes(
     }
 }
 
-private fun PharmacyCustomer.toResponse(balance: Double, lastActivity: String?) = PharmacyCustomerResponse(
+private fun PharmacyCustomer.toResponse(balance: Double, lastActivity: String?, points: Int = 0) = PharmacyCustomerResponse(
     id = id, name = name, phone = phone, notes = notes, creditLimit = creditLimit,
-    balance = balance, lastActivity = lastActivity, createdAt = createdAt,
+    balance = balance, lastActivity = lastActivity, createdAt = createdAt, points = points,
 )

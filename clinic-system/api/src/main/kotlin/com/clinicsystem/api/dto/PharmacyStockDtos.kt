@@ -90,6 +90,8 @@ data class PharmacySaleRequest(
     val customerId: String? = null,
     /** Credit sale: the part paid at the counter. */
     val paidNow: Double = 0.0,
+    /** Loyalty points spent on this sale; their value is already in [discount]. */
+    val redeemPoints: Int = 0,
 )
 
 @Serializable
@@ -176,6 +178,7 @@ data class PharmacyCustomerResponse(
     val balance: Double,
     val lastActivity: String?,
     val createdAt: String,
+    val points: Int = 0,
 )
 
 @Serializable
@@ -286,3 +289,34 @@ data class PharmacyShiftResponse(
     val notes: String?,
     val summary: PharmacyShiftSummaryResponse,
 )
+
+// ---------------------------------------------------------------- stock count, supplier returns, prices, settings
+
+@Serializable
+data class PharmacyCountLineRequest(val drugId: String, val counted: Int)
+
+@Serializable
+data class PharmacyCountRequest(val id: String, val lines: List<PharmacyCountLineRequest>, val note: String? = null)
+
+@Serializable
+data class PharmacyCountLineResponse(val drugId: String, val drugName: String, val before: Int, val after: Int, val difference: Int)
+
+@Serializable
+data class PharmacyCountResponse(val lines: List<PharmacyCountLineResponse>, val drugs: List<PharmacyDrugResponse>)
+
+@Serializable
+data class PharmacySupplierReturnLineRequest(val batchId: String, val quantity: Int)
+
+@Serializable
+data class PharmacySupplierReturnRequest(
+    val supplierId: String,
+    val items: List<PharmacySupplierReturnLineRequest>,
+    val reason: String? = null,
+    val id: String? = null,
+)
+
+@Serializable
+data class PharmacyRepriceRequest(val drugIds: List<String>, val percent: Double, val roundTo: Int = 0)
+
+@Serializable
+data class PharmacyLoyaltyEntryResponse(val id: String, val points: Int, val referenceId: String?, val note: String?, val createdAt: String)

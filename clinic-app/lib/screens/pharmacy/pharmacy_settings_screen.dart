@@ -7,8 +7,11 @@ import '../../providers/pharmacy_provider.dart';
 import '../printer_screen.dart';
 import 'customers_screen.dart';
 import 'label_studio_screen.dart';
+import 'import_drugs_screen.dart';
 import 'pharmacy_lists_screen.dart';
 import 'ph_strings.dart';
+import 'price_tools_screen.dart';
+import 'stock_count_screen.dart';
 
 /// Pharmacy settings: reference lists, suppliers, customers, labels, printer, rounding and
 /// language.
@@ -29,6 +32,9 @@ class PharmacySettingsScreen extends StatelessWidget {
       ('pharmacy', Icons.account_balance_wallet, 'customers', (_) => const CustomersScreen()),
       ('pharmacy_tabs_label', Icons.qr_code_2, 'set_labels', (_) => const LabelStudioScreen()),
       ('pharmacy', Icons.print, 'set_printer', (_) => const PrinterScreen()),
+      ('pharmacy_tabs_inventory', Icons.fact_check, 'stock_count', (_) => const StockCountScreen()),
+      ('pharmacy_tabs_inventory', Icons.price_change, 'price_tools', (_) => const PriceToolsScreen()),
+      ('pharmacy_tabs_inventory', Icons.upload_file, 'import_drugs', (_) => const ImportDrugsScreen()),
     ];
 
     return Scaffold(
@@ -61,6 +67,8 @@ class PharmacySettingsScreen extends StatelessWidget {
             ]),
           ),
           const Divider(),
+          if (permissions.canModifyData) const _SharedSettingsTiles(),
+          const Divider(),
           ListTile(
             leading: const Icon(Icons.translate, color: Colors.teal),
             title: Text(ph(context, 'language')),
@@ -73,5 +81,83 @@ class PharmacySettingsScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// The dollar rate and loyalty rules: kept on the server so every device uses the same ones.
+class _SharedSettingsTiles extends StatefulWidget {
+  const _SharedSettingsTiles();
+
+  @override
+  State<_SharedSettingsTiles> createState() => _SharedSettingsTilesState();
+}
+
+class _SharedSettingsTilesState extends State<_SharedSettingsTiles> {
+  @override
+  void initState() {
+    super.initState();
+    context.read<PharmacyProvider>().fetchSettings().catchError((_) => <String, String>{});
+  }
+
+  Future<void> _edit(String key, String title, String? hint) async {
+    final pharmacy = context.read<PharmacyProvider>();
+    final current = switch (key) {
+      'usd_rate' => pharmacy.usdRate,
+      'loyalty_per_amount' => pharmacy.loyaltyPerAmount,
+      _ => pharmacy.loyaltyPointValue == 0 ? null : pharmacy.loyaltyPointValue,
+    };
+    final ctrl = TextEditingController(text: current == null ? '' : current.toStringAsFixed(current % 1 == 0 ? 0 : 2));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: const [PhNumberFormatter()],
+          decoration: InputDecoration(helperText: hint, helperMaxLines: 3, border: const OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ph(ctx, 'cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ph(ctx, 'save'))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await pharmacy.saveSettings({key: ctrl.text.trim()});
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor: Colors.red.shade700, content: Text(phError(context, e))));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.watch<PharmacyProvider>();
+    String show(double? v) => v == null || v == 0 ? ph(context, 'not_set') : phMoney(context, v);
+    return Column(children: [
+      ListTile(
+        leading: const Icon(Icons.currency_exchange, color: Colors.teal),
+        title: Text(ph(context, 'usd_rate')),
+        subtitle: Text(ph(context, 'usd_rate_hint')),
+        trailing: Text(show(p.usdRate)),
+        onTap: () => _edit('usd_rate', ph(context, 'usd_rate'), ph(context, 'usd_rate_hint')),
+      ),
+      ListTile(
+        leading: const Icon(Icons.stars, color: Colors.teal),
+        title: Text(ph(context, 'loyalty_per_amount')),
+        subtitle: Text(ph(context, 'loyalty_per_amount_hint')),
+        trailing: Text(show(p.loyaltyPerAmount)),
+        onTap: () => _edit('loyalty_per_amount', ph(context, 'loyalty_per_amount'), ph(context, 'loyalty_per_amount_hint')),
+      ),
+      ListTile(
+        leading: const Icon(Icons.redeem, color: Colors.teal),
+        title: Text(ph(context, 'loyalty_point_value')),
+        subtitle: Text(ph(context, 'loyalty_point_value_hint')),
+        trailing: Text(show(p.loyaltyPointValue)),
+        onTap: () => _edit('loyalty_point_value', ph(context, 'loyalty_point_value'), ph(context, 'loyalty_point_value_hint')),
+      ),
+    ]);
   }
 }

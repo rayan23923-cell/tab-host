@@ -40,7 +40,7 @@ data class PharmacyCustomerPayment(
     val createdAt: String,
 )
 
-data class CustomerBalance(val customer: PharmacyCustomer, val balance: Double, val lastActivity: String?)
+data class CustomerBalance(val customer: PharmacyCustomer, val balance: Double, val lastActivity: String?, val points: Int = 0)
 
 /** One line of a customer's account. [amount] is positive when it adds to what they owe. */
 data class CustomerStatementEntry(
@@ -52,7 +52,7 @@ data class CustomerStatementEntry(
     val note: String?,
 )
 
-data class CustomerStatement(val customer: PharmacyCustomer, val balance: Double, val entries: List<CustomerStatementEntry>)
+data class CustomerStatement(val customer: PharmacyCustomer, val balance: Double, val entries: List<CustomerStatementEntry>, val points: Int = 0)
 
 class PharmacyCustomerService(private val database: Database, private val clock: () -> Instant = { Instant.now() }) {
 
@@ -62,16 +62,17 @@ class PharmacyCustomerService(private val database: Database, private val clock:
     suspend fun list(clinicId: String): List<CustomerBalance> = tx {
         val customers = PharmacyCustomersTable.selectAll().where { PharmacyCustomersTable.clinicId eq clinicId }.map(::toCustomer)
         val entries = entriesFor(clinicId, null).groupBy { it.first }
+        val points = loyaltyBalances(clinicId)
         customers.map { c ->
             val mine = entries[c.id].orEmpty().map { it.second }
-            CustomerBalance(c, round2(mine.sumOf { it.amount }), mine.maxOfOrNull { it.date })
+            CustomerBalance(c, round2(mine.sumOf { it.amount }), mine.maxOfOrNull { it.date }, points[c.id] ?: 0)
         }.sortedWith(compareByDescending<CustomerBalance> { it.balance }.thenBy { it.customer.name })
     }
 
     suspend fun statement(clinicId: String, customerId: String): CustomerStatement = tx {
         val customer = customerInClinic(clinicId, customerId)
         val entries = entriesFor(clinicId, customerId).map { it.second }.sortedBy { it.date }
-        CustomerStatement(customer, round2(entries.sumOf { it.amount }), entries)
+        CustomerStatement(customer, round2(entries.sumOf { it.amount }), entries, loyaltyBalance(clinicId, customerId))
     }
 
     suspend fun create(clinicId: String, name: String, phone: String?, notes: String?, creditLimit: Double?, id: String? = null): PharmacyCustomer = tx {

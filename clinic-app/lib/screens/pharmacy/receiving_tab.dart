@@ -240,6 +240,33 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
     }
   }
 
+  /// Enter the pack's cost in dollars; it is converted at the pharmacy's exchange rate.
+  Future<void> _costInUsd(_Line l) async {
+    final rate = context.read<PharmacyProvider>().usdRate;
+    if (rate == null) return;
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(ph(ctx, 'price_in_usd')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: const [PhNumberFormatter()],
+          decoration: InputDecoration(prefixText: '\$ ', helperText: ph(ctx, 'usd_rate_now', args: {'rate': phMoney(ctx, rate)}), border: const OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ph(ctx, 'cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ph(ctx, 'ok'))),
+        ],
+      ),
+    );
+    final usd = phParseNum(ctrl.text);
+    if (ok != true || usd == null) return;
+    setState(() => l.cost.text = _Line._fmt((usd * rate).roundToDouble()));
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -455,7 +482,15 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
                 controller: l.cost,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: const [PhNumberFormatter()],
-                decoration: deco(ph(context, 'purchase_price_pack')),
+                decoration: deco(ph(context, 'purchase_price_pack')).copyWith(
+                  suffixIcon: context.read<PharmacyProvider>().usdRate == null
+                      ? null
+                      : IconButton(
+                          tooltip: ph(context, 'price_in_usd'),
+                          icon: const Icon(Icons.attach_money, size: 20),
+                          onPressed: () => _costInUsd(l),
+                        ),
+                ),
                 onChanged: (_) => setState(() {}),
               ),
             ),

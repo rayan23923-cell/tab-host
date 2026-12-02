@@ -49,6 +49,8 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
   final _paidNow = TextEditingController();
   String _payment = 'cash';
   PharmacyCustomer? _customer;
+  /// Spend the customer's loyalty points on this sale.
+  bool _usePoints = false;
   bool _busy = false;
   String? _error;
 
@@ -57,6 +59,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
     super.initState();
     final pharmacy = context.read<PharmacyProvider>();
     if (pharmacy.customers.isEmpty) pharmacy.fetchCustomers().catchError((_) => <PharmacyCustomer>[]);
+    pharmacy.fetchSettings().catchError((_) => <String, String>{});
   }
 
   @override
@@ -71,13 +74,23 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
 
   double _num(TextEditingController c) => phParseNum(c.text) ?? 0;
 
+  /// Points to spend: as many as the customer has, up to what the bill is worth.
+  int _redeem(PharmacyProvider p, double payable) {
+    final c = _customer;
+    if (!_usePoints || c == null || !p.loyaltyOn || c.points <= 0 || payable <= 0) return 0;
+    final most = (payable / p.loyaltyPointValue).floor();
+    return c.points < most ? c.points : most;
+  }
+
   @override
   Widget build(BuildContext context) {
     final pharmacy = context.watch<PharmacyProvider>();
     final gross = _gross;
     final typedDiscount = _num(_discount).clamp(0, gross).toDouble();
-    final total = pharmacy.roundTotal(gross - typedDiscount);
-    final rounding = (gross - typedDiscount) - total;
+    final redeem = _redeem(pharmacy, gross - typedDiscount);
+    final pointsValue = redeem * pharmacy.loyaltyPointValue;
+    final total = pharmacy.roundTotal(gross - typedDiscount - pointsValue);
+    final rounding = (gross - typedDiscount - pointsValue) - total;
     final received = _num(_received);
     final change = received - total;
     final theme = Theme.of(context);
@@ -102,6 +115,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 _row(ph(context, 'subtotal'), phMoney(context, gross), light: true),
                 if (typedDiscount > 0) _row(ph(context, 'discount'), '- ${phMoney(context, typedDiscount)}', light: true),
+                if (redeem > 0) _row(ph(context, 'points_discount', args: {'n': redeem}), '- ${phMoney(context, pointsValue)}', light: true),
                 if (rounding > 0.001) _row(ph(context, 'rounding'), '- ${phMoney(context, rounding)}', light: true),
                 const Divider(color: Colors.white24),
                 Row(children: [
@@ -146,6 +160,22 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
               }),
             ),
             const SizedBox(height: 16),
+            if (pharmacy.loyaltyOn && _payment != 'credit') ...[_customerCard(context), const SizedBox(height: 12)],
+            if (pharmacy.loyaltyOn && _customer != null && _customer!.points > 0) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.stars, color: Colors.amber),
+                title: Text(ph(context, 'use_points', args: {'n': _customer!.points, 'value': phMoney(context, _customer!.points * pharmacy.loyaltyPointValue)})),
+                value: _usePoints,
+                onChanged: (v) => setState(() => _usePoints = v),
+              ),
+              const SizedBox(height: 8),
+            ],
+            if (pharmacy.loyaltyOn && _customer != null && pharmacy.pointsFor(total) > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(ph(context, 'will_earn', args: {'n': pharmacy.pointsFor(total)}), style: TextStyle(color: Colors.amber.shade900, fontWeight: FontWeight.w600)),
+              ),
             if (_payment == 'cash') ..._cashSection(context, total, received, change),
             if (_payment == 'credit') ..._creditSection(context, pharmacy, total),
             if (_error != null)
@@ -160,7 +190,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
                 style: FilledButton.styleFrom(backgroundColor: Colors.teal.shade700, textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                 icon: _busy ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.check_circle),
                 label: Text(ph(context, 'confirm_sale')),
-                onPressed: _busy ? null : () => _confirm(pharmacy, gross, total),
+                onPressed: _busy ? null : () => _confirm(pharmacy, gross, total, redeem),
               ),
             ),
           ],
@@ -215,6 +245,29 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
     ];
   }
 
+  /// The customer for a cash or card sale: optional, for loyalty points.
+  Widget _customerCard(BuildContext context) {
+    final c = _customer;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ListTile(
+        leading: CircleAvatar(backgroundColor: Colors.amber.shade50, child: Icon(Icons.stars, color: Colors.amber.shade800)),
+        title: Text(c?.name ?? ph(context, 'customer_optional'), style: const TextStyle(fontWeight: FontWeight.bold)),
+        subtitle: c == null ? Text(ph(context, 'customer_optional_hint')) : Text(ph(context, 'points_n', args: {'n': c.points})),
+        trailing: c == null
+            ? const Icon(Icons.arrow_drop_down)
+            : IconButton(icon: const Icon(Icons.close), onPressed: () => setState(() {
+                  _customer = null;
+                  _usePoints = false;
+                })),
+        onTap: () async {
+          final picked = await pickCustomer(context);
+          if (picked != null) setState(() => _customer = picked);
+        },
+      ),
+    );
+  }
+
   List<Widget> _creditSection(BuildContext context, PharmacyProvider pharmacy, double total) {
     final c = _customer;
     final paid = _num(_paidNow).clamp(0, total).toDouble();
@@ -262,7 +315,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
     ];
   }
 
-  Future<void> _confirm(PharmacyProvider pharmacy, double gross, double total) async {
+  Future<void> _confirm(PharmacyProvider pharmacy, double gross, double total, int redeem) async {
     final session = widget.session;
     if (_payment == 'credit' && _customer == null) {
       setState(() => _error = ph(context, 'credit_needs_customer'));
@@ -284,6 +337,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
         prescriptionId: session.originalPrescription?.id,
         customerId: _customer?.id,
         paidNow: paidNow,
+        redeemPoints: redeem,
       );
       if (!mounted) return;
       // Departmental finance keeps its own record of pharmacy income.
@@ -296,7 +350,7 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
             date: DateTime.now(),
             department: 'Pharmacy',
           ));
-      if (_payment == 'credit') pharmacy.fetchCustomers().catchError((_) => <PharmacyCustomer>[]);
+      if (_customer != null) pharmacy.fetchCustomers().catchError((_) => <PharmacyCustomer>[]);
       Navigator.pop(context, CheckoutResult(tx, _payment == 'cash' && received > total ? received - total : 0));
     } on ClinicSystemApiException catch (e) {
       setState(() {

@@ -2,12 +2,19 @@ enum TransactionType {
   sale,
   purchase,
   /// A customer return of (part of) a sale. Stored as "return" on the server.
-  refund;
+  refund,
+  /// Goods sent back to a supplier. Stored as "supplier_return".
+  supplierReturn;
 
-  String get wireName => this == TransactionType.refund ? 'return' : name;
+  String get wireName => switch (this) {
+        TransactionType.refund => 'return',
+        TransactionType.supplierReturn => 'supplier_return',
+        _ => name,
+      };
 
   static TransactionType fromWire(String? value) {
     if (value == 'return') return TransactionType.refund;
+    if (value == 'supplier_return') return TransactionType.supplierReturn;
     return TransactionType.values.firstWhere((t) => t.name == value, orElse: () => TransactionType.sale);
   }
 }

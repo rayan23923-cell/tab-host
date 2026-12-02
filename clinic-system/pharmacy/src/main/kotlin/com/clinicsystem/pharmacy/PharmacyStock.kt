@@ -68,6 +68,10 @@ object StockMovementTypes {
     /** An item sold that is not in the catalog: recorded so it can be returned, never touches stock. */
     const val ADHOC_SALE = "adhoc_sale"
     const val ADHOC_RETURN = "adhoc_return"
+    /** A stock count's correction; its reference is the count's id. */
+    const val COUNT = "count"
+    /** Units sent back to the supplier. */
+    const val SUPPLIER_RETURN = "supplier_return"
 
     val manual = setOf(ADJUST, DISPOSE)
     val adHoc = setOf(ADHOC_SALE, ADHOC_RETURN)
@@ -131,6 +135,16 @@ data class StockOperationResult(
 )
 
 data class ReturnLine(val drugId: String, val quantity: Int)
+
+/** One counted item in a stock count: [counted] units actually on the shelf. */
+data class CountLine(val drugId: String, val counted: Int)
+
+data class CountResult(val drugId: String, val drugName: String, val before: Int, val after: Int) {
+    val difference: Int get() = after - before
+}
+
+/** Units of one batch going back to the supplier. */
+data class SupplierReturnLine(val batchId: String, val quantity: Int)
 
 data class SalesSummary(
     val salesCount: Int,
@@ -345,6 +359,8 @@ class PharmacyStockService(private val database: Database, private val clock: ()
         customerId: String? = null,
         /** For a credit sale: the part the customer paid on the spot; the rest goes on their account. */
         paidNow: Double = 0.0,
+        /** Loyalty points the customer spends on this sale (the app has taken their value off as [discount]). */
+        redeemPoints: Int = 0,
     ): StockOperationResult = tx {
         if (lines.isEmpty()) throw AppException.Validation("PHARMACY_EMPTY_SALE", "A sale needs at least one item")
         if (discount < 0) throw AppException.Validation("PHARMACY_DISCOUNT_INVALID", "Discount can't be negative")
@@ -435,6 +451,18 @@ class PharmacyStockService(private val database: Database, private val clock: ()
         if (customer != null && paymentMethod == CREDIT && paidNow > 0) {
             insertPayment(clinicId, "$txId-paid", customer.id, minOf(paidNow, total), "دفعة عند البيع", txId, actor, at)
         }
+        if (customer != null) {
+            if (redeemPoints > 0) {
+                val balance = loyaltyBalance(clinicId, customer.id)
+                if (redeemPoints > balance && !allowShortfall) {
+                    throw AppException.Validation("PHARMACY_POINTS_NOT_ENOUGH", "The customer has only $balance points")
+                }
+                val spend = minOf(redeemPoints, balance)
+                if (spend > 0) insertLoyalty(clinicId, "$txId-redeem", customer.id, -spend, txId, "خصم بالنقاط", at)
+            }
+            val earned = loyaltyPointsFor(clinicId, total)
+            if (earned > 0) insertLoyalty(clinicId, "$txId-earn", customer.id, earned, txId, null, at)
+        }
         StockOperationResult(transaction, allocations, shortfalls)
     }
 
@@ -521,7 +549,133 @@ class PharmacyStockService(private val database: Database, private val clock: ()
             patientId = sale.patientId, prescriptionId = sale.prescriptionId, referenceId = saleId, supplierId = null,
             invoiceNumber = sale.invoiceNumber, createdAt = at, customerId = sale.customerId,
         )
+        // Points earned on what was returned come off again, never below zero.
+        sale.customerId?.let { cid ->
+            val back = minOf(loyaltyPointsFor(clinicId, refund), loyaltyBalance(clinicId, cid))
+            if (back > 0) insertLoyalty(clinicId, "$txId-earn", cid, -back, txId, "مرتجع", at)
+        }
         StockOperationResult(transaction, allocations, emptyMap())
+    }
+
+    // ---------------------------------------------------------------- stock count
+
+    /**
+     * Sets each counted item's stock to what was counted on the shelf. Shortages come off the
+     * earliest-expiring batches first; extra units go to the latest one. Sending the same count
+     * [id] again changes nothing.
+     */
+    suspend fun countStock(clinicId: String, actor: StockActor, id: String, lines: List<CountLine>, note: String?): List<CountResult> = tx {
+        if (lines.isEmpty()) throw AppException.Validation("PHARMACY_EMPTY_COUNT", "A count needs at least one item")
+        val already = PharmacyStockMovementsTable.selectAll()
+            .where { (PharmacyStockMovementsTable.referenceId eq id) and (PharmacyStockMovementsTable.type eq StockMovementTypes.COUNT) }
+            .toList()
+        if (already.isNotEmpty() && already.any { it[PharmacyStockMovementsTable.clinicId] != clinicId }) {
+            throw AppException.Conflict("PHARMACY_COUNT_ID_TAKEN", "A count with this id already exists")
+        }
+        val done = already.isNotEmpty() || PharmacyCountersTable.selectAll()
+            .where { (PharmacyCountersTable.clinicId eq clinicId) and (PharmacyCountersTable.name eq "count:$id") }.any()
+        val at = now()
+        val reason = listOfNotNull("جرد", note?.trim()?.ifEmpty { null }).joinToString(": ")
+        val results = lines.groupBy { it.drugId }.map { (drugId, same) ->
+            val counted = same.last().counted
+            if (counted < 0) throw AppException.Validation("PHARMACY_QUANTITY_INVALID", "Quantity can't be negative")
+            val drug = drugInClinic(clinicId, drugId)
+            val batches = batchesOf(drug.id)
+            val before = batches.sumOf { it.quantity }
+            if (done) return@map CountResult(drug.id, drug.name, before, before)
+            var delta = counted - before
+            if (delta < 0) {
+                for (b in batches.filter { it.quantity > 0 }) {
+                    if (delta == 0) break
+                    val take = minOf(-delta, b.quantity)
+                    setBatchQuantity(b.id, b.quantity - take)
+                    insertMovement(clinicId, drug.id, b.id, StockMovementTypes.COUNT, -take, b.purchasePrice / drug.unitsPerPack, null, reason, id, actor, at)
+                    delta += take
+                }
+            } else if (delta > 0) {
+                val target = batches.lastOrNull { it.quantity > 0 } ?: batches.lastOrNull()
+                    ?: addToBatch(clinicId, drug, null, null, 0, drug.purchasePrice, null, null, at)
+                setBatchQuantity(target.id, target.quantity + delta)
+                insertMovement(clinicId, drug.id, target.id, StockMovementTypes.COUNT, delta, target.purchasePrice / drug.unitsPerPack, null, reason, id, actor, at)
+            }
+            refreshSummary(drug.id)
+            CountResult(drug.id, drug.name, before, counted)
+        }
+        // Remembers the count even when nothing differed, so a resend stays a no-op.
+        if (!done) nextCounter(clinicId, "count:$id")
+        results
+    }
+
+    // ---------------------------------------------------------------- return to supplier
+
+    /**
+     * Sends units of given batches back to [supplierId] (near expiry, damaged…). Their cost comes
+     * off what the pharmacy owes that supplier.
+     */
+    suspend fun returnToSupplier(
+        clinicId: String,
+        actor: StockActor,
+        supplierId: String,
+        lines: List<SupplierReturnLine>,
+        reason: String?,
+        id: String? = null,
+    ): StockOperationResult = tx {
+        if (lines.isEmpty()) throw AppException.Validation("PHARMACY_EMPTY_RETURN", "A return needs at least one item")
+        existingTransaction(clinicId, id)?.let { return@tx StockOperationResult(it, emptyList(), emptyMap(), duplicate = true) }
+        val supplier = PharmacySuppliersTable.selectAll().where { PharmacySuppliersTable.id eq supplierId }.singleOrNull()
+        if (supplier == null || supplier[PharmacySuppliersTable.clinicId] != clinicId) {
+            throw AppException.NotFound("PHARMACY_SUPPLIER_NOT_FOUND", "Supplier not found")
+        }
+        val txId = id ?: Ids.newId()
+        val at = now()
+        val items = mutableListOf<String>()
+        var total = 0.0
+        lines.forEach { line ->
+            if (line.quantity <= 0) throw AppException.Validation("PHARMACY_QUANTITY_INVALID", "Quantity must be greater than zero")
+            val batch = batchInClinic(clinicId, line.batchId)
+            if (line.quantity > batch.quantity) {
+                throw AppException.Validation("PHARMACY_RETURN_TOO_MANY", "Only ${batch.quantity} left in this batch")
+            }
+            val drug = drugInClinic(clinicId, batch.drugId)
+            val unitCost = batch.purchasePrice / drug.unitsPerPack
+            setBatchQuantity(batch.id, batch.quantity - line.quantity)
+            insertMovement(clinicId, drug.id, batch.id, StockMovementTypes.SUPPLIER_RETURN, -line.quantity, unitCost, null, reason, txId, actor, at)
+            refreshSummary(drug.id)
+            val subtotal = unitCost * line.quantity
+            total += subtotal
+            items += jsonObject(
+                "drugId" to drug.id, "drugName" to drug.name, "quantity" to line.quantity, "pricePerUnit" to unitCost,
+                "subtotal" to subtotal, "batchId" to batch.id, "batchNumber" to batch.batchNumber, "expiryDate" to batch.expiryDate,
+            )
+        }
+        val transaction = insertTransaction(
+            id = txId, clinicId = clinicId, type = "supplier_return", items = items, total = total, cost = total,
+            discount = 0.0, date = at, customerName = reason?.trim()?.ifEmpty { null }, actor = actor, paymentMethod = CREDIT,
+            patientId = null, prescriptionId = null, referenceId = null, supplierId = supplierId, invoiceNumber = null, createdAt = at,
+        )
+        StockOperationResult(transaction, emptyList(), emptyMap())
+    }
+
+    // ---------------------------------------------------------------- prices
+
+    /**
+     * Changes the selling price (per pack, and per unit when set) of [drugIds] by [percent]
+     * (10 = 10% up, -5 = 5% down), rounded up to a multiple of [roundTo] (0 = no rounding).
+     */
+    suspend fun reprice(clinicId: String, drugIds: List<String>, percent: Double, roundTo: Int): List<PharmacyDrug> = tx {
+        if (percent <= -100) throw AppException.Validation("PHARMACY_PERCENT_INVALID", "Prices can't go down by 100% or more")
+        fun round(v: Double): Double {
+            val r = v * (1 + percent / 100.0)
+            return if (roundTo > 0) Math.ceil(r / roundTo) * roundTo else round2(r)
+        }
+        drugIds.distinct().map { drugId ->
+            val drug = drugInClinic(clinicId, drugId)
+            PharmacyDrugsTable.update({ PharmacyDrugsTable.id eq drug.id }) {
+                it[sellingPrice] = round(drug.sellingPrice)
+                if (drug.unitPrice != null) it[unitPrice] = round(drug.unitPrice)
+            }
+            drugInClinic(clinicId, drug.id)
+        }
     }
 
     // ---------------------------------------------------------------- manual changes

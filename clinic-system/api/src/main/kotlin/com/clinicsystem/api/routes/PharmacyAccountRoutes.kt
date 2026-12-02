@@ -15,7 +15,9 @@ import com.clinicsystem.core.error.AppException
 import com.clinicsystem.identity.auth.JwtService
 import com.clinicsystem.identity.user.ClinicUser
 import com.clinicsystem.identity.user.ClinicUserRepository
+import com.clinicsystem.pharmacy.PharmacySettingsService
 import com.clinicsystem.pharmacy.PharmacyShift
+import com.clinicsystem.api.dto.PharmacyLoyaltyEntryResponse
 import com.clinicsystem.pharmacy.PharmacyShiftService
 import com.clinicsystem.pharmacy.PharmacySupplierAccountService
 import com.clinicsystem.pharmacy.SupplierBalance
@@ -26,12 +28,14 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 
 /** Supplier accounts (credit purchases and payments) and the cash drawer's shifts. */
 fun Route.pharmacyAccountRoutes(
     suppliers: PharmacySupplierAccountService,
     shifts: PharmacyShiftService,
+    settings: PharmacySettingsService,
     clinicUsers: ClinicUserRepository,
     jwtService: JwtService,
 ) {
@@ -66,6 +70,23 @@ fun Route.pharmacyAccountRoutes(
             val p = suppliers.addPayment(clinicId, caller.toActor(), call.param("supplierId"), r.amount, r.method, r.note, r.id)
             call.respond(HttpStatusCode.Created, PharmacySupplierPaymentResponse(p.id, p.supplierId, p.amount, p.method, p.note, p.userName, p.createdAt))
         }
+    }
+
+    route("/api/v1/clinics/{clinicId}/pharmacy-settings") {
+        get {
+            val (_, clinicId) = call.authorized()
+            call.respond(settings.all(clinicId))
+        }
+        put {
+            val (_, clinicId) = call.authorized()
+            val body = call.receive<Map<String, String?>>()
+            call.respond(settings.save(clinicId, body))
+        }
+    }
+
+    get("/api/v1/clinics/{clinicId}/pharmacy-customers/{customerId}/points") {
+        val (_, clinicId) = call.authorized()
+        call.respond(settings.loyaltyHistory(clinicId, call.param("customerId")).map { PharmacyLoyaltyEntryResponse(it.id, it.points, it.referenceId, it.note, it.createdAt) })
     }
 
     route("/api/v1/clinics/{clinicId}/pharmacy-shifts") {

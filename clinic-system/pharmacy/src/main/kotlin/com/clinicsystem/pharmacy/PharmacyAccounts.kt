@@ -10,6 +10,7 @@ import org.jetbrains.exposed.v1.core.SortOrder
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greaterEq
+import org.jetbrains.exposed.v1.core.inList
 import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.jdbc.Database
@@ -103,7 +104,8 @@ class PharmacySupplierAccountService(private val database: Database, private val
 
     private fun balanceOf(row: ResultRow, entries: List<SupplierStatementEntry>): SupplierBalance {
         val credit = entries.filter { it.type == "credit_purchase" }.sumOf { it.amount }
-        val paid = -entries.filter { it.type == "payment" }.sumOf { it.amount }
+        // Goods sent back count as paid: they come off what is owed.
+        val paid = -entries.filter { it.type == "payment" || it.type == "supplier_return" }.sumOf { it.amount }
         return SupplierBalance(
             supplierId = row[PharmacySuppliersTable.id],
             name = row[PharmacySuppliersTable.name],
@@ -119,12 +121,18 @@ class PharmacySupplierAccountService(private val database: Database, private val
     private fun entriesFor(clinicId: String, supplierId: String?): List<Pair<String, SupplierStatementEntry>> {
         val receipts = PharmacyTransactionsTable.selectAll().where {
             var cond = (PharmacyTransactionsTable.clinicId eq clinicId) and PharmacyTransactionsTable.supplierId.isNotNull() and
-                (PharmacyTransactionsTable.type eq "purchase")
+                (PharmacyTransactionsTable.type inList listOf("purchase", "supplier_return"))
             if (supplierId != null) cond = cond and (PharmacyTransactionsTable.supplierId eq supplierId)
             cond
         }.map { row ->
             val credit = row[PharmacyTransactionsTable.paymentMethod] == PharmacyStockService.CREDIT
             val total = row[PharmacyTransactionsTable.totalAmount]
+            if (row[PharmacyTransactionsTable.type] == "supplier_return") {
+                return@map row[PharmacyTransactionsTable.supplierId]!! to SupplierStatementEntry(
+                    type = "supplier_return", id = row[PharmacyTransactionsTable.id], date = row[PharmacyTransactionsTable.createdAt],
+                    amount = -total, invoiceNumber = null, note = row[PharmacyTransactionsTable.customerName],
+                )
+            }
             row[PharmacyTransactionsTable.supplierId]!! to SupplierStatementEntry(
                 type = if (credit) "credit_purchase" else "cash_purchase",
                 id = row[PharmacyTransactionsTable.id],

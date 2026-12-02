@@ -1201,6 +1201,13 @@ class PharmacyProvider with ChangeNotifier {
               await _api.addPharmacyCustomerPayment(clinicId: clinicId, customerId: op['customerId'] as String, body: body);
               result = const {};
               break;
+            case 'stock_count':
+              final r = await _api.pharmacyStockCount(clinicId: clinicId, body: body);
+              result = {'drugs': r['drugs']};
+              break;
+            case 'reprice':
+              result = {'drugs': await _api.pharmacyReprice(clinicId: clinicId, body: body)};
+              break;
             case 'supplier_payment':
               await _api.addPharmacySupplierPayment(clinicId: clinicId, supplierId: op['supplierId'] as String, body: body);
               result = const {};
@@ -1294,6 +1301,8 @@ class PharmacyProvider with ChangeNotifier {
     String? prescriptionId,
     String? customerId,
     double paidNow = 0,
+    /// Loyalty points spent; their value must already be in [discount].
+    int redeemPoints = 0,
   }) async {
     await _ensureOutboxLoaded();
     final clinicId = _clinicIdOrDefault;
@@ -1322,6 +1331,7 @@ class PharmacyProvider with ChangeNotifier {
       'date': now.toUtc().toIso8601String(),
       if (customerId != null) 'customerId': customerId,
       if (paidNow > 0) 'paidNow': paidNow,
+      if (redeemPoints > 0) 'redeemPoints': redeemPoints,
     };
     if (_canUseServer) {
       try {
@@ -1359,8 +1369,12 @@ class PharmacyProvider with ChangeNotifier {
       }
     }
     _transactions.insert(0, tx);
-    if (paymentMethod == 'credit' && customerId != null) {
-      _adjustCustomerBalance(customerId, (gross - discount) - paidNow);
+    if (customerId != null) {
+      _adjustCustomerBalance(
+        customerId,
+        paymentMethod == 'credit' ? (gross - discount) - paidNow : 0,
+        points: pointsFor(gross - discount) - redeemPoints,
+      );
       await _saveCustomersCache();
     }
     _outbox.add({'kind': 'sale', 'clinicId': clinicId, 'body': {...body, 'allowShortfall': true}});
@@ -1445,13 +1459,13 @@ class PharmacyProvider with ChangeNotifier {
     await prefs.setString(_customersKey, jsonEncode(_customers.map((c) => c.toMap()).toList()));
   }
 
-  void _adjustCustomerBalance(String customerId, double delta) {
+  void _adjustCustomerBalance(String customerId, double delta, {int points = 0}) {
     final i = _customers.indexWhere((c) => c.id == customerId);
     if (i == -1) return;
     final c = _customers[i];
     _customers[i] = PharmacyCustomer(
       id: c.id, name: c.name, phone: c.phone, notes: c.notes, creditLimit: c.creditLimit,
-      balance: c.balance + delta, lastActivity: DateTime.now(),
+      balance: c.balance + delta, lastActivity: DateTime.now(), points: (c.points + points).clamp(0, 1 << 30),
     );
   }
 
@@ -1654,6 +1668,127 @@ class PharmacyProvider with ChangeNotifier {
     if (pendingSyncCount > 0) throw StateError('pending');
     final raw = await _api.closePharmacyShift(clinicId: _clinicIdOrDefault, shiftId: shiftId, body: {'countedCash': countedCash, 'notes': notes});
     return PharmacyShift.fromMap(raw);
+  }
+
+  // ---------------------------------------------------------------- shared settings and loyalty
+
+  Map<String, String> _settings = {};
+  static const _settingsKey = 'pharmacy_shared_settings_v1';
+
+  /// Dinars per dollar, or null when not set.
+  double? get usdRate => double.tryParse(_settings['usd_rate'] ?? '');
+  /// One point per this much spent; null when points are off.
+  double? get loyaltyPerAmount {
+    final v = double.tryParse(_settings['loyalty_per_amount'] ?? '');
+    return v == null || v <= 0 ? null : v;
+  }
+  /// What a point is worth when spent.
+  double get loyaltyPointValue => double.tryParse(_settings['loyalty_point_value'] ?? '') ?? 0;
+  bool get loyaltyOn => loyaltyPerAmount != null && loyaltyPointValue > 0;
+
+  int pointsFor(double amount) {
+    final per = loyaltyPerAmount;
+    return per == null || amount <= 0 ? 0 : (amount / per).floor();
+  }
+
+  /// Settings every device of the pharmacy shares (exchange rate, loyalty rules).
+  Future<Map<String, String>> fetchSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      _settings = await _api.pharmacySettings(_clinicIdOrDefault);
+      await prefs.setString(_settingsKey, jsonEncode(_settings));
+    } catch (e) {
+      final cached = prefs.getString(_settingsKey);
+      if (cached != null && _settings.isEmpty) _settings = Map<String, String>.from(jsonDecode(cached) as Map);
+      if (!_isOffline(e) && e is! ClinicSystemApiException) rethrow;
+    }
+    notifyListeners();
+    return _settings;
+  }
+
+  /// Saves shared settings on the server (needs the connection). An empty value clears one.
+  Future<void> saveSettings(Map<String, String?> values) async {
+    _settings = await _api.savePharmacySettings(clinicId: _clinicIdOrDefault, values: values);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_settingsKey, jsonEncode(_settings));
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- stock count
+
+  /// Sets each drug's stock to what was counted (drugId -> units). Works offline: the change
+  /// shows here at once and reaches the server when it is back. Returns the drugs that changed.
+  Future<int> submitCount(Map<String, int> counted, {String? note}) async {
+    await _ensureOutboxLoaded();
+    final clinicId = _clinicIdOrDefault;
+    final body = {
+      'id': _uuid.v4(),
+      'note': note,
+      'lines': counted.entries.map((e) => {'drugId': e.key, 'counted': e.value}).toList(),
+    };
+    var changed = 0;
+    for (final e in counted.entries) {
+      final i = _drugs.indexWhere((d) => d.id == e.key);
+      if (i != -1 && _drugs[i].quantity != e.value) changed++;
+    }
+    try {
+      final r = await _api.pharmacyStockCount(clinicId: clinicId, body: body);
+      _applyOperationResult({'drugs': r['drugs']});
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      for (final c in counted.entries) {
+        final i = _drugs.indexWhere((d) => d.id == c.key);
+        if (i == -1) continue;
+        _drugs[i] = _drugs[i].copyWith(quantity: c.value);
+        _localDb.saveMasterData('pharmacy_drugs', _drugs[i].toMap(), isSynced: false);
+      }
+      _outbox.add({'kind': 'stock_count', 'clinicId': clinicId, 'body': body});
+      await _saveOutbox();
+    }
+    notifyListeners();
+    return changed;
+  }
+
+  // ---------------------------------------------------------------- supplier returns and prices
+
+  /// Sends units of batches back to a supplier (batchId -> units). Needs the server.
+  Future<void> returnToSupplier(String supplierId, Map<String, int> batches, {String? reason}) async {
+    final result = await _api.pharmacySupplierReturn(clinicId: _clinicIdOrDefault, body: {
+      'id': _uuid.v4(),
+      'supplierId': supplierId,
+      'reason': reason,
+      'items': batches.entries.map((e) => {'batchId': e.key, 'quantity': e.value}).toList(),
+    });
+    _applyOperationResult(result);
+    await _saveTransactions();
+    notifyListeners();
+  }
+
+  /// Raises (or lowers, when negative) the selling prices of [drugIds] by [percent], rounded up to
+  /// [roundTo]. Works offline like a sale.
+  Future<void> reprice(List<String> drugIds, double percent, {int roundTo = 0}) async {
+    await _ensureOutboxLoaded();
+    final clinicId = _clinicIdOrDefault;
+    final body = {'drugIds': drugIds, 'percent': percent, 'roundTo': roundTo};
+    try {
+      _applyOperationResult({'drugs': await _api.pharmacyReprice(clinicId: clinicId, body: body)});
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      double round(double v) {
+        final r = v * (1 + percent / 100);
+        return roundTo > 0 ? (r / roundTo).ceil() * roundTo.toDouble() : (r * 100).round() / 100;
+      }
+      for (final id in drugIds) {
+        final i = _drugs.indexWhere((d) => d.id == id);
+        if (i == -1) continue;
+        final d = _drugs[i];
+        _drugs[i] = d.copyWith(sellingPrice: round(d.sellingPrice), unitPrice: d.unitPrice == null ? null : round(d.unitPrice!));
+        _localDb.saveMasterData('pharmacy_drugs', _drugs[i].toMap(), isSynced: false);
+      }
+      _outbox.add({'kind': 'reprice', 'clinicId': clinicId, 'body': body});
+      await _saveOutbox();
+    }
+    notifyListeners();
   }
 
   /// Returns [items] (drugId -> units) from sale [saleId] back into stock.
