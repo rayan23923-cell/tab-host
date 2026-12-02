@@ -1180,6 +1180,32 @@ private fun BackupSection(enabled: Boolean) {
 
     fun refresh() { backups = BackupManager.listBackups(context) }
 
+    var pickedUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val pickBackup = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> pickedUri = uri }
+
+    pickedUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pickedUri = null },
+            title = { Text("Replace current data?") },
+            text = { Text("Restoring this file overwrites the current database and uploaded files. This can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickedUri = null
+                    isBusy = true
+                    message = null
+                    BackupManager.restoreFromUri(context, uri).fold(
+                        onSuccess = { message = "Restored. Start the server to use it. / تمت الاستعادة، شغّل السيرفر." },
+                        onFailure = { e -> message = "Restore failed: ${e.message}" },
+                    )
+                    isBusy = false
+                }) { Text("Restore") }
+            },
+            dismissButton = { TextButton(onClick = { pickedUri = null }) { Text("Cancel") } },
+        )
+    }
+
     confirmingRestore?.let { file ->
         AlertDialog(
             onDismissRequest = { confirmingRestore = null },
@@ -1215,6 +1241,16 @@ private fun BackupSection(enabled: Boolean) {
                 isBusy = false
             },
         ) { Text("Backup now") }
+
+        OutlinedButton(
+            enabled = enabled && !isBusy,
+            onClick = { pickBackup.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+        ) { Text("Restore from file… / استعادة من ملف") }
+        Text(
+            "Each backup is also copied to Documents/AzoClinic on this phone, which survives reinstalling the app. " +
+                "كل نسخة احتياطية تُنسخ أيضاً إلى مجلد Documents/AzoClinic ولا تُحذف عند إعادة تثبيت التطبيق.",
+            style = MaterialTheme.typography.bodySmall,
+        )
 
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
