@@ -354,6 +354,7 @@ internal fun PharmacyTransaction.toResponse() = PharmacyTransactionResponse(
     totalAmount = totalAmount, date = date, customerName = customerName, handledBy = handledBy, createdAt = createdAt,
     discount = discount, costAmount = costAmount, paymentMethod = paymentMethod, patientId = patientId,
     prescriptionId = prescriptionId, referenceId = referenceId, supplierId = supplierId, invoiceNumber = invoiceNumber,
+    customerId = customerId,
 )
 
 private fun PharmacySupplier.toResponse() = PharmacySupplierResponse(

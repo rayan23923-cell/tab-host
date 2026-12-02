@@ -57,6 +57,8 @@ data class PharmacyTransaction(
     val referenceId: String? = null,
     val supplierId: String? = null,
     val invoiceNumber: String? = null,
+    /** For a credit sale (and its returns): the customer account it is charged to. */
+    val customerId: String? = null,
 )
 
 /** Matches the Flutter client's `PharmacySupplier` model. */

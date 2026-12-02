@@ -50,6 +50,7 @@ object PharmacyTransactionsTable : Table("pharmacy_transactions") {
     val referenceId = varchar("reference_id", 64).nullable()
     val supplierId = varchar("supplier_id", 36).nullable()
     val invoiceNumber = varchar("invoice_number", 128).nullable()
+    val customerId = varchar("customer_id", 36).nullable()
 
     override val primaryKey = PrimaryKey(id)
 }
@@ -124,4 +125,38 @@ object PharmacyDrugBarcodesTable : Table("pharmacy_drug_barcodes") {
     val drugId = varchar("drug_id", 36)
 
     override val primaryKey = PrimaryKey(clinicId, barcode)
+}
+
+object PharmacyCustomersTable : Table("pharmacy_customers") {
+    val id = varchar("id", 36)
+    val clinicId = varchar("clinic_id", 36)
+    val name = varchar("name", 255)
+    val phone = varchar("phone", 64).nullable()
+    val notes = text("notes").nullable()
+    val creditLimit = double("credit_limit").nullable()
+    val createdAt = varchar("created_at", 64)
+    val updatedAt = varchar("updated_at", 64)
+
+    override val primaryKey = PrimaryKey(id)
+}
+
+object PharmacyCustomerPaymentsTable : Table("pharmacy_customer_payments") {
+    val id = varchar("id", 64)
+    val clinicId = varchar("clinic_id", 36)
+    val customerId = varchar("customer_id", 36)
+    val amount = double("amount")
+    val note = text("note").nullable()
+    val referenceId = varchar("reference_id", 64).nullable()
+    val userName = varchar("user_name", 255).nullable()
+    val createdAt = varchar("created_at", 64)
+
+    override val primaryKey = PrimaryKey(id)
+}
+
+object PharmacyCountersTable : Table("pharmacy_counters") {
+    val clinicId = varchar("clinic_id", 36)
+    val name = varchar("name", 64)
+    val value = integer("value").default(0)
+
+    override val primaryKey = PrimaryKey(clinicId, name)
 }

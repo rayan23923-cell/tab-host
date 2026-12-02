@@ -34,6 +34,7 @@ import com.clinicsystem.api.routes.notesRoutes
 import com.clinicsystem.api.routes.cosmeticRoutes
 import com.clinicsystem.api.routes.pharmacyRoutes
 import com.clinicsystem.api.routes.pharmacyStockRoutes
+import com.clinicsystem.api.routes.pharmacyCustomerRoutes
 import com.clinicsystem.api.routes.queueRoutes
 import com.clinicsystem.api.routes.queueWindowRoutes
 import com.clinicsystem.api.routes.xrayRoutes
@@ -280,6 +281,7 @@ fun Application.module(
     val pharmacyCategoryService = PharmacyCategoryService(ExposedPharmacyCategoryRepository(database))
     val pharmacyBoxService = PharmacyBoxService(ExposedPharmacyBoxRepository(database))
     val pharmacyStockService = PharmacyStockService(database)
+    val pharmacyCustomerService = com.clinicsystem.pharmacy.PharmacyCustomerService(database)
     val medicalConditionService = MedicalConditionService(ExposedMedicalConditionRepository(database))
     val oralConditionService = OralConditionService(ExposedOralConditionRepository(database))
     val noteService = NoteService(ExposedNoteRepository(database))
@@ -334,6 +336,7 @@ fun Application.module(
             jwtService,
         )
         pharmacyStockRoutes(pharmacyDrugService, pharmacyStockService, clinicUsers, jwtService)
+        pharmacyCustomerRoutes(pharmacyCustomerService, clinicUsers, jwtService)
         pharmacyDrugImageRoutes(pharmacyDrugImageService, clinicUsers, jwtService)
         conditionsRoutes(medicalConditionService, oralConditionService, clinicUsers, jwtService)
         notesRoutes(noteService, todoItemService, clinicUsers, jwtService)

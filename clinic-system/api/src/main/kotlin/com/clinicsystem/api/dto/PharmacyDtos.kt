@@ -90,6 +90,7 @@ data class PharmacyTransactionResponse(
     val referenceId: String? = null,
     val supplierId: String? = null,
     val invoiceNumber: String? = null,
+    val customerId: String? = null,
 )
 
 @Serializable

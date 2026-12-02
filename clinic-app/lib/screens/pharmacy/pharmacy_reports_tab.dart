@@ -12,6 +12,7 @@ import '../../providers/permission_provider.dart';
 import '../../providers/pharmacy_provider.dart';
 import 'drug_detail_screen.dart';
 import 'ph_strings.dart';
+import 'returns_screen.dart';
 
 /// Sales and profit for a period, the expiry report and the list of sales, deliveries and returns
 /// (with returns started from here). Each list exports to CSV, which Excel opens.
@@ -255,72 +256,7 @@ class _PharmacyReportsTabState extends State<PharmacyReportsTab> with AutomaticK
   }
 
   Future<void> _startReturn(BuildContext context, PharmacyTransaction sale) async {
-    final pharmacy = context.read<PharmacyProvider>();
-    // Units already returned from this sale, per drug.
-    final returned = <String, int>{};
-    for (final r in pharmacy.transactions.where((t) => t.type == TransactionType.refund && t.referenceId == sale.id)) {
-      for (final i in r.items) {
-        returned[i.drugId] = (returned[i.drugId] ?? 0) + i.quantity;
-      }
-    }
-    final sold = <String, TransactionItem>{};
-    for (final i in sale.items) {
-      final prev = sold[i.drugId];
-      sold[i.drugId] = prev == null
-          ? i
-          : TransactionItem(drugId: i.drugId, drugName: i.drugName, quantity: prev.quantity + i.quantity, pricePerUnit: i.pricePerUnit, subtotal: prev.subtotal + i.subtotal);
-    }
-    final qty = {for (final id in sold.keys) id: 0};
-    final reason = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text(ph(ctx, 'return_title')),
-          content: SizedBox(
-            width: 420,
-            child: ListView(shrinkWrap: true, children: [
-              ...sold.values.map((item) {
-                final max = item.quantity - (returned[item.drugId] ?? 0);
-                return ListTile(
-                  title: Text(item.drugName),
-                  subtitle: Text(ph(ctx, 'returnable', args: {'n': max})),
-                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(
-                      icon: const Icon(Icons.remove_circle_outline),
-                      onPressed: qty[item.drugId]! > 0 ? () => setLocal(() => qty[item.drugId] = qty[item.drugId]! - 1) : null,
-                    ),
-                    Text('${qty[item.drugId]}'),
-                    IconButton(
-                      icon: const Icon(Icons.add_circle_outline),
-                      onPressed: qty[item.drugId]! < max ? () => setLocal(() => qty[item.drugId] = qty[item.drugId]! + 1) : null,
-                    ),
-                  ]),
-                );
-              }),
-              TextField(controller: reason, decoration: InputDecoration(labelText: ph(ctx, 'reason'))),
-            ]),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ph(ctx, 'cancel'))),
-            FilledButton(
-              onPressed: qty.values.any((v) => v > 0) ? () => Navigator.pop(ctx, true) : null,
-              child: Text(ph(ctx, 'return_sale')),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (ok != true || !context.mounted) return;
-    try {
-      await pharmacy.returnSale(sale.id, qty, reason: reason.text.trim().isEmpty ? null : reason.text.trim());
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ph(context, 'return_done')), backgroundColor: Colors.green.shade700));
-      }
-      _load();
-    } catch (e) {
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'), backgroundColor: Colors.red));
-    }
+    if (await startReturn(context, sale)) _load();
   }
 
   Widget _expiryView(BuildContext context) {

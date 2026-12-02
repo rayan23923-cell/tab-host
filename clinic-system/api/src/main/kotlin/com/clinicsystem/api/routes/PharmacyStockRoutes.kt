@@ -130,6 +130,8 @@ fun Route.pharmacyStockRoutes(
                 date = request.date,
                 allowShortfall = request.allowShortfall,
                 id = request.id,
+                customerId = request.customerId,
+                paidNow = request.paidNow,
             )
             call.respond(if (result.duplicate) HttpStatusCode.OK else HttpStatusCode.Created, result.toResponse())
         }

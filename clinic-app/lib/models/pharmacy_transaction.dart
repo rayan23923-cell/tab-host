@@ -28,6 +28,8 @@ class PharmacyTransaction {
   /// For a return: the id of the sale it returns.
   final String? referenceId;
   final String? invoiceNumber;
+  /// For a credit sale (and its returns): the customer account it is charged to.
+  final String? customerId;
   /// False while the sale waits on this device to reach the server.
   final bool synced;
 
@@ -45,6 +47,7 @@ class PharmacyTransaction {
     this.paymentMethod,
     this.referenceId,
     this.invoiceNumber,
+    this.customerId,
     this.synced = true,
   });
 
@@ -63,6 +66,7 @@ class PharmacyTransaction {
       'paymentMethod': paymentMethod,
       'referenceId': referenceId,
       'invoiceNumber': invoiceNumber,
+      'customerId': customerId,
       'synced': synced,
     };
   }
@@ -81,7 +85,8 @@ class PharmacyTransaction {
       costAmount: (map['costAmount'] as num?)?.toDouble() ?? 0,
       paymentMethod: map['paymentMethod'],
       referenceId: map['referenceId'],
-      invoiceNumber: map['invoiceNumber'],
+      invoiceNumber: map['invoiceNumber']?.toString(),
+      customerId: map['customerId'],
       synced: map['synced'] ?? true,
     );
   }
@@ -111,6 +116,7 @@ class PharmacyTransaction {
       paymentMethod: paymentMethod,
       referenceId: referenceId,
       invoiceNumber: invoiceNumber,
+      customerId: customerId,
       synced: synced ?? this.synced,
     );
   }

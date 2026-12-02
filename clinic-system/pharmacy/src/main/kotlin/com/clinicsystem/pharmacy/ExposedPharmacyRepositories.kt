@@ -163,6 +163,7 @@ class ExposedPharmacyTransactionRepository(private val database: Database) : Pha
                 it[referenceId] = transaction.referenceId
                 it[supplierId] = transaction.supplierId
                 it[invoiceNumber] = transaction.invoiceNumber
+                it[customerId] = transaction.customerId
             }
         }
 
@@ -184,6 +185,7 @@ class ExposedPharmacyTransactionRepository(private val database: Database) : Pha
             referenceId = row[PharmacyTransactionsTable.referenceId],
             supplierId = row[PharmacyTransactionsTable.supplierId],
             invoiceNumber = row[PharmacyTransactionsTable.invoiceNumber],
+            customerId = row[PharmacyTransactionsTable.customerId],
         )
     }
 }

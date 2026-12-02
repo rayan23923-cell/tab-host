@@ -76,6 +76,7 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
           TextField(
             controller: qty,
             keyboardType: TextInputType.number,
+            inputFormatters: const [PhNumberFormatter(decimal: false)],
             decoration: InputDecoration(labelText: ph(ctx, type == 'dispose' ? 'dispose_qty' : 'new_qty_units'), border: const OutlineInputBorder()),
           ),
           const SizedBox(height: 12),
@@ -93,7 +94,7 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    final newQty = int.tryParse(qty.text.trim());
+    final newQty = phParseInt(qty.text);
     if (newQty == null || reason.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ph(context, 'reason_required'))));
       return;
@@ -146,7 +147,7 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
     if (ok != true || !mounted) return;
     try {
       await context.read<PharmacyProvider>().updateBatch(batch,
-          batchNumber: number.text.trim(), expiryDate: expiry, purchasePrice: double.tryParse(cost.text.trim()));
+          batchNumber: number.text.trim(), expiryDate: expiry, purchasePrice: phParseNum(cost.text));
       await _load();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'), backgroundColor: Colors.red));

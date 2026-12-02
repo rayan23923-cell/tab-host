@@ -79,6 +79,10 @@ data class PharmacySaleRequest(
      * has less stock on record, and reports the difference in `shortfalls`. */
     val allowShortfall: Boolean = false,
     val id: String? = null,
+    /** Customer account a credit sale is charged to. */
+    val customerId: String? = null,
+    /** Credit sale: the part paid at the counter. */
+    val paidNow: Double = 0.0,
 )
 
 @Serializable
@@ -144,4 +148,59 @@ data class PharmacySalesSummaryResponse(
     val grossProfit: Double,
     val purchasesTotal: Double,
     val disposedCost: Double,
+)
+
+@Serializable
+data class PharmacyCustomerRequest(
+    val name: String,
+    val phone: String? = null,
+    val notes: String? = null,
+    val creditLimit: Double? = null,
+    val id: String? = null,
+)
+
+@Serializable
+data class PharmacyCustomerResponse(
+    val id: String,
+    val name: String,
+    val phone: String?,
+    val notes: String?,
+    val creditLimit: Double?,
+    val balance: Double,
+    val lastActivity: String?,
+    val createdAt: String,
+)
+
+@Serializable
+data class PharmacyCustomerPaymentRequest(
+    val amount: Double,
+    val note: String? = null,
+    val id: String? = null,
+)
+
+@Serializable
+data class PharmacyCustomerPaymentResponse(
+    val id: String,
+    val customerId: String,
+    val amount: Double,
+    val note: String?,
+    val referenceId: String?,
+    val userName: String?,
+    val createdAt: String,
+)
+
+@Serializable
+data class PharmacyStatementEntryResponse(
+    val type: String,
+    val id: String,
+    val date: String,
+    val amount: Double,
+    val invoiceNumber: String?,
+    val note: String?,
+)
+
+@Serializable
+data class PharmacyCustomerStatementResponse(
+    val customer: PharmacyCustomerResponse,
+    val entries: List<PharmacyStatementEntryResponse>,
 )

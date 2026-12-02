@@ -317,6 +317,9 @@ class PharmacyStockService(private val database: Database, private val clock: ()
         date: String? = null,
         allowShortfall: Boolean = false,
         id: String? = null,
+        customerId: String? = null,
+        /** For a credit sale: the part the customer paid on the spot; the rest goes on their account. */
+        paidNow: Double = 0.0,
     ): StockOperationResult = tx {
         if (lines.isEmpty()) throw AppException.Validation("PHARMACY_EMPTY_SALE", "A sale needs at least one item")
         if (discount < 0) throw AppException.Validation("PHARMACY_DISCOUNT_INVALID", "Discount can't be negative")
@@ -372,11 +375,24 @@ class PharmacyStockService(private val database: Database, private val clock: ()
             )
         }
         if (discount > gross) throw AppException.Validation("PHARMACY_DISCOUNT_INVALID", "Discount can't be more than the sale total")
+        // A sale made offline is already done: an unknown customer must not block it from syncing.
+        val customer = customerId?.let { cid ->
+            customerOrNull(clinicId, cid)
+                ?: if (allowShortfall) null else throw AppException.NotFound("PHARMACY_CUSTOMER_NOT_FOUND", "Customer not found")
+        }
+        if (paymentMethod == CREDIT && customer == null && !allowShortfall) {
+            throw AppException.Validation("PHARMACY_CREDIT_NEEDS_CUSTOMER", "A credit sale needs a customer account")
+        }
+        val total = gross - discount
         val transaction = insertTransaction(
-            id = txId, clinicId = clinicId, type = "sale", items = items, total = gross - discount, cost = cost,
-            discount = discount, date = date ?: at, customerName = customerName, actor = actor, paymentMethod = paymentMethod,
-            patientId = patientId, prescriptionId = prescriptionId, referenceId = null, supplierId = null, invoiceNumber = null, createdAt = at,
+            id = txId, clinicId = clinicId, type = "sale", items = items, total = total, cost = cost,
+            discount = discount, date = date ?: at, customerName = customer?.name ?: customerName, actor = actor, paymentMethod = paymentMethod,
+            patientId = patientId, prescriptionId = prescriptionId, referenceId = null, supplierId = null,
+            invoiceNumber = nextCounter(clinicId, SALE_INVOICE_COUNTER).toString(), createdAt = at, customerId = customer?.id,
         )
+        if (customer != null && paymentMethod == CREDIT && paidNow > 0) {
+            insertPayment(clinicId, "$txId-paid", customer.id, minOf(paidNow, total), "دفعة عند البيع", txId, actor, at)
+        }
         StockOperationResult(transaction, allocations, shortfalls)
     }
 
@@ -443,7 +459,8 @@ class PharmacyStockService(private val database: Database, private val clock: ()
         val transaction = insertTransaction(
             id = txId, clinicId = clinicId, type = "return", items = items, total = refund, cost = cost,
             discount = 0.0, date = at, customerName = sale.customerName, actor = actor, paymentMethod = sale.paymentMethod,
-            patientId = sale.patientId, prescriptionId = sale.prescriptionId, referenceId = saleId, supplierId = null, invoiceNumber = null, createdAt = at,
+            patientId = sale.patientId, prescriptionId = sale.prescriptionId, referenceId = saleId, supplierId = null,
+            invoiceNumber = sale.invoiceNumber, createdAt = at, customerId = sale.customerId,
         )
         StockOperationResult(transaction, allocations, emptyMap())
     }
@@ -702,13 +719,14 @@ class PharmacyStockService(private val database: Database, private val clock: ()
         id: String, clinicId: String, type: String, items: List<String>, total: Double, cost: Double, discount: Double,
         date: String, customerName: String?, actor: StockActor, paymentMethod: String?, patientId: String?,
         prescriptionId: String?, referenceId: String?, supplierId: String?, invoiceNumber: String?, createdAt: String,
+        customerId: String? = null,
     ): PharmacyTransaction {
         val transaction = PharmacyTransaction(
             id = id, clinicId = clinicId, type = type, itemsJson = items.joinToString(",", "[", "]"),
             totalAmount = round2(total), date = date, customerName = customerName, handledBy = actor.userName,
             createdAt = createdAt, discount = round2(discount), costAmount = round2(cost), paymentMethod = paymentMethod,
             patientId = patientId, prescriptionId = prescriptionId, referenceId = referenceId,
-            supplierId = supplierId, invoiceNumber = invoiceNumber,
+            supplierId = supplierId, invoiceNumber = invoiceNumber, customerId = customerId,
         )
         ExposedPharmacyTransactionRepository.insertRow(transaction)
         return transaction
@@ -745,7 +763,15 @@ class PharmacyStockService(private val database: Database, private val clock: ()
         createdAt = row[PharmacyStockMovementsTable.createdAt],
     )
 
+    private fun customerOrNull(clinicId: String, customerId: String): PharmacyCustomer? =
+        PharmacyCustomersTable.selectAll()
+            .where { (PharmacyCustomersTable.id eq customerId) and (PharmacyCustomersTable.clinicId eq clinicId) }
+            .singleOrNull()?.let(PharmacyCustomerService::toCustomer)
+
     companion object {
+        const val CREDIT = "credit"
+        const val SALE_INVOICE_COUNTER = "sale_invoice"
+
         /** Expiring first; batches without an expiry date last; then oldest delivery first. */
         val fefoOrder: Comparator<PharmacyBatch> = compareBy<PharmacyBatch>({ it.expiryDate == null }, { it.expiryDate }, { it.receivedAt })
 
@@ -798,4 +824,41 @@ private fun jsonString(s: String): String = buildString {
         }
     }
     append('"')
+}
+
+// ---------------------------------------------------------------- shared helpers (inside a transaction)
+
+/** Next value of a per-clinic counter, e.g. sale invoice numbers. Starts at 1. */
+internal fun nextCounter(clinicId: String, name: String): Int {
+    val current = PharmacyCountersTable.selectAll()
+        .where { (PharmacyCountersTable.clinicId eq clinicId) and (PharmacyCountersTable.name eq name) }
+        .singleOrNull()?.get(PharmacyCountersTable.value)
+    return if (current == null) {
+        PharmacyCountersTable.insert {
+            it[PharmacyCountersTable.clinicId] = clinicId
+            it[PharmacyCountersTable.name] = name
+            it[value] = 1
+        }
+        1
+    } else {
+        PharmacyCountersTable.update({ (PharmacyCountersTable.clinicId eq clinicId) and (PharmacyCountersTable.name eq name) }) {
+            it[value] = current + 1
+        }
+        current + 1
+    }
+}
+
+internal fun insertPayment(
+    clinicId: String, id: String, customerId: String, amount: Double, note: String?, referenceId: String?, actor: StockActor, at: String,
+) {
+    PharmacyCustomerPaymentsTable.insert {
+        it[PharmacyCustomerPaymentsTable.id] = id
+        it[PharmacyCustomerPaymentsTable.clinicId] = clinicId
+        it[PharmacyCustomerPaymentsTable.customerId] = customerId
+        it[PharmacyCustomerPaymentsTable.amount] = Math.round(amount * 100.0) / 100.0
+        it[PharmacyCustomerPaymentsTable.note] = note
+        it[PharmacyCustomerPaymentsTable.referenceId] = referenceId
+        it[userName] = actor.userName
+        it[createdAt] = at
+    }
 }

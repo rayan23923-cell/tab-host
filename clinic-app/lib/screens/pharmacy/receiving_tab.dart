@@ -43,10 +43,10 @@ class _Line {
 
   static String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
 
-  int get packCount => int.tryParse(packs.text.trim()) ?? 0;
-  int get looseCount => int.tryParse(loose.text.trim()) ?? 0;
-  double get costValue => double.tryParse(cost.text.trim()) ?? 0;
-  double? get sellValue => double.tryParse(sell.text.trim());
+  int get packCount => phParseInt(packs.text) ?? 0;
+  int get looseCount => phParseInt(loose.text) ?? 0;
+  double get costValue => phParseNum(cost.text) ?? 0;
+  double? get sellValue => phParseNum(sell.text);
   double get lineTotal => costValue * (packCount + (drug.unitsPerPack > 1 ? looseCount / drug.unitsPerPack : 0));
 
   void dispose() {
@@ -410,6 +410,7 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
               child: TextField(
                 controller: l.packs,
                 keyboardType: TextInputType.number,
+                inputFormatters: const [PhNumberFormatter(decimal: false)],
                 decoration: deco(ph(context, 'packs_qty')).copyWith(
                   errorText: invalid && l.packCount <= 0 && l.looseCount <= 0 ? ph(context, 'qty_required') : null,
                 ),
@@ -422,6 +423,7 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
                 child: TextField(
                   controller: l.loose,
                   keyboardType: TextInputType.number,
+                  inputFormatters: const [PhNumberFormatter(decimal: false)],
                   decoration: deco(ph(context, 'loose_units')),
                   onChanged: (_) => setState(() {}),
                 ),
@@ -432,6 +434,7 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
               child: TextField(
                 controller: l.cost,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: const [PhNumberFormatter()],
                 decoration: deco(ph(context, 'purchase_price_pack')),
                 onChanged: (_) => setState(() {}),
               ),
@@ -441,6 +444,7 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
               child: TextField(
                 controller: l.sell,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: const [PhNumberFormatter()],
                 decoration: deco(ph(context, 'selling_price_pack')).copyWith(errorText: belowCost ? ph(context, 'sell_below_cost') : null),
                 onChanged: (_) => setState(() {}),
               ),

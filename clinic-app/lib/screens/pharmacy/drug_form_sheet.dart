@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../../models/pharmacy_drug.dart';
 import '../../providers/pharmacy_provider.dart';
 import 'pharmacy_scanner.dart';
+import '../../services/clinic_system_api_service.dart';
 import 'ph_strings.dart';
 
 /// Product details of a drug: names, form, pack size, prices, shelf and barcode. Stock itself is
@@ -77,7 +78,7 @@ class _DrugFormPageState extends State<DrugFormPage> {
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
     final pharmacy = context.read<PharmacyProvider>();
-    final upp = int.tryParse(_unitsPerPack.text.trim()) ?? 1;
+    final upp = phParseInt(_unitsPerPack.text) ?? 1;
     final base = widget.drug;
     final drug = (base ??
             PharmacyDrug(id: const Uuid().v4(), name: '', category: 'Other', formCategory: 'Other'))
@@ -89,10 +90,10 @@ class _DrugFormPageState extends State<DrugFormPage> {
       manufacturer: _manufacturer.text.trim(),
       unitsPerPack: upp < 1 ? 1 : upp,
       unitName: _unitName.text.trim(),
-      sellingPrice: double.tryParse(_sellPack.text.trim()) ?? 0,
-      unitPrice: double.tryParse(_sellUnit.text.trim()),
+      sellingPrice: phParseNum(_sellPack.text) ?? 0,
+      unitPrice: phParseNum(_sellUnit.text),
       clearUnitPrice: _sellUnit.text.trim().isEmpty,
-      lowStockThreshold: int.tryParse(_reorder.text.trim()) ?? 5,
+      lowStockThreshold: phParseInt(_reorder.text) ?? 5,
       boxPosition: _boxPosition.text.trim(),
       category: _category ?? 'Other',
       formCategory: _form_ ?? 'Other',
@@ -119,7 +120,10 @@ class _DrugFormPageState extends State<DrugFormPage> {
     } catch (e) {
       if (mounted) {
         setState(() => _saving = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          backgroundColor: Colors.red.shade700,
+          content: Text(e is ClinicSystemApiException ? e.message : '$e'),
+        ));
       }
     }
   }
@@ -128,7 +132,24 @@ class _DrugFormPageState extends State<DrugFormPage> {
   Widget build(BuildContext context) {
     final pharmacy = context.watch<PharmacyProvider>();
     String? req(String? v) => (v == null || v.trim().isEmpty) ? ph(context, 'required') : null;
-    String? number(String? v) => (v != null && v.trim().isNotEmpty && double.tryParse(v.trim()) == null) ? '0.00' : null;
+    String? number(String? v) => (v != null && v.trim().isNotEmpty && phParseNum(v) == null) ? ph(context, 'invalid_number') : null;
+    String? sellPrice(String? v) {
+      if (v == null || v.trim().isEmpty) return ph(context, 'price_required');
+      final p = phParseNum(v);
+      if (p == null) return ph(context, 'invalid_number');
+      return p <= 0 ? ph(context, 'price_required') : null;
+    }
+    String? barcodeCheck(String? v) {
+      final code = v?.trim() ?? '';
+      if (code.isEmpty) return null;
+      final other = pharmacy.drugs.where((d) => d.id != widget.drug?.id && d.barcode == code).firstOrNull;
+      return other == null ? null : ph(context, 'barcode_taken', args: {'name': other.name});
+    }
+    final sameName = _name.text.trim().isEmpty
+        ? null
+        : pharmacy.drugs.where((d) => d.id != widget.drug?.id && d.name.trim().toLowerCase() == _name.text.trim().toLowerCase()).firstOrNull;
+    final purchase = widget.drug?.purchasePrice ?? 0;
+    final sell = phParseNum(_sellPack.text) ?? 0;
     final cats = {...pharmacy.drugCategories, if (_category != null) _category!}.toList();
     final forms = {...pharmacy.formCategories, if (_form_ != null) _form_!}.toList();
     final boxes = {...pharmacy.boxes, if (_box != null && _box!.isNotEmpty) _box!}.toList();
@@ -150,7 +171,17 @@ class _DrugFormPageState extends State<DrugFormPage> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            TextFormField(controller: _name, decoration: InputDecoration(labelText: ph(context, 'name')), validator: req, textInputAction: TextInputAction.next),
+            TextFormField(
+              controller: _name,
+              decoration: InputDecoration(
+                labelText: ph(context, 'name'),
+                helperText: sameName == null ? null : ph(context, 'name_exists_warn', args: {'name': sameName.name}),
+                helperStyle: TextStyle(color: Colors.orange.shade800),
+              ),
+              validator: req,
+              textInputAction: TextInputAction.next,
+              onChanged: (_) => setState(() {}),
+            ),
             const SizedBox(height: 12),
             Row(children: [
               Expanded(child: TextFormField(controller: _generic, decoration: InputDecoration(labelText: ph(context, 'generic_name')))),
@@ -164,7 +195,7 @@ class _DrugFormPageState extends State<DrugFormPage> {
                   initialValue: forms.contains(_form_) ? _form_ : null,
                   isExpanded: true,
                   decoration: InputDecoration(labelText: ph(context, 'form')),
-                  items: forms.map((f) => DropdownMenuItem(value: f, child: Text(f, overflow: TextOverflow.ellipsis))).toList(),
+                  items: forms.map((f) => DropdownMenuItem(value: f, child: Text(phCat(context, f), overflow: TextOverflow.ellipsis))).toList(),
                   onChanged: (v) => setState(() => _form_ = v),
                 ),
               ),
@@ -174,7 +205,7 @@ class _DrugFormPageState extends State<DrugFormPage> {
                   initialValue: cats.contains(_category) ? _category : null,
                   isExpanded: true,
                   decoration: InputDecoration(labelText: ph(context, 'category')),
-                  items: cats.map((c) => DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis))).toList(),
+                  items: cats.map((c) => DropdownMenuItem(value: c, child: Text(phCat(context, c), overflow: TextOverflow.ellipsis))).toList(),
                   onChanged: (v) => setState(() => _category = v),
                 ),
               ),
@@ -182,6 +213,8 @@ class _DrugFormPageState extends State<DrugFormPage> {
             const SizedBox(height: 12),
             TextFormField(
               controller: _barcode,
+              validator: barcodeCheck,
+              autovalidateMode: AutovalidateMode.onUserInteraction,
               decoration: InputDecoration(
                 labelText: ph(context, 'barcode'),
                 suffixIcon: IconButton(
@@ -201,8 +234,9 @@ class _DrugFormPageState extends State<DrugFormPage> {
                 child: TextFormField(
                   controller: _unitsPerPack,
                   keyboardType: TextInputType.number,
+                  inputFormatters: const [PhNumberFormatter(decimal: false)],
                   decoration: InputDecoration(labelText: ph(context, 'units_per_pack')),
-                  validator: (v) => (int.tryParse(v ?? '') ?? 0) < 1 ? '≥ 1' : null,
+                  validator: (v) => (phParseInt(v) ?? 0) < 1 ? '≥ 1' : null,
                   onChanged: (_) => setState(() {}),
                 ),
               ),
@@ -215,21 +249,29 @@ class _DrugFormPageState extends State<DrugFormPage> {
                 child: TextFormField(
                   controller: _sellPack,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(labelText: ph(context, 'selling_price_pack')),
-                  validator: number,
+                  inputFormatters: const [PhNumberFormatter()],
+                  decoration: InputDecoration(
+                    labelText: ph(context, 'selling_price_pack'),
+                    helperText: purchase > 0 && sell > 0
+                        ? ph(context, 'margin_now', args: {'pct': ((sell - purchase) / purchase * 100).toStringAsFixed(0), 'amount': phMoney(context, sell - purchase)})
+                        : null,
+                  ),
+                  validator: sellPrice,
+                  onChanged: (_) => setState(() {}),
                 ),
               ),
-              if ((int.tryParse(_unitsPerPack.text) ?? 1) > 1) ...[
+              if ((phParseInt(_unitsPerPack.text) ?? 1) > 1) ...[
                 const SizedBox(width: 12),
                 Expanded(
                   child: TextFormField(
                     controller: _sellUnit,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    inputFormatters: const [PhNumberFormatter()],
                     decoration: InputDecoration(
                       labelText: ph(context, 'unit_price'),
                       hintText: () {
-                        final p = double.tryParse(_sellPack.text) ?? 0;
-                        final u = int.tryParse(_unitsPerPack.text) ?? 1;
+                        final p = phParseNum(_sellPack.text) ?? 0;
+                        final u = phParseInt(_unitsPerPack.text) ?? 1;
                         return u > 0 && p > 0 ? (p / u).toStringAsFixed(2) : null;
                       }(),
                     ),
@@ -238,12 +280,25 @@ class _DrugFormPageState extends State<DrugFormPage> {
                 ),
               ],
             ]),
+            if (purchase > 0) ...[
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Text('${ph(context, 'purchase_price_hint', args: {'amount': phMoney(context, purchase)})} · ${ph(context, 'markup')}:', style: const TextStyle(fontSize: 12)),
+                for (final pct in [10, 15, 20, 25, 30])
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text('+$pct%'),
+                    onPressed: () => setState(() => _sellPack.text = _num((purchase * (100 + pct) / 100).roundToDouble())),
+                  ),
+              ]),
+            ],
             const SizedBox(height: 12),
             Row(children: [
               Expanded(
                 child: TextFormField(
                   controller: _reorder,
                   keyboardType: TextInputType.number,
+                  inputFormatters: const [PhNumberFormatter(decimal: false)],
                   decoration: InputDecoration(labelText: ph(context, 'reorder_level')),
                 ),
               ),

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -169,7 +170,201 @@ const Map<String, List<String>> _strings = {
   'set_suppliers': ['الموردون', 'Suppliers'],
   'set_labels': ['تصميم الملصقات', 'Label designer'],
   'set_printer': ['الطابعة', 'Printer'],
+  // point of sale
+  'walk_in': ['زبون نقدي', 'Walk-in customer'],
+  'invoice_n': ['فاتورة {n}', 'Invoice {n}'],
+  'new_invoice': ['فاتورة جديدة', 'New invoice'],
+  'hold_hint': ['الفواتير المفتوحة: انتقل بينها لخدمة أكثر من زبون', 'Open invoices: switch between them to serve several customers'],
+  'pos_search_hint': ['اكتب اسم الدواء أو امسح الباركود', 'Type a drug name or scan a barcode'],
+  'scan': ['مسح', 'Scan'],
+  'cart_empty': ['الفاتورة فارغة', 'The invoice is empty'],
+  'cart_empty_hint': ['امسح علبة بالكاميرا أو ابحث بالاسم لإضافتها', 'Scan a box with the camera or search by name to add it'],
+  'items_n': ['{n} مادة', '{n} items'],
+  'pay': ['الدفع', 'Pay'],
+  'out_of_stock': ['نفد', 'Out of stock'],
+  'alternatives': ['البدائل (نفس المادة الفعالة)', 'Alternatives (same active ingredient)'],
+  'no_alternatives': ['لا توجد بدائل متوفرة', 'No alternatives in stock'],
+  'edit_line': ['تعديل المادة', 'Edit item'],
+  'line_price_pack': ['سعر بيع العلبة لهذه الفاتورة', 'Pack price for this sale'],
+  'line_price_unit': ['سعر الشريط لهذه الفاتورة', 'Unit price for this sale'],
+  'clear_invoice': ['إفراغ الفاتورة', 'Clear invoice'],
+  'customer_name': ['اسم الزبون', 'Customer name'],
+  'rename_invoice': ['تسمية الفاتورة', 'Name this invoice'],
+  // checkout
+  'checkout_title': ['إتمام البيع', 'Checkout'],
+  'rounding': ['التقريب', 'Rounding'],
+  'received_amount': ['المبلغ المستلم', 'Amount received'],
+  'exact_amount': ['المبلغ نفسه', 'Exact'],
+  'change_due': ['الباقي للزبون', 'Change due'],
+  'amount_short': ['المبلغ المستلم أقل من الإجمالي', 'The amount received is less than the total'],
+  'choose_customer': ['اختر الزبون', 'Choose customer'],
+  'new_customer': ['زبون جديد', 'New customer'],
+  'paid_now': ['المدفوع الآن (اختياري)', 'Paid now (optional)'],
+  'on_account': ['يُسجّل على الحساب', 'Goes on the account'],
+  'current_balance': ['الرصيد الحالي', 'Current balance'],
+  'over_limit': ['تجاوز حد الدين', 'Over the credit limit'],
+  'credit_needs_customer': ['البيع بالآجل يحتاج اختيار زبون', 'A credit sale needs a customer'],
+  'credit_needs_server': ['البيع بالآجل يحتاج اتصالاً بالسيرفر', 'Credit sales need a server connection'],
+  'sale_number': ['فاتورة رقم {n}', 'Invoice no. {n}'],
+  'new_sale': ['بيع جديد', 'New sale'],
+  'discount_pct': ['خصم {n}%', '{n}% off'],
+  // price check
+  'price_check': ['كشف السعر', 'Price check'],
+  'price_check_hint': ['امسح العلبة أو اكتب الاسم لمعرفة السعر والكمية والانتهاء', 'Scan a box or type a name to see its price, stock and expiry'],
+  'scan_next': ['امسح التالي', 'Scan next'],
+  'add_to_sale': ['أضف للفاتورة', 'Add to invoice'],
+  'details': ['التفاصيل', 'Details'],
+  'location': ['المكان', 'Location'],
+  'per_pack': ['للعلبة', 'per pack'],
+  'per_unit': ['لل{unit}', 'per {unit}'],
+  // returns
+  'returns': ['المرتجعات', 'Returns'],
+  'returns_hint': ['ابحث برقم الفاتورة أو اسم الزبون أو الدواء', 'Search by invoice no., customer or drug'],
+  'no_sales': ['لا توجد فواتير مطابقة', 'No matching sales'],
+  'return_qty': ['الكمية المرتجعة', 'Quantity to return'],
+  'already_returned': ['أُرجع سابقاً', 'Already returned'],
+  'refund_amount': ['المبلغ المسترد', 'Refund'],
+  'confirm_return': ['تأكيد الإرجاع', 'Confirm return'],
+  'reason_wrong_item': ['صرف خاطئ', 'Wrong item'],
+  'reason_customer': ['طلب الزبون', 'Customer request'],
+  'return_all': ['إرجاع الكل', 'Return all'],
+  'returned_badge': ['فيها مرتجع', 'Has returns'],
+  'nothing_to_return': ['اختر كمية لإرجاعها', 'Choose a quantity to return'],
+  'unsynced_sale': ['هذه الفاتورة لم تصل للسيرفر بعد، أرسلها أولاً', 'This sale has not reached the server yet; send it first'],
+  // customers / debts
+  'customers': ['ديون الزبائن', 'Customer debts'],
+  'customers_short': ['الديون', 'Debts'],
+  'total_receivable': ['مجموع الديون', 'Total owed'],
+  'phone': ['الهاتف', 'Phone'],
+  'notes': ['ملاحظات', 'Notes'],
+  'credit_limit': ['حد الدين (اختياري)', 'Credit limit (optional)'],
+  'balance': ['الرصيد', 'Balance'],
+  'owes': ['عليه {amount}', 'owes {amount}'],
+  'settled': ['مسدد', 'Settled'],
+  'add_payment': ['تسديد دفعة', 'Record payment'],
+  'payment_amount': ['مبلغ الدفعة', 'Payment amount'],
+  'payment_saved': ['تم تسجيل الدفعة', 'Payment recorded'],
+  'statement': ['كشف الحساب', 'Account statement'],
+  'st_sale': ['بيع آجل', 'Credit sale'],
+  'st_return': ['مرتجع', 'Return'],
+  'st_payment': ['دفعة', 'Payment'],
+  'no_customers': ['لا يوجد زبائن بالآجل بعد', 'No credit customers yet'],
+  'delete_customer_q': ['حذف الزبون {name}؟', 'Delete customer {name}?'],
+  'edit': ['تعديل', 'Edit'],
+  'delete': ['حذف', 'Delete'],
+  'add': ['إضافة', 'Add'],
+  'update': ['تحديث', 'Update'],
+  'retry': ['إعادة المحاولة', 'Retry'],
+  'confirm_delete_drug': ['هل تريد حذف {name}؟', 'Delete {name}?'],
+  'address': ['العنوان', 'Address'],
+  'email': ['البريد الإلكتروني', 'Email'],
+  'all': ['الكل', 'All'],
+  // home quick actions
+  'quick_actions': ['إجراءات سريعة', 'Quick actions'],
+  'qa_sell': ['بيع', 'Sell'],
+  'qa_receive': ['استلام بضاعة', 'Receive stock'],
+  'qa_inventory': ['المخزون', 'Inventory'],
+  // settings
+  'set_rounding': ['تقريب المبالغ', 'Round totals'],
+  'set_rounding_hint': ['يُقرّب إجمالي الفاتورة للأسفل لأقرب فئة نقدية، والفرق يُسجّل خصماً', 'Rounds the total down to a cash denomination; the difference is recorded as discount'],
+  'no_rounding': ['بدون تقريب', 'No rounding'],
+  'new_drug_cat': ['صنف دوائي جديد', 'New drug category'],
+  'new_form_cat': ['شكل دوائي جديد', 'New dosage form'],
+  'manage_drug_cats': ['أصناف الأدوية', 'Drug categories'],
+  'manage_form_cats': ['أشكال الأدوية', 'Dosage forms'],
+  // lists & forms
+  'drugs_count': ['{n} دواء', '{n} drugs'],
+  'name_label': ['الاسم', 'Name'],
+  'box_hint': ['مثال: رف أ، ثلاجة 1', 'e.g. Shelf A, Fridge 1'],
+  'already_exists': ['موجود مسبقاً', 'Already exists'],
+  'saved': ['تم الحفظ', 'Saved'],
+  'delete_q': ['حذف "{name}"؟', 'Delete "{name}"?'],
+  'delete_used_q': ['"{name}" مستخدم في {n} دواء. حذفه لا يحذف الأدوية. متابعة؟', '"{name}" is used by {n} drugs. Deleting it keeps the drugs. Continue?'],
+  'add_supplier': ['إضافة مورد', 'Add supplier'],
+  'edit_supplier': ['تعديل المورد', 'Edit supplier'],
+  'supplier_name': ['اسم المورد / المذخر', 'Supplier name'],
+  'invalid_phone': ['رقم هاتف غير صحيح', 'Invalid phone number'],
+  'invalid_email': ['بريد إلكتروني غير صحيح', 'Invalid email'],
+  'no_suppliers': ['لا يوجد موردون بعد', 'No suppliers yet'],
+  // misc
+  'pharmacy': ['الصيدلية', 'Pharmacy'],
+  'access_denied': ['ليس لديك صلاحية لهذه الصفحة', "You don't have access to this page"],
+  'language': ['اللغة', 'Language'],
+  'inv_inStock': ['المتوفر', 'In stock'],
+  'inv_low': ['تحت الحد الأدنى', 'Low stock'],
+  'inv_expiring': ['ينتهي خلال 3 أشهر', 'Expiring in 3 months'],
+  'inv_out': ['نفد', 'Out of stock'],
+  'inv_all': ['الكل', 'All'],
+  'sort_by': ['ترتيب', 'Sort'],
+  'sort_name': ['حسب الاسم', 'By name'],
+  'sort_expiry': ['حسب أقرب انتهاء', 'By expiry'],
+  'sort_stock': ['حسب الكمية', 'By quantity'],
+  'sort_shelf': ['حسب الرف', 'By shelf'],
+  'no_pending_rx': ['لا توجد وصفات بانتظار الصرف', 'No prescriptions waiting'],
+  'dispense': ['صرف', 'Dispense'],
+  'send_to_sale': ['إرسال لشاشة البيع', 'Send to sales'],
+  'debtors_only': ['المدينون فقط', 'With balance only'],
+  'refund_to_account': ['البيع كان آجلاً: يُخصم المبلغ من حساب الزبون', 'This was a credit sale: the amount comes off the customer account'],
+  // labels
+  'label_settings': ['إعدادات الملصق', 'Label settings'],
+  'missing_barcodes': ['{n} دواء متوفر بلا باركود. يمكن توليد باركود داخلي لها وطباعته', '{n} stocked drugs have no barcode. Generate store barcodes for them and print'],
+  'barcodes_generated': ['تم توليد {n} باركود', '{n} barcodes generated'],
+  'generate_all': ['توليد للكل', 'Generate all'],
+  'lf_inStock': ['المتوفر', 'In stock'],
+  'lf_noBarcode': ['بلا باركود', 'No barcode'],
+  'lf_all': ['المحدد', 'Selected'],
+  'select_all': ['تحديد الكل', 'Select all'],
+  'store_code': ['داخلي', 'store'],
+  'no_barcode_yet': ['بلا باركود: سيُولَّد عند الطباعة', 'No barcode: one is generated when printed'],
+  'per_pack_labels': ['ملصق لكل علبة موجودة', 'One label per pack in stock'],
+  'print_n': ['طباعة {n}', 'Print {n}'],
+  'label_size': ['حجم الملصق', 'Label size'],
+  'a4_sheet': ['ورقة A4 (24 ملصق)', 'A4 sheet (24 labels)'],
+  'show_price': ['إظهار السعر', 'Show price'],
+  'show_expiry': ['إظهار تاريخ الانتهاء', 'Show expiry'],
+  'show_strength': ['إظهار التركيز', 'Show strength'],
+  'invalid_number': ['رقم غير صحيح', 'Not a valid number'],
+  'price_required': ['أدخل سعر البيع', 'Enter the selling price'],
+  'barcode_taken': ['هذا الباركود مستخدم لـ {name}', 'This barcode already belongs to {name}'],
+  'name_exists_warn': ['يوجد دواء بنفس الاسم: {name}', 'A drug with this name exists: {name}'],
+  'markup': ['نسبة الربح', 'Markup'],
+  'margin_now': ['الربح: {pct}% ({amount})', 'Profit: {pct}% ({amount})'],
+  'purchase_price_hint': ['آخر سعر شراء: {amount}', 'Last purchase price: {amount}'],
+  'pick_supplier': ['اختر المورد', 'Choose supplier'],
 };
+
+/// Display names for the built-in categories and dosage forms, which are stored in English.
+/// Names the user typed are shown as they are.
+const Map<String, List<String>> _catalogNames = {
+  'Tablet': ['أقراص', 'Tablet'],
+  'Capsule': ['كبسول', 'Capsule'],
+  'Syrup': ['شراب', 'Syrup'],
+  'Injection': ['حقن', 'Injection'],
+  'Cream': ['كريم', 'Cream'],
+  'Ointment': ['مرهم', 'Ointment'],
+  'Drops': ['قطرة', 'Drops'],
+  'Suspension': ['معلّق', 'Suspension'],
+  'Other': ['أخرى', 'Other'],
+  'Analgesic': ['مسكنات', 'Analgesic'],
+  'Antibiotic': ['مضادات حيوية', 'Antibiotic'],
+  'Antipyretic': ['خافضات حرارة', 'Antipyretic'],
+  'Antihistamine': ['مضادات الحساسية', 'Antihistamine'],
+  'Inhaler': ['بخاخ', 'Inhaler'],
+  'Spray': ['بخاخ', 'Spray'],
+  'Gel': ['جل', 'Gel'],
+  'Powder': ['بودرة', 'Powder'],
+  'Suppository': ['تحاميل', 'Suppository'],
+  'Vitamins': ['فيتامينات', 'Vitamins'],
+  'Antacid': ['مضادات الحموضة', 'Antacid'],
+  'Antidiabetic': ['أدوية السكري', 'Antidiabetic'],
+  'Antihypertensive': ['أدوية الضغط', 'Antihypertensive'],
+};
+
+String phCat(BuildContext context, String name) {
+  final pair = _catalogNames[name];
+  if (pair == null) return name;
+  return context.read<L10nProvider>().isArabic ? pair[0] : pair[1];
+}
 
 String ph(BuildContext context, String key, {Map<String, Object>? args}) {
   final isArabic = context.read<L10nProvider>().isArabic;
@@ -195,4 +390,46 @@ String phStockText(BuildContext context, int units, int unitsPerPack, {String? u
   final unitLabel = unitName?.isNotEmpty == true ? unitName! : ph(context, 'units');
   if (loose == 0) return '$packs ${ph(context, 'packs')}';
   return '$packs ${ph(context, 'packs')} + $loose $unitLabel';
+}
+
+/// Arabic-Indic and Persian digits to ASCII, Arabic decimal mark to '.', thousands separators
+/// dropped, so "١٢٬٥٠٠" and "12,500" both read as 12500.
+String phNormalizeDigits(String s) {
+  final b = StringBuffer();
+  for (final r in s.runes) {
+    if (r >= 0x0660 && r <= 0x0669) {
+      b.writeCharCode(0x30 + r - 0x0660);
+    } else if (r >= 0x06F0 && r <= 0x06F9) {
+      b.writeCharCode(0x30 + r - 0x06F0);
+    } else if (r == 0x066B) {
+      b.write('.');
+    } else if (r == 0x066C || r == 0x2C) {
+      // thousands separator: skip
+    } else {
+      b.writeCharCode(r);
+    }
+  }
+  return b.toString();
+}
+
+double? phParseNum(String? s) => s == null ? null : double.tryParse(phNormalizeDigits(s).trim());
+
+int? phParseInt(String? s) => s == null ? null : int.tryParse(phNormalizeDigits(s).trim());
+
+/// Lets a number field accept Arabic digits (converted as typed) and nothing but digits and a
+/// decimal point.
+class PhNumberFormatter extends TextInputFormatter {
+  final bool decimal;
+  const PhNumberFormatter({this.decimal = true});
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    var t = phNormalizeDigits(newValue.text).replaceAll(RegExp(decimal ? r'[^0-9.]' : r'[^0-9]'), '');
+    if (decimal) {
+      final i = t.indexOf('.');
+      if (i != -1) t = t.substring(0, i + 1) + t.substring(i + 1).replaceAll('.', '');
+    }
+    if (t == newValue.text) return newValue;
+    return TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+  }
 }

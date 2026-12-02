@@ -11,9 +11,11 @@ import 'ph_strings.dart';
 /// The pharmacy's front page: today's numbers and everything that needs attention (expired and
 /// expiring batches, low and empty stock, waiting prescriptions, unsent offline work).
 class PharmacyHomeTab extends StatefulWidget {
-  /// Switches the portal to the sales tab (for waiting prescriptions).
-  final VoidCallback? onOpenSales;
-  const PharmacyHomeTab({super.key, this.onOpenSales});
+  /// Switches the portal to another tab ('sales', 'inventory', 'receiving', 'reports').
+  final void Function(String tabId)? onGoTo;
+  /// Opens a screen ('price', 'returns', 'customers', 'settings').
+  final void Function(String screen)? onOpen;
+  const PharmacyHomeTab({super.key, this.onGoTo, this.onOpen});
 
   @override
   State<PharmacyHomeTab> createState() => _PharmacyHomeTabState();
@@ -98,6 +100,8 @@ class _PharmacyHomeTabState extends State<PharmacyHomeTab> with AutomaticKeepAli
                 trailing: TextButton(onPressed: () => pharmacy.flushOutbox(), child: Text(ph(context, 'sync_now'))),
               ),
             ),
+          _quickActions(context),
+          const SizedBox(height: 8),
           LayoutBuilder(builder: (context, c) {
             final wide = c.maxWidth > 600;
             final tiles = [
@@ -124,7 +128,7 @@ class _PharmacyHomeTabState extends State<PharmacyHomeTab> with AutomaticKeepAli
                 leading: const Icon(Icons.assignment, color: Colors.blue),
                 title: Text('${ph(context, 'pending_rx')}: ${pharmacy.pendingPrescriptions.length}'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: widget.onOpenSales,
+                onTap: () => widget.onGoTo?.call('sales'),
               ),
             ),
           _section(
@@ -160,6 +164,44 @@ class _PharmacyHomeTabState extends State<PharmacyHomeTab> with AutomaticKeepAli
         ],
       ),
     );
+  }
+
+  Widget _quickActions(BuildContext context) {
+    final actions = <(IconData, String, Color, VoidCallback)>[
+      (Icons.point_of_sale, ph(context, 'qa_sell'), Colors.teal, () => widget.onGoTo?.call('sales')),
+      (Icons.price_check, ph(context, 'price_check'), Colors.indigo, () => widget.onOpen?.call('price')),
+      (Icons.local_shipping, ph(context, 'qa_receive'), Colors.brown, () => widget.onGoTo?.call('receiving')),
+      (Icons.undo, ph(context, 'returns'), Colors.orange.shade800, () => widget.onOpen?.call('returns')),
+      (Icons.account_balance_wallet, ph(context, 'customers_short'), Colors.deepPurple, () => widget.onOpen?.call('customers')),
+      (Icons.inventory_2, ph(context, 'qa_inventory'), Colors.blueGrey, () => widget.onGoTo?.call('inventory')),
+    ];
+    return LayoutBuilder(builder: (context, c) {
+      final cols = c.maxWidth > 600 ? 6 : 3;
+      return GridView.count(
+        crossAxisCount: cols,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+        childAspectRatio: 1.25,
+        children: [
+          for (final (icon, label, color, onTap) in actions)
+            Material(
+              color: color.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(16),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: onTap,
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  CircleAvatar(radius: 20, backgroundColor: color, child: Icon(icon, color: Colors.white, size: 22)),
+                  const SizedBox(height: 6),
+                  Text(label, textAlign: TextAlign.center, maxLines: 2, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color)),
+                ]),
+              ),
+            ),
+        ],
+      );
+    });
   }
 
   Widget _stat(BuildContext context, String label, String value, IconData icon, Color color) {
