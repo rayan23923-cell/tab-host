@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 import '../providers/l10n_provider.dart';
 import '../widgets/clinic_archive_banner.dart';
 import '../widgets/update_banner.dart';
+import '../providers/menu_prefs_provider.dart';
+import 'menu_setup_screen.dart';
 import '../widgets/side_push_menu.dart';
 import '../widgets/shell_menu_scope.dart';
 
@@ -37,8 +39,21 @@ class _MainShellState extends State<MainShell> {
     _settingsMenuKey.currentState?.openMenu();
   }
 
+  bool _menuWizardShown = false;
+
+  /// First login: ask which home-screen sections to show (once per user on this device).
+  void _maybeShowMenuWizard(MenuPrefsProvider menu) {
+    if (!menu.needsSetup || _menuWizardShown) return;
+    _menuWizardShown = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MenuSetupScreen(firstRun: true)));
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    _maybeShowMenuWizard(context.watch<MenuPrefsProvider>());
     final l10n = context.watch<L10nProvider>();
 
     return PopScope(

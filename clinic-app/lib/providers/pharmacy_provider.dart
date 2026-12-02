@@ -9,6 +9,7 @@ import '../models/pharmacy_cart_item.dart';
 import '../models/prescription.dart';
 import '../models/cart_session.dart';
 import '../services/clinic_system_api_service.dart';
+import '../services/connection_monitor.dart';
 import '../data/pharmacy_data.dart';
 import '../services/local_db_service.dart';
 import '../models/clinic_user.dart';
@@ -130,6 +131,14 @@ class PharmacyProvider with ChangeNotifier {
     // Retry anything sold or received while offline once a minute.
     _outboxTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (_outbox.isNotEmpty) flushOutbox();
+    });
+    // The moment the server is reachable again: send what was queued, then refresh.
+    _reconnectSub = ConnectionMonitor.instance.onReconnected.listen((_) async {
+      await flushOutbox();
+      if (_currentUser != null) {
+        unawaited(syncDrugsRemote().catchError((_) {}));
+        unawaited(fetchCustomers().then((_) {}, onError: (_) {}));
+      }
     });
     // Cloud listeners init moved to updateCurrentUser to ensure filter is applied
   }
@@ -1178,6 +1187,19 @@ class PharmacyProvider with ChangeNotifier {
             case 'return':
               result = await _api.createPharmacyReturn(clinicId: clinicId, body: body);
               break;
+            case 'customer_save':
+              final cid = op['customerId'] as String;
+              if (op['isNew'] == true) {
+                await _api.createPharmacyCustomer(clinicId: clinicId, body: {...body, 'id': cid});
+              } else {
+                await _api.updatePharmacyCustomer(clinicId: clinicId, customerId: cid, body: body);
+              }
+              result = const {};
+              break;
+            case 'customer_payment':
+              await _api.addPharmacyCustomerPayment(clinicId: clinicId, customerId: op['customerId'] as String, body: body);
+              result = const {};
+              break;
             default:
               result = await _api.createPharmacySale(clinicId: clinicId, body: body);
           }
@@ -1332,6 +1354,10 @@ class PharmacyProvider with ChangeNotifier {
       }
     }
     _transactions.insert(0, tx);
+    if (paymentMethod == 'credit' && customerId != null) {
+      _adjustCustomerBalance(customerId, (gross - discount) - paidNow);
+      await _saveCustomersCache();
+    }
     _outbox.add({'kind': 'sale', 'clinicId': clinicId, 'body': {...body, 'allowShortfall': true}});
     await _saveOutbox();
     await _saveTransactions();
@@ -1404,11 +1430,28 @@ class PharmacyProvider with ChangeNotifier {
   List<PharmacyCustomer> _customers = [];
   List<PharmacyCustomer> get customers => _customers;
   static const _customersKey = 'pharmacy_customers_cache_v1';
+  StreamSubscription? _reconnectSub;
+
+  Future<void> _saveCustomersCache() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_customersKey, jsonEncode(_customers.map((c) => c.toMap()).toList()));
+  }
+
+  void _adjustCustomerBalance(String customerId, double delta) {
+    final i = _customers.indexWhere((c) => c.id == customerId);
+    if (i == -1) return;
+    final c = _customers[i];
+    _customers[i] = PharmacyCustomer(
+      id: c.id, name: c.name, phone: c.phone, notes: c.notes, creditLimit: c.creditLimit,
+      balance: c.balance + delta, lastActivity: DateTime.now(),
+    );
+  }
 
   /// Loads customer accounts with their balances (cached on the device for offline sales).
   Future<List<PharmacyCustomer>> fetchCustomers() async {
     final prefs = await SharedPreferences.getInstance();
     try {
+      await flushOutbox();
       final raw = await _api.listPharmacyCustomers(_clinicIdOrDefault);
       _customers = raw.map(PharmacyCustomer.fromMap).toList();
       await prefs.setString(_customersKey, jsonEncode(_customers.map((c) => c.toMap()).toList()));
@@ -1426,17 +1469,34 @@ class PharmacyProvider with ChangeNotifier {
   }
 
   Future<PharmacyCustomer> saveCustomer({String? id, required String name, String? phone, String? notes, double? creditLimit}) async {
+    await _ensureOutboxLoaded();
+    final clinicId = _clinicIdOrDefault;
     final body = {'name': name, 'phone': phone, 'notes': notes, 'creditLimit': creditLimit};
-    final raw = id == null
-        ? await _api.createPharmacyCustomer(clinicId: _clinicIdOrDefault, body: {...body, 'id': _uuid.v4()})
-        : await _api.updatePharmacyCustomer(clinicId: _clinicIdOrDefault, customerId: id, body: body);
-    final saved = PharmacyCustomer.fromMap(raw);
+    final newId = id ?? _uuid.v4();
+    PharmacyCustomer saved;
+    try {
+      final raw = id == null
+          ? await _api.createPharmacyCustomer(clinicId: clinicId, body: {...body, 'id': newId})
+          : await _api.updatePharmacyCustomer(clinicId: clinicId, customerId: id, body: body);
+      saved = PharmacyCustomer.fromMap(raw);
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      // No connection: keep it here and send it when the server is back (the id makes it safe to resend).
+      final old = _customers.where((c) => c.id == newId).firstOrNull;
+      saved = PharmacyCustomer(
+        id: newId, name: name, phone: phone, notes: notes, creditLimit: creditLimit,
+        balance: old?.balance ?? 0, lastActivity: DateTime.now(),
+      );
+      _outbox.add({'kind': 'customer_save', 'clinicId': clinicId, 'isNew': id == null, 'customerId': newId, 'body': body});
+      await _saveOutbox();
+    }
     final i = _customers.indexWhere((c) => c.id == saved.id);
     if (i == -1) {
       _customers.insert(0, saved);
     } else {
       _customers[i] = saved;
     }
+    await _saveCustomersCache();
     notifyListeners();
     return saved;
   }
@@ -1448,7 +1508,14 @@ class PharmacyProvider with ChangeNotifier {
   }
 
   Future<(PharmacyCustomer, List<CustomerStatementEntry>)> fetchStatement(String customerId) async {
-    final raw = await _api.pharmacyCustomerStatement(clinicId: _clinicIdOrDefault, customerId: customerId);
+    final Map<String, dynamic> raw;
+    try {
+      raw = await _api.pharmacyCustomerStatement(clinicId: _clinicIdOrDefault, customerId: customerId);
+    } catch (e) {
+      final cached = _customers.where((c) => c.id == customerId).firstOrNull;
+      if (!_isOffline(e) || cached == null) rethrow;
+      return (cached, _localStatement(customerId));
+    }
     final customer = PharmacyCustomer.fromMap(Map<String, dynamic>.from(raw['customer'] as Map));
     final entries = (raw['entries'] as List).map((m) => CustomerStatementEntry.fromMap(Map<String, dynamic>.from(m as Map))).toList();
     final i = _customers.indexWhere((c) => c.id == customerId);
@@ -1458,12 +1525,43 @@ class PharmacyProvider with ChangeNotifier {
   }
 
   Future<void> addCustomerPayment(String customerId, double amount, {String? note}) async {
-    await _api.addPharmacyCustomerPayment(
-      clinicId: _clinicIdOrDefault,
-      customerId: customerId,
-      body: {'id': _uuid.v4(), 'amount': amount, 'note': note},
-    );
+    await _ensureOutboxLoaded();
+    final clinicId = _clinicIdOrDefault;
+    final body = {'id': _uuid.v4(), 'amount': amount, 'note': note, 'date': DateTime.now().toUtc().toIso8601String()};
+    try {
+      await _api.addPharmacyCustomerPayment(clinicId: clinicId, customerId: customerId, body: body);
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      _outbox.add({'kind': 'customer_payment', 'clinicId': clinicId, 'customerId': customerId, 'body': body});
+      await _saveOutbox();
+      _adjustCustomerBalance(customerId, -amount);
+      await _saveCustomersCache();
+      notifyListeners();
+      return;
+    }
     await fetchStatement(customerId);
+  }
+
+  /// A customer's account from what this device knows, for when the server can't be reached:
+  /// its credit sales and returns, plus payments still waiting to be sent.
+  List<CustomerStatementEntry> _localStatement(String customerId) {
+    final entries = <CustomerStatementEntry>[];
+    for (final t in _transactions.where((t) => t.customerId == customerId)) {
+      if (t.type == TransactionType.sale && t.paymentMethod == 'credit') {
+        entries.add(CustomerStatementEntry(type: 'sale', id: t.id, date: t.date, amount: t.totalAmount, invoiceNumber: t.invoiceNumber));
+      } else if (t.type == TransactionType.refund && t.paymentMethod == 'credit') {
+        entries.add(CustomerStatementEntry(type: 'return', id: t.id, date: t.date, amount: t.totalAmount, invoiceNumber: t.invoiceNumber));
+      }
+    }
+    for (final op in _outbox.where((o) => o['kind'] == 'customer_payment' && o['customerId'] == customerId)) {
+      final b = Map<String, dynamic>.from(op['body'] as Map);
+      entries.add(CustomerStatementEntry(
+        type: 'payment', id: '${b['id']}', date: DateTime.tryParse('${b['date']}')?.toLocal() ?? DateTime.now(),
+        amount: (b['amount'] as num).toDouble(), note: b['note'] as String?,
+      ));
+    }
+    entries.sort((a, b) => a.date.compareTo(b.date));
+    return entries;
   }
 
   /// Returns [items] (drugId -> units) from sale [saleId] back into stock.
@@ -1610,6 +1708,7 @@ class PharmacyProvider with ChangeNotifier {
   @override
   void dispose() {
     _outboxTimer?.cancel();
+    _reconnectSub?.cancel();
     _cloudSub?.cancel();
     _txSub?.cancel();
     _prescriptionSub?.cancel();

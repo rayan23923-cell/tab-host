@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../config/api_config.dart';
 import '../providers/l10n_provider.dart';
+import '../services/connection_monitor.dart';
 import '../services/server_discovery_service.dart';
 import '../theme/app_theme.dart';
 import 'qr_scanner_dialog.dart';
@@ -50,8 +52,10 @@ class _ServerDiscoveryDialogState extends State<ServerDiscoveryDialog> {
     });
   }
 
-  Future<void> _selectServer(String baseUrl) async {
+  Future<void> _selectServer(String baseUrl, {String? name}) async {
     await ApiConfig.setBaseUrl(baseUrl);
+    if (name != null) await ConnectionMonitor.rememberServerName(name);
+    unawaited(ConnectionMonitor.instance.checkNow());
     if (mounted) Navigator.pop(context, true);
   }
 
@@ -145,7 +149,7 @@ class _ServerDiscoveryDialogState extends State<ServerDiscoveryDialog> {
                       ),
                       title: Text(server.name),
                       subtitle: Text('${server.ip}:${server.port}'),
-                      onTap: () => _selectServer(server.baseUrl),
+                      onTap: () => _selectServer(server.baseUrl, name: server.name),
                     );
                   },
                 ),

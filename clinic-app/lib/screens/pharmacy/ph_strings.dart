@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/l10n_provider.dart';
+import '../../services/clinic_system_api_service.dart';
+import '../../services/connection_monitor.dart';
 
 /// Text for the pharmacy portal, Arabic and English side by side so each screen's wording
 /// lives in one place.
@@ -466,4 +468,17 @@ class PhNumberFormatter extends TextInputFormatter {
     if (t == newValue.text) return newValue;
     return TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
   }
+}
+
+
+/// An error as the pharmacist should read it: the server's own message, or plain words when the
+/// server couldn't be reached, never a raw exception.
+String phError(BuildContext context, Object e) {
+  if (e is ClinicSystemApiException) return e.message;
+  if (ConnectionMonitor.isUnreachable(e)) {
+    return context.read<L10nProvider>().isArabic
+        ? 'تعذر الوصول للسيرفر. تأكد من الشبكة، والتطبيق يعيد المحاولة وحده.'
+        : "Couldn't reach the server. Check the network; the app keeps retrying.";
+  }
+  return '$e';
 }

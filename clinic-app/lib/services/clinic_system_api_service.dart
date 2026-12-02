@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'connection_monitor.dart';
 import '../config/api_config.dart';
 
 /// Thrown for any non-2xx response from the clinic-system API, carrying the
@@ -242,6 +243,10 @@ class ClinicSystemApiService {
         if (_accessToken != null && _accessToken != tokenUsed) return await call();
         if (await refresh()) return await call();
       }
+      rethrow;
+    } catch (e) {
+      // Server unreachable: the connection banner shows at once and reconnecting starts.
+      if (ConnectionMonitor.isUnreachable(e)) ConnectionMonitor.instance.reportUnreachable();
       rethrow;
     }
   }

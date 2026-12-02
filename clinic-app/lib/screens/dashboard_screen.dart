@@ -28,6 +28,7 @@ import '../providers/todo_provider.dart';
 import '../providers/expense_provider.dart';
 import '../providers/log_provider.dart';
 import '../providers/update_provider.dart';
+import '../providers/menu_prefs_provider.dart';
 import '../widgets/update_banner.dart';
 import '../widgets/qr_scanner_dialog.dart';
 import '../providers/laboratory_provider.dart';
@@ -750,51 +751,54 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _buildCategorizedActions(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
     final permissions = context.watch<PermissionProvider>();
+    final menu = context.watch<MenuPrefsProvider>();
+    // A section shows when the user may open it and chose to see it (menu_setup_screen.dart).
+    bool show(String section) => menu.isVisible(section) && menuSections.firstWhere((s) => s.key == section).allowed(permissions);
 
     final clinicalActions = [
-      if (permissions.canAccess('patients') || permissions.canAccess('patients_list'))
+      if (show('patients'))
         _actionData(l10n.translate('patients'), Icons.people, Colors.teal, () => Navigator.pushNamed(context, '/patient_list')),
-      if (permissions.canAccess('appointments'))
+      if (show('appointments'))
         _actionData(l10n.translate('appointments'), Icons.calendar_month, Colors.blue.shade800, () => Navigator.pushNamed(context, '/appointments')),
-      if (permissions.canAccess('queue'))
+      if (show('queue'))
         _actionData(l10n.translate('queue'), Icons.queue, Colors.teal, () => Navigator.pushNamed(context, '/queue')),
-      if (permissions.canAccess('prescription'))
+      if (show('prescription'))
         _actionData(l10n.translate('prescription'), Icons.assignment, Colors.purple, () => Navigator.pushNamed(context, '/prescription')),
       // Moved off the bottom nav bar (used to permanently occupy a tab each, crowding it for
       // any role holding several of these permissions at once) and into this grid instead.
-      if (permissions.canAccess('x_ray'))
+      if (show('x_ray'))
         _actionData(l10n.translate('x_ray'), Icons.document_scanner, Colors.blueGrey.shade700, () => Navigator.pushNamed(context, '/xray')),
-      if (permissions.canAccess('pharmacy'))
+      if (show('pharmacy'))
         _actionData(l10n.translate('pharmacy'), Icons.local_pharmacy, Colors.pink.shade600, () => Navigator.pushNamed(context, '/pharmacy')),
-      if (permissions.canAccess('laboratory'))
+      if (show('laboratory'))
         _actionData(l10n.translate('laboratory'), Icons.biotech, Colors.deepPurple.shade400, () => Navigator.pushNamed(context, '/laboratory')),
-      if (permissions.canAccess('cosmetic'))
+      if (show('cosmetic'))
         _actionData(l10n.translate('cosmetic'), Icons.spa, Colors.purple.shade300, () => Navigator.pushNamed(context, '/cosmetic')),
     ];
 
     final financialActions = [
-      if (permissions.canAccess('cost'))
+      if (show('cost'))
         _actionData(l10n.translate('cost'), Icons.attach_money, Colors.green.shade700, () => Navigator.pushNamed(context, '/costs')),
-      if (permissions.canAccess('expenses'))
+      if (show('expenses'))
         _actionData(l10n.translate('expenses'), Icons.money_off, Colors.red.shade800, () => Navigator.pushNamed(context, '/expenses')),
-      if (permissions.canAccess('cost'))
+      if (show('dept_finance'))
         _actionData(l10n.translate('dept_finance'), Icons.pie_chart, Colors.indigo, () => Navigator.pushNamed(context, '/departmental_finance')),
-      if (permissions.canAccess('cost'))
+      if (show('reports'))
         _actionData(l10n.translate('reports_title'), Icons.insert_chart, Colors.indigo.shade700, () => Navigator.pushNamed(context, '/reports')),
       // Also moved off the bottom nav bar, same reasoning as the clinical modules above.
-      if (permissions.canAccess('cost'))
+      if (show('accountant'))
         _actionData(l10n.translate('accountant'), Icons.account_balance_wallet, Colors.brown.shade700, () => Navigator.pushNamed(context, '/accountant')),
     ];
 
     final messages = context.watch<MessageProvider>();
     final opsActions = [
-      if (permissions.canAccess('stock'))
+      if (show('stock'))
         _actionData(l10n.translate('inventory'), Icons.inventory, Colors.brown.shade700, () => Navigator.pushNamed(context, '/stock')),
-      if (permissions.canAccess('inventory_todo'))
-        _actionData('Inventory To-Do', Icons.fact_check_outlined, Colors.teal.shade700, () => Navigator.pushNamed(context, '/inventory_todo')),
-      if (permissions.canAccess('dashboard_todo'))
+      if (show('inventory_todo'))
+        _actionData(l10n.translate('inventory_todo'), Icons.fact_check_outlined, Colors.teal.shade700, () => Navigator.pushNamed(context, '/inventory_todo')),
+      if (show('todo'))
         _actionData(l10n.translate('todo_list'), Icons.check_circle_outline, Colors.orange.shade800, () => Navigator.pushNamed(context, '/todo')),
-      if (permissions.canAccess('messages'))
+      if (show('messages'))
         _actionData(
           l10n.translate('messages'),
           Icons.forum_outlined,
@@ -802,9 +806,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           () => Navigator.pushNamed(context, '/messages'),
           badgeCount: messages.unreadCount,
         ),
-      if (permissions.currentUser?.defaultRole == UserRole.doctor)
+      if (show('doctor_dashboard'))
         _actionData(l10n.translate('doctor_dashboard'), Icons.dashboard_customize, Colors.indigo.shade600, () => Navigator.pushNamed(context, '/doctor_dashboard')),
-      if (permissions.canAccess('ai_assistant'))
+      if (show('ai_assistant'))
         _actionData(l10n.translate('ai_assistant_button'), Icons.auto_awesome, Colors.deepPurple.shade400, () => Navigator.pushNamed(context, '/ai_assistant')),
     ];
 

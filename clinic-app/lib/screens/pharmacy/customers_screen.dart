@@ -12,7 +12,7 @@ import 'ph_strings.dart';
 void _showError(BuildContext context, Object e) {
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
     backgroundColor: Colors.red.shade700,
-    content: Text(e is ClinicSystemApiException ? e.message : '$e'),
+    content: Text(phError(context, e)),
   ));
 }
 
@@ -42,7 +42,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       await context.read<PharmacyProvider>().fetchCustomers();
       _error = null;
     } catch (e) {
-      _error = e is ClinicSystemApiException ? e.message : '$e';
+      _error = phError(context, e);
     }
     if (mounted) setState(() => _loading = false);
   }
@@ -156,7 +156,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = e is ClinicSystemApiException ? e.message : '$e';
+          _error = phError(context, e);
         });
       }
     }

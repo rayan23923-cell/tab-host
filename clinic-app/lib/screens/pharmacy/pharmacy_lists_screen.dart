@@ -256,7 +256,7 @@ class PharmacySuppliersScreen extends StatelessWidget {
 void _error(BuildContext context, Object e) {
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
     backgroundColor: Colors.red.shade700,
-    content: Text(e is ClinicSystemApiException ? e.message : '$e'),
+    content: Text(phError(context, e)),
   ));
 }
 

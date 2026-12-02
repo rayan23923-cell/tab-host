@@ -72,6 +72,9 @@ import 'screens/reports_screen.dart';
 import 'screens/main_shell.dart';
 import 'providers/pharmacy_provider.dart';
 import 'providers/update_provider.dart';
+import 'providers/menu_prefs_provider.dart';
+import 'services/connection_monitor.dart';
+import 'widgets/connection_banner.dart';
 import 'providers/update_admin_provider.dart';
 import 'screens/laboratory_screen.dart';
 import 'screens/update_upload_screen.dart';
@@ -129,6 +132,8 @@ void main() {
     try {
       debugPrint('AZO: Loading clinic-system API config...');
       await ApiConfig.load();
+      // Watches the clinic server, reconnects on its own and follows it to a new address.
+      ConnectionMonitor.instance.start();
       debugPrint('AZO: clinic-system API base URL: ${ApiConfig.baseUrl}');
     } catch (e) {
       debugPrint('clinic-system API config load suppressed: $e');
@@ -303,6 +308,10 @@ void main() {
             update: (_, permissionProvider, cosmeticProvider) => cosmeticProvider!..updateCurrentUser(permissionProvider.currentUser),
           ),
           ChangeNotifierProvider(create: (_) => ClinicManagementProvider()),
+          ChangeNotifierProxyProvider<PermissionProvider, MenuPrefsProvider>(
+            create: (_) => MenuPrefsProvider(),
+            update: (_, permissions, menu) => menu!..loadFor(permissions.currentUser?.id),
+          ),
           ChangeNotifierProvider(create: (_) => UpdateProvider()),
           ChangeNotifierProvider(create: (_) => UpdateAdminProvider()),
         ],
@@ -466,6 +475,8 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
 
     return MaterialApp(
       navigatorKey: navigatorKey, // Crucial for global navigation
+      // Every screen gets the "no server connection" strip on top.
+      builder: (context, child) => ConnectionBannerHost(child: child ?? const SizedBox.shrink()),
       title: l10n.clinicName,
       debugShowCheckedModeBanner: false,
       theme: themeProvider.currentTheme,

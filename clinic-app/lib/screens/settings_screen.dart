@@ -20,6 +20,7 @@ import 'settings_dialog.dart';
 import '../providers/update_provider.dart';
 import '../services/apk_update_feed.dart';
 import '../widgets/update_banner.dart';
+import 'menu_setup_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -212,6 +213,23 @@ class SettingsScreen extends StatelessWidget {
             ),
           ]),
           
+          _buildSettingsGroup(context, context.watch<L10nProvider>().isArabic ? 'الشاشة الرئيسية' : 'Home screen', [
+            ListTile(
+              leading: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(color: Colors.teal.withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
+                child: const Icon(Icons.dashboard_customize_outlined, color: Colors.teal, size: 22),
+              ),
+              title: Text(context.watch<L10nProvider>().isArabic ? 'اختيار الأقسام المعروضة' : 'Choose the sections shown'),
+              subtitle: Text(
+                context.watch<L10nProvider>().isArabic ? 'أخفِ الأقسام التي لا تستخدمها' : "Hide the sections you don't use",
+                style: const TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+              trailing: const Icon(Icons.chevron_right, size: 20, color: Colors.grey),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MenuSetupScreen())),
+            ),
+          ]),
+
           _buildSettingsGroup(context, context.watch<L10nProvider>().isArabic ? 'الإصدار والتحديثات' : 'App Version & Updates', [
             Consumer<UpdateProvider>(
               builder: (context, update, child) {
