@@ -109,6 +109,7 @@ fun Route.pharmacyStockRoutes(
                 invoiceNumber = request.invoiceNumber,
                 date = request.date,
                 id = request.id,
+                paymentMethod = request.paymentMethod,
             )
             call.respond(if (result.duplicate) HttpStatusCode.OK else HttpStatusCode.Created, result.toResponse())
         }

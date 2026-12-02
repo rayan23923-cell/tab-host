@@ -13,7 +13,7 @@ import 'ph_strings.dart';
 class PharmacyHomeTab extends StatefulWidget {
   /// Switches the portal to another tab ('sales', 'inventory', 'receiving', 'reports').
   final void Function(String tabId)? onGoTo;
-  /// Opens a screen ('price', 'returns', 'customers', 'settings').
+  /// Opens a screen ('price', 'returns', 'customers', 'reorder', 'insights', 'shift', 'supplier_accounts', 'settings').
   final void Function(String screen)? onOpen;
   const PharmacyHomeTab({super.key, this.onGoTo, this.onOpen});
 
@@ -174,6 +174,9 @@ class _PharmacyHomeTabState extends State<PharmacyHomeTab> with AutomaticKeepAli
       (Icons.undo, ph(context, 'returns'), Colors.orange.shade800, () => widget.onOpen?.call('returns')),
       (Icons.account_balance_wallet, ph(context, 'customers_short'), Colors.deepPurple, () => widget.onOpen?.call('customers')),
       (Icons.inventory_2, ph(context, 'qa_inventory'), Colors.blueGrey, () => widget.onGoTo?.call('inventory')),
+      (Icons.playlist_add_check, ph(context, 'reorder'), Colors.red.shade700, () => widget.onOpen?.call('reorder')),
+      (Icons.point_of_sale_outlined, ph(context, 'shift'), Colors.green.shade800, () => widget.onOpen?.call('shift')),
+      (Icons.store, ph(context, 'supplier_accounts'), Colors.indigo, () => widget.onOpen?.call('supplier_accounts')),
     ];
     return LayoutBuilder(builder: (context, c) {
       final cols = c.maxWidth > 600 ? 6 : 3;

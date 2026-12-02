@@ -60,6 +60,8 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
   final List<_Line> _lines = [];
   final TextEditingController _invoice = TextEditingController();
   String? _supplierId;
+  /// 'cash' (paid on delivery) or 'credit' (owed to the supplier, "آجل").
+  String _payment = 'cash';
   bool _saving = false;
   final Set<int> _invalid = {};
 
@@ -216,6 +218,7 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
             .toList(),
         supplierId: _supplierId,
         invoiceNumber: _invoice.text.trim().isEmpty ? null : _invoice.text.trim(),
+        paymentMethod: _supplierId == null ? 'cash' : _payment,
       );
       if (!mounted) return;
       final queued = pharmacy.pendingSyncCount > before;
@@ -231,7 +234,7 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
         _invoice.clear();
       });
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'), backgroundColor: Colors.red));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(phError(context, e)), backgroundColor: Colors.red));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -262,7 +265,10 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
                         DropdownMenuItem<String?>(value: null, child: Text(ph(context, 'no_supplier'))),
                         ...pharmacy.suppliers.map((s) => DropdownMenuItem<String?>(value: s.id, child: Text(s.name, overflow: TextOverflow.ellipsis))),
                       ],
-                      onChanged: (v) => setState(() => _supplierId = v),
+                      onChanged: (v) => setState(() {
+                        _supplierId = v;
+                        if (v == null) _payment = 'cash';
+                      }),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -274,6 +280,20 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
                     ),
                   ),
                 ]),
+                if (_supplierId != null) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<String>(
+                      segments: [
+                        ButtonSegment(value: 'cash', icon: const Icon(Icons.payments_outlined), label: Text(ph(context, 'paid_on_delivery'))),
+                        ButtonSegment(value: 'credit', icon: const Icon(Icons.schedule), label: Text(ph(context, 'on_supplier_credit'))),
+                      ],
+                      selected: {_payment},
+                      onSelectionChanged: (v) => setState(() => _payment = v.first),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 8),
                 Row(children: [
                   Expanded(

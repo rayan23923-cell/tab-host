@@ -8,6 +8,7 @@ import '../../providers/permission_provider.dart';
 import '../../providers/pharmacy_provider.dart';
 import '../../services/clinic_system_api_service.dart';
 import 'ph_strings.dart';
+import 'whatsapp.dart';
 
 void _showError(BuildContext context, Object e) {
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -244,7 +245,20 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
         ],
       ),
       floatingActionButton: c != null && c.balance > 0
-          ? FloatingActionButton.extended(icon: const Icon(Icons.payments), label: Text(ph(context, 'add_payment')), onPressed: _pay)
+          ? Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+              FloatingActionButton.extended(
+                heroTag: 'remind',
+                backgroundColor: const Color(0xFF25D366),
+                foregroundColor: Colors.white,
+                icon: const Icon(Icons.chat),
+                label: Text(ph(context, 'debt_reminder')),
+                onPressed: () => c.phone == null
+                    ? sendOnWhatsAppAsking(context, debtReminderText(context, c))
+                    : openWhatsApp(context, debtReminderText(context, c), phone: c.phone),
+              ),
+              const SizedBox(height: 10),
+              FloatingActionButton.extended(heroTag: 'pay', icon: const Icon(Icons.payments), label: Text(ph(context, 'add_payment')), onPressed: _pay),
+            ])
           : null,
       body: _loading
           ? const Center(child: CircularProgressIndicator())

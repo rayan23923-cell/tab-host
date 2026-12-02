@@ -16,6 +16,7 @@ import 'ph_strings.dart';
 import 'pos_checkout.dart';
 import 'price_check_screen.dart';
 import 'returns_screen.dart';
+import 'whatsapp.dart';
 
 /// Price of [units] of [drug]: whole packs at the pack price, the rest at the unit price.
 double linePrice(PharmacyDrug drug, int units, {double? packPrice, double? unitPrice}) {
@@ -269,6 +270,15 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
         ]),
         actions: [
           TextButton.icon(icon: const Icon(Icons.print), label: Text(ph(ctx, 'print_receipt')), onPressed: () => printSaleReceipt(ctx, tx)),
+          TextButton.icon(
+            icon: const Icon(Icons.chat, color: Color(0xFF25D366)),
+            label: Text(ph(ctx, 'send_receipt')),
+            onPressed: () => sendOnWhatsAppAsking(
+              ctx,
+              receiptText(ctx, tx),
+              initial: pharmacy.customers.where((c) => c.id == tx.customerId).firstOrNull?.phone,
+            ),
+          ),
           FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(ph(ctx, 'new_sale'))),
         ],
       ),

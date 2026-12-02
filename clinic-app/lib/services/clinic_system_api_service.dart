@@ -1302,6 +1302,64 @@ class ClinicSystemApiService {
     });
   }
 
+  // ---------------------------------------------------------------- supplier accounts and shifts
+
+  Future<List<Map<String, dynamic>>> listPharmacySupplierAccounts(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/pharmacy-supplier-accounts'), headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> pharmacySupplierStatement({required String clinicId, required String supplierId}) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/pharmacy-supplier-accounts/$supplierId/statement'), headers: _authHeaders);
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> addPharmacySupplierPayment({required String clinicId, required String supplierId, required Map<String, dynamic> body}) {
+    return _authorized(() async {
+      final response = await http.post(
+        _uri('/api/v1/clinics/$clinicId/pharmacy-supplier-accounts/$supplierId/payments'),
+        headers: _authHeaders,
+        body: jsonEncode(body),
+      );
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  /// The open cash shift, or null when none is open.
+  Future<Map<String, dynamic>?> currentPharmacyShift(String clinicId) {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/clinics/$clinicId/pharmacy-shifts/current'), headers: _authHeaders);
+      if (response.statusCode == 204) return null;
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> listPharmacyShifts(String clinicId, {int limit = 60}) {
+    return _authorized(() async {
+      final uri = _uri('/api/v1/clinics/$clinicId/pharmacy-shifts').replace(queryParameters: {'limit': '$limit'});
+      final response = await http.get(uri, headers: _authHeaders);
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> openPharmacyShift({required String clinicId, required Map<String, dynamic> body}) {
+    return _authorized(() async {
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/pharmacy-shifts'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> closePharmacyShift({required String clinicId, required String shiftId, required Map<String, dynamic> body}) {
+    return _authorized(() async {
+      final response = await http.post(_uri('/api/v1/clinics/$clinicId/pharmacy-shifts/$shiftId/close'), headers: _authHeaders, body: jsonEncode(body));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
   Future<Map<String, dynamic>> pharmacySalesSummary({required String clinicId, String? from, String? to}) {
     return _authorized(() async {
       final uri = _uri('/api/v1/clinics/$clinicId/pharmacy-reports/summary')

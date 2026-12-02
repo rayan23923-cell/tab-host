@@ -160,3 +160,32 @@ object PharmacyCountersTable : Table("pharmacy_counters") {
 
     override val primaryKey = PrimaryKey(clinicId, name)
 }
+
+object PharmacySupplierPaymentsTable : Table("pharmacy_supplier_payments") {
+    val id = varchar("id", 64)
+    val clinicId = varchar("clinic_id", 36)
+    val supplierId = varchar("supplier_id", 36)
+    val amount = double("amount")
+    val method = varchar("method", 16).default("cash")
+    val note = text("note").nullable()
+    val userName = varchar("user_name", 255).nullable()
+    val createdAt = varchar("created_at", 64)
+
+    override val primaryKey = PrimaryKey(id)
+}
+
+object PharmacyShiftsTable : Table("pharmacy_shifts") {
+    val id = varchar("id", 64)
+    val clinicId = varchar("clinic_id", 36)
+    val openedAt = varchar("opened_at", 64)
+    val openedBy = varchar("opened_by", 255).nullable()
+    val openingCash = double("opening_cash").default(0.0)
+    val closedAt = varchar("closed_at", 64).nullable()
+    val closedBy = varchar("closed_by", 255).nullable()
+    val countedCash = double("counted_cash").nullable()
+    val expectedCash = double("expected_cash").nullable()
+    val summary = text("summary").nullable()
+    val notes = text("notes").nullable()
+
+    override val primaryKey = PrimaryKey(id)
+}

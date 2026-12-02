@@ -15,6 +15,7 @@ import '../services/local_db_service.dart';
 import '../models/clinic_user.dart';
 import '../models/pharmacy_batch.dart';
 import '../models/pharmacy_customer.dart';
+import '../models/pharmacy_accounts.dart';
 import 'package:uuid/uuid.dart';
 import 'dart:io';
 
@@ -1200,6 +1201,10 @@ class PharmacyProvider with ChangeNotifier {
               await _api.addPharmacyCustomerPayment(clinicId: clinicId, customerId: op['customerId'] as String, body: body);
               result = const {};
               break;
+            case 'supplier_payment':
+              await _api.addPharmacySupplierPayment(clinicId: clinicId, supplierId: op['supplierId'] as String, body: body);
+              result = const {};
+              break;
             default:
               result = await _api.createPharmacySale(clinicId: clinicId, body: body);
           }
@@ -1370,6 +1375,8 @@ class PharmacyProvider with ChangeNotifier {
     List<ReceiveLineDraft> lines, {
     String? supplierId,
     String? invoiceNumber,
+    /// 'credit' when bought on credit from [supplierId] ("آجل"); 'cash' when paid on delivery.
+    String paymentMethod = 'cash',
   }) async {
     await _ensureOutboxLoaded();
     final clinicId = _clinicIdOrDefault;
@@ -1379,6 +1386,7 @@ class PharmacyProvider with ChangeNotifier {
       'id': id,
       'supplierId': supplierId,
       'invoiceNumber': invoiceNumber,
+      'paymentMethod': supplierId == null ? 'cash' : paymentMethod,
       'date': DateTime.now().toUtc().toIso8601String(),
       'items': lines.map((l) {
         final drug = _drugs.where((d) => d.id == l.drugId).firstOrNull;
@@ -1550,18 +1558,102 @@ class PharmacyProvider with ChangeNotifier {
       if (t.type == TransactionType.sale && t.paymentMethod == 'credit') {
         entries.add(CustomerStatementEntry(type: 'sale', id: t.id, date: t.date, amount: t.totalAmount, invoiceNumber: t.invoiceNumber));
       } else if (t.type == TransactionType.refund && t.paymentMethod == 'credit') {
-        entries.add(CustomerStatementEntry(type: 'return', id: t.id, date: t.date, amount: t.totalAmount, invoiceNumber: t.invoiceNumber));
+        entries.add(CustomerStatementEntry(type: 'return', id: t.id, date: t.date, amount: -t.totalAmount, invoiceNumber: t.invoiceNumber));
       }
     }
     for (final op in _outbox.where((o) => o['kind'] == 'customer_payment' && o['customerId'] == customerId)) {
       final b = Map<String, dynamic>.from(op['body'] as Map);
       entries.add(CustomerStatementEntry(
         type: 'payment', id: '${b['id']}', date: DateTime.tryParse('${b['date']}')?.toLocal() ?? DateTime.now(),
-        amount: (b['amount'] as num).toDouble(), note: b['note'] as String?,
+        amount: -(b['amount'] as num).toDouble(), note: b['note'] as String?,
       ));
     }
     entries.sort((a, b) => a.date.compareTo(b.date));
     return entries;
+  }
+
+  // ---------------------------------------------------------------- supplier accounts
+
+  List<SupplierAccount> _supplierAccounts = [];
+  List<SupplierAccount> get supplierAccounts => _supplierAccounts;
+  static const _supplierAccountsKey = 'pharmacy_supplier_accounts_cache_v1';
+
+  /// What the pharmacy owes each supplier (cached on the device for when the server is away).
+  Future<List<SupplierAccount>> fetchSupplierAccounts() async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      await flushOutbox();
+      final raw = await _api.listPharmacySupplierAccounts(_clinicIdOrDefault);
+      _supplierAccounts = raw.map(SupplierAccount.fromMap).toList();
+      await prefs.setString(_supplierAccountsKey, jsonEncode(_supplierAccounts.map((a) => a.toMap()).toList()));
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      if (_supplierAccounts.isEmpty) {
+        final cached = prefs.getString(_supplierAccountsKey);
+        if (cached != null) {
+          _supplierAccounts = (jsonDecode(cached) as List).map((m) => SupplierAccount.fromMap(Map<String, dynamic>.from(m as Map))).toList();
+        }
+      }
+      if (_supplierAccounts.isEmpty) rethrow;
+    }
+    notifyListeners();
+    return _supplierAccounts;
+  }
+
+  Future<(SupplierAccount, List<CustomerStatementEntry>)> fetchSupplierStatement(String supplierId) async {
+    final raw = await _api.pharmacySupplierStatement(clinicId: _clinicIdOrDefault, supplierId: supplierId);
+    final account = SupplierAccount.fromMap(Map<String, dynamic>.from(raw['supplier'] as Map));
+    final entries = (raw['entries'] as List).map((m) => CustomerStatementEntry.fromMap(Map<String, dynamic>.from(m as Map))).toList();
+    final i = _supplierAccounts.indexWhere((a) => a.supplierId == supplierId);
+    if (i != -1) _supplierAccounts[i] = account;
+    notifyListeners();
+    return (account, entries);
+  }
+
+  /// Records a payment to a supplier. [method] is 'cash' (from the drawer) or 'bank'.
+  Future<void> addSupplierPayment(String supplierId, double amount, {String method = 'cash', String? note}) async {
+    await _ensureOutboxLoaded();
+    final clinicId = _clinicIdOrDefault;
+    final body = {'id': _uuid.v4(), 'amount': amount, 'method': method, 'note': note};
+    try {
+      await _api.addPharmacySupplierPayment(clinicId: clinicId, supplierId: supplierId, body: body);
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      _outbox.add({'kind': 'supplier_payment', 'clinicId': clinicId, 'supplierId': supplierId, 'body': body});
+      await _saveOutbox();
+      final i = _supplierAccounts.indexWhere((a) => a.supplierId == supplierId);
+      if (i != -1) _supplierAccounts[i] = _supplierAccounts[i].withPayment(amount);
+      notifyListeners();
+      return;
+    }
+    await fetchSupplierAccounts();
+  }
+
+  // ---------------------------------------------------------------- cash shifts
+
+  /// The open shift, or null when none is open. Needs the server.
+  Future<PharmacyShift?> fetchCurrentShift() async {
+    await flushOutbox();
+    final raw = await _api.currentPharmacyShift(_clinicIdOrDefault);
+    return raw == null ? null : PharmacyShift.fromMap(raw);
+  }
+
+  Future<List<PharmacyShift>> fetchShifts() async {
+    final raw = await _api.listPharmacyShifts(_clinicIdOrDefault);
+    return raw.map(PharmacyShift.fromMap).toList();
+  }
+
+  Future<PharmacyShift> openShift(double openingCash) async {
+    final raw = await _api.openPharmacyShift(clinicId: _clinicIdOrDefault, body: {'id': _uuid.v4(), 'openingCash': openingCash});
+    return PharmacyShift.fromMap(raw);
+  }
+
+  /// Sends everything waiting first, so the shift's figures include this device's offline sales.
+  Future<PharmacyShift> closeShift(String shiftId, double countedCash, {String? notes}) async {
+    await flushOutbox();
+    if (pendingSyncCount > 0) throw StateError('pending');
+    final raw = await _api.closePharmacyShift(clinicId: _clinicIdOrDefault, shiftId: shiftId, body: {'countedCash': countedCash, 'notes': notes});
+    return PharmacyShift.fromMap(raw);
   }
 
   /// Returns [items] (drugId -> units) from sale [saleId] back into stock.

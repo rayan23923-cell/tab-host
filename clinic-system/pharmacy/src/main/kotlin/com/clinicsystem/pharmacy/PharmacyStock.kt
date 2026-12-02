@@ -283,8 +283,13 @@ class PharmacyStockService(private val database: Database, private val clock: ()
         invoiceNumber: String?,
         date: String?,
         id: String? = null,
+        /** "credit" adds the receipt to what the pharmacy owes [supplierId]; anything else is paid. */
+        paymentMethod: String? = null,
     ): StockOperationResult = tx {
         if (lines.isEmpty()) throw AppException.Validation("PHARMACY_EMPTY_RECEIPT", "A receipt needs at least one item")
+        if (paymentMethod == CREDIT && supplierId == null) {
+            throw AppException.Validation("PHARMACY_CREDIT_NEEDS_SUPPLIER", "A credit purchase needs a supplier")
+        }
         existingTransaction(clinicId, id)?.let { return@tx StockOperationResult(it, emptyList(), emptyMap(), duplicate = true) }
         val txId = id ?: Ids.newId()
         val at = now()
@@ -317,7 +322,7 @@ class PharmacyStockService(private val database: Database, private val clock: ()
         }
         val transaction = insertTransaction(
             id = txId, clinicId = clinicId, type = "purchase", items = items, total = total, cost = total,
-            discount = 0.0, date = date ?: at, customerName = null, actor = actor, paymentMethod = null,
+            discount = 0.0, date = date ?: at, customerName = null, actor = actor, paymentMethod = paymentMethod,
             patientId = null, prescriptionId = null, referenceId = null, supplierId = supplierId, invoiceNumber = invoiceNumber, createdAt = at,
         )
         StockOperationResult(transaction, emptyList(), emptyMap())

@@ -57,6 +57,8 @@ data class PharmacyReceiptRequest(
     val invoiceNumber: String? = null,
     val date: String? = null,
     val id: String? = null,
+    /** "credit" when bought on credit from the supplier ("آجل"); null or "cash" when paid. */
+    val paymentMethod: String? = null,
 )
 
 @Serializable
@@ -208,4 +210,79 @@ data class PharmacyStatementEntryResponse(
 data class PharmacyCustomerStatementResponse(
     val customer: PharmacyCustomerResponse,
     val entries: List<PharmacyStatementEntryResponse>,
+)
+
+// ---------------------------------------------------------------- supplier accounts
+
+@Serializable
+data class PharmacySupplierBalanceResponse(
+    val supplierId: String,
+    val name: String,
+    val phone: String?,
+    val balance: Double,
+    val creditPurchases: Double,
+    val paid: Double,
+    val lastActivity: String?,
+)
+
+@Serializable
+data class PharmacySupplierPaymentRequest(
+    val amount: Double,
+    val method: String? = null,
+    val note: String? = null,
+    val id: String? = null,
+)
+
+@Serializable
+data class PharmacySupplierPaymentResponse(
+    val id: String,
+    val supplierId: String,
+    val amount: Double,
+    val method: String,
+    val note: String?,
+    val userName: String?,
+    val createdAt: String,
+)
+
+@Serializable
+data class PharmacySupplierStatementResponse(
+    val supplier: PharmacySupplierBalanceResponse,
+    val entries: List<PharmacyStatementEntryResponse>,
+)
+
+// ---------------------------------------------------------------- cash shifts
+
+@Serializable
+data class PharmacyShiftOpenRequest(val openingCash: Double = 0.0, val id: String? = null)
+
+@Serializable
+data class PharmacyShiftCloseRequest(val countedCash: Double, val notes: String? = null)
+
+@Serializable
+data class PharmacyShiftSummaryResponse(
+    val salesCount: Int,
+    val cashSales: Double,
+    val cardSales: Double,
+    val creditSales: Double,
+    val cashReturns: Double,
+    val otherReturns: Double,
+    val customerPayments: Double,
+    val supplierPaymentsCash: Double,
+    val cashPurchases: Double,
+    val expectedCash: Double,
+)
+
+@Serializable
+data class PharmacyShiftResponse(
+    val id: String,
+    val openedAt: String,
+    val openedBy: String?,
+    val openingCash: Double,
+    val closedAt: String?,
+    val closedBy: String?,
+    val countedCash: Double?,
+    val expectedCash: Double?,
+    val difference: Double?,
+    val notes: String?,
+    val summary: PharmacyShiftSummaryResponse,
 )
