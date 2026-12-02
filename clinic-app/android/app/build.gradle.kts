@@ -77,6 +77,8 @@ android {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+    // FileProvider, to hand a downloaded update APK to the system installer.
+    implementation("androidx.core:core-ktx:1.13.1")
     // The clinic server, bundled so one install provides both apps — see settings.gradle.kts.
     implementation(project(":clinic_host"))
 }

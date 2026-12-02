@@ -1,4 +1,5 @@
 import 'package:azo_clinic/models/pharmacy_drug.dart';
+import 'package:azo_clinic/models/pharmacy_transaction.dart';
 import 'package:azo_clinic/screens/pharmacy/label_studio_screen.dart';
 import 'package:azo_clinic/screens/pharmacy/ph_strings.dart';
 import 'package:azo_clinic/screens/pharmacy/pos_tab.dart';
@@ -48,4 +49,23 @@ void main() {
       expect(phParseNum('abc'), isNull);
     });
   });
+
+  test('items not in the catalog keep their name, type and cost through save and load', () {
+    final item = TransactionItem(
+      drugId: '${TransactionItem.adHocPrefix}x',
+      drugName: 'كمامة',
+      quantity: 3,
+      pricePerUnit: 250,
+      subtotal: 750,
+      itemType: 'supplies',
+      unitCost: 100,
+    );
+    final back = TransactionItem.fromMap(item.toMap());
+    expect(back.isAdHoc, isTrue);
+    expect(back.itemType, 'supplies');
+    expect(back.unitCost, 100);
+    expect(item.toMap()['adHoc'], isTrue);
+    expect(TransactionItem(drugId: 'd1', drugName: 'P', quantity: 1, pricePerUnit: 1, subtotal: 1).isAdHoc, isFalse);
+  });
 }
+

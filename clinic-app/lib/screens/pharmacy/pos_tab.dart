@@ -10,6 +10,7 @@ import '../../services/pharmacy_scan_parser.dart';
 import '../pharmacy_screen.dart' show PendingRequestsTab;
 import 'drug_detail_screen.dart';
 import 'drug_picker.dart';
+import 'adhoc_item_sheet.dart';
 import 'pharmacy_scanner.dart';
 import 'ph_strings.dart';
 import 'pos_checkout.dart';
@@ -112,6 +113,47 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
     _setQty(pharmacy, drug, next, showAdded: showAdded);
   }
 
+  /// Opens the sheet for an item not in the catalog; [existing] edits a line already in the cart.
+  Future<void> _addAdHoc(PharmacyProvider pharmacy, {String? name, String? barcode, TransactionItem? existing}) async {
+    final choice = await showAdHocItemSheet(context, name: name, barcode: barcode, existing: existing);
+    if (choice == null || !mounted) return;
+    _clearSearch();
+    if (choice.stocked != null) {
+      _addOne(pharmacy, choice.stocked!);
+      return;
+    }
+    final item = choice.item!;
+    final cart = List<TransactionItem>.from(pharmacy.currentSession.cart);
+    final i = cart.indexWhere((it) => it.drugId == item.drugId);
+    if (i == -1) {
+      cart.insert(0, item);
+    } else {
+      cart[i] = item;
+    }
+    pharmacy.updateCurrentSessionCart(cart);
+  }
+
+  void _setAdHocQty(PharmacyProvider pharmacy, TransactionItem item, int qty) {
+    final cart = List<TransactionItem>.from(pharmacy.currentSession.cart);
+    final i = cart.indexWhere((it) => it.drugId == item.drugId);
+    if (i == -1) return;
+    if (qty <= 0) {
+      cart.removeAt(i);
+    } else {
+      cart[i] = TransactionItem(
+        drugId: item.drugId,
+        drugName: item.drugName,
+        quantity: qty,
+        pricePerUnit: item.pricePerUnit,
+        subtotal: item.pricePerUnit * qty,
+        itemType: item.itemType,
+        unitCost: item.unitCost,
+        barcode: item.barcode,
+      );
+    }
+    pharmacy.updateCurrentSessionCart(cart);
+  }
+
   void _clearSearch() {
     _search.clear();
     setState(() => _q = '');
@@ -136,7 +178,12 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
       ),
     ));
     if (unknown != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ph(context, 'unknown_barcode', args: {'code': unknown!}))));
+      final code = unknown!;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 6),
+        content: Text(ph(context, 'adhoc_unknown_code', args: {'code': code})),
+        action: SnackBarAction(label: ph(context, 'adhoc_sell_it'), onPressed: () => _addAdHoc(pharmacy, barcode: code)),
+      ));
     }
   }
 
@@ -157,6 +204,12 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
     if (matches.length == 1) {
       _addOne(pharmacy, matches.first);
       _clearSearch();
+      return;
+    }
+    // Nothing in the catalog: a scanned code or a typed name can be sold as an unregistered item.
+    if (pharmacy.drugs.every((d) => !drugMatches(d, t))) {
+      final looksLikeCode = RegExp(r'^[0-9]{6,}$').hasMatch(scan.code.trim());
+      await _addAdHoc(pharmacy, name: looksLikeCode ? null : t, barcode: looksLikeCode ? scan.code.trim() : null);
     }
   }
 
@@ -220,9 +273,11 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
         ],
       ),
     );
+    if (mounted && tx.items.any((i) => i.isAdHoc)) await suggestAddingAdHocItems(context, tx.items);
   }
 
   Future<void> _editLine(PharmacyProvider pharmacy, TransactionItem item) async {
+    if (item.isAdHoc) return _addAdHoc(pharmacy, existing: item);
     final drug = _drug(pharmacy, item.drugId);
     if (drug == null) return;
     final upp = drug.unitsPerPack <= 0 ? 1 : drug.unitsPerPack;
@@ -398,12 +453,15 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
                     _openPrescriptions();
                   case 'returns':
                     Navigator.push(context, MaterialPageRoute(builder: (_) => const ReturnsScreen()));
+                  case 'adhoc':
+                    _addAdHoc(pharmacy);
                   case 'clear':
                     pharmacy.updateCurrentSessionCart([]);
                 }
               },
               itemBuilder: (ctx) => [
                 PopupMenuItem(value: 'rx', child: ListTile(leading: const Icon(Icons.assignment), title: Text('${ph(ctx, 'pending_rx')} (${pharmacy.pendingPrescriptions.length})'))),
+                PopupMenuItem(value: 'adhoc', enabled: canSell, child: ListTile(leading: const Icon(Icons.add_shopping_cart, color: Colors.deepPurple), title: Text(ph(ctx, 'adhoc_item')))),
                 PopupMenuItem(value: 'returns', child: ListTile(leading: const Icon(Icons.undo), title: Text(ph(ctx, 'returns')))),
                 PopupMenuItem(value: 'clear', enabled: cart.isNotEmpty, child: ListTile(leading: const Icon(Icons.delete_sweep), title: Text(ph(ctx, 'clear_invoice')))),
               ],
@@ -466,7 +524,7 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
         child: _q.trim().isNotEmpty
             ? _results(context, pharmacy, results, canSell)
             : cart.isEmpty
-                ? _empty(context)
+                ? _empty(context, pharmacy, canSell)
                 : ListView.builder(
                     padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
                     itemCount: cart.length,
@@ -525,7 +583,7 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
     );
   }
 
-  Widget _empty(BuildContext context) => Center(
+  Widget _empty(BuildContext context, PharmacyProvider pharmacy, bool canSell) => Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(32),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -534,16 +592,40 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
             Text(ph(context, 'cart_empty'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 4),
             Text(ph(context, 'cart_empty_hint'), textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade600)),
+            const SizedBox(height: 20),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.deepPurple, side: BorderSide(color: Colors.deepPurple.shade200)),
+              icon: const Icon(Icons.add_shopping_cart),
+              label: Text(ph(context, 'adhoc_add')),
+              onPressed: canSell ? () => _addAdHoc(pharmacy) : null,
+            ),
+            const SizedBox(height: 4),
+            Text(ph(context, 'adhoc_sell_hint'), textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade500, fontSize: 12)),
           ]),
         ),
       );
 
   Widget _results(BuildContext context, PharmacyProvider pharmacy, List<PharmacyDrug> results, bool canSell) {
-    if (results.isEmpty) return Center(child: Text(ph(context, 'no_drugs')));
+    final adHocTile = ListTile(
+      enabled: canSell,
+      tileColor: Colors.deepPurple.shade50,
+      leading: const CircleAvatar(backgroundColor: Colors.white, child: Icon(Icons.add_shopping_cart, color: Colors.deepPurple)),
+      title: Text(ph(context, 'adhoc_sell_named', args: {'name': _q.trim()}), style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.deepPurple)),
+      subtitle: Text(ph(context, 'adhoc_sell_hint')),
+      onTap: () => _addAdHoc(pharmacy, name: _q.trim()),
+    );
+    if (results.isEmpty) {
+      return ListView(children: [
+        Padding(padding: const EdgeInsets.all(24), child: Center(child: Text(ph(context, 'no_drugs')))),
+        adHocTile,
+      ]);
+    }
+    final shown = results.length.clamp(0, 150);
     return ListView.separated(
-      itemCount: results.length.clamp(0, 150),
+      itemCount: shown + 1,
       separatorBuilder: (_, __) => const Divider(height: 1, indent: 16, endIndent: 16),
       itemBuilder: (context, i) {
+        if (i == shown) return adHocTile;
         final d = results[i];
         final inCart = pharmacy.currentSession.cart.where((it) => it.drugId == d.id).firstOrNull;
         final days = d.expirationDate?.difference(DateTime.now()).inDays;
@@ -578,6 +660,7 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
   }
 
   Widget _line(BuildContext context, PharmacyProvider pharmacy, TransactionItem item, bool canSell) {
+    if (item.isAdHoc) return _adHocLine(context, pharmacy, item, canSell);
     final drug = _drug(pharmacy, item.drugId);
     final upp = drug?.unitsPerPack ?? 1;
     final key = _key(pharmacy, item.drugId);
@@ -645,6 +728,59 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
                   ),
                 ),
                 _stepButton(Icons.add, canSell && drug != null ? () => _setQty(pharmacy, drug, item.quantity + step) : null),
+              ]),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _adHocLine(BuildContext context, PharmacyProvider pharmacy, TransactionItem item, bool canSell) {
+    return Dismissible(
+      key: ValueKey('${pharmacy.currentSession.id}-${item.drugId}'),
+      direction: canSell ? DismissDirection.endToStart : DismissDirection.none,
+      background: Container(
+        alignment: AlignmentDirectional.centerEnd,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        color: Colors.red.shade400,
+        child: const Icon(Icons.delete, color: Colors.white),
+      ),
+      onDismissed: (_) => _setAdHocQty(pharmacy, item, 0),
+      child: Card(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: Colors.deepPurple.shade100)),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: canSell ? () => _editLine(pharmacy, item) : null,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(adHocTypeIcon(item.itemType), color: Colors.deepPurple, size: 20),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(item.drugName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    Text('${phMoney(context, item.pricePerUnit)}  ·  ${ph(context, 'adhoc_type_${item.itemType ?? 'other'}')}', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                  ]),
+                ),
+                Text(phMoney(context, item.subtotal), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: Colors.deepPurple)),
+              ]),
+              const SizedBox(height: 6),
+              Row(children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(color: Colors.deepPurple.shade50, borderRadius: BorderRadius.circular(8)),
+                  child: Text(ph(context, 'adhoc_badge'), style: TextStyle(fontSize: 11, color: Colors.deepPurple.shade700, fontWeight: FontWeight.bold)),
+                ),
+                const Spacer(),
+                _stepButton(Icons.remove, canSell ? () => _setAdHocQty(pharmacy, item, item.quantity - 1) : null),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 64),
+                  child: Text('${item.quantity}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold)),
+                ),
+                _stepButton(Icons.add, canSell ? () => _setAdHocQty(pharmacy, item, item.quantity + 1) : null),
               ]),
             ]),
           ),

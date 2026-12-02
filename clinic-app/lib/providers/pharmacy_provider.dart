@@ -68,6 +68,45 @@ class PharmacyProvider with ChangeNotifier {
   List<PharmacySupplier> _suppliers = [];
   List<PharmacySupplier> get suppliers => _suppliers;
   List<PharmacyTransaction> get transactions => _transactions;
+
+  /// Items sold that are not in the catalog, grouped by name, most sold first. Names that have
+  /// since been added to the catalog are left out.
+  List<AdHocSoldItem> get adHocSoldItems {
+    String norm(String s) => s.trim().toLowerCase();
+    final inCatalog = _drugs.map((d) => norm(d.name)).toSet();
+    final byName = <String, AdHocSoldItem>{};
+    final sales = _transactions.where((t) => t.type == TransactionType.sale).toList()..sort((a, b) => a.date.compareTo(b.date));
+    for (final t in sales) {
+      for (final i in t.items.where((i) => i.isAdHoc)) {
+        final k = norm(i.drugName);
+        if (k.isEmpty || inCatalog.contains(k)) continue;
+        final prev = byName[k];
+        byName[k] = AdHocSoldItem(
+          name: i.drugName.trim(),
+          itemType: i.itemType ?? prev?.itemType ?? 'other',
+          timesSold: (prev?.timesSold ?? 0) + 1,
+          quantity: (prev?.quantity ?? 0) + i.quantity,
+          total: (prev?.total ?? 0) + i.subtotal,
+          lastPrice: i.pricePerUnit,
+          lastCost: i.unitCost ?? prev?.lastCost,
+          barcode: i.barcode ?? prev?.barcode,
+          lastSold: t.date,
+        );
+      }
+    }
+    return byName.values.toList()..sort((a, b) => b.timesSold != a.timesSold ? b.timesSold - a.timesSold : b.lastSold.compareTo(a.lastSold));
+  }
+
+  /// The last sale of a not-in-catalog item with this name (or barcode), to suggest its price.
+  AdHocSoldItem? findAdHocSold({String? name, String? barcode}) {
+    final n = name?.trim().toLowerCase();
+    final b = barcode?.trim();
+    for (final item in adHocSoldItems) {
+      if (b != null && b.isNotEmpty && item.barcode == b) return item;
+      if (n != null && n.isNotEmpty && item.name.toLowerCase() == n) return item;
+    }
+    return null;
+  }
   List<String> get formCategories => _formCategories;
   List<String> get drugCategories => _drugCategories;
   List<String> get boxes => _boxes;
@@ -1235,7 +1274,19 @@ class PharmacyProvider with ChangeNotifier {
     final now = DateTime.now();
     final body = {
       'id': id,
-      'items': items.map((i) => {'drugId': i.drugId, 'quantity': i.quantity, 'unitPrice': i.pricePerUnit}).toList(),
+      'items': items
+          .map((i) => {
+                'drugId': i.drugId,
+                'quantity': i.quantity,
+                'unitPrice': i.pricePerUnit,
+                if (i.isAdHoc) ...{
+                  'name': i.drugName,
+                  'itemType': i.itemType ?? 'other',
+                  if (i.unitCost != null) 'unitCost': i.unitCost,
+                  if (i.barcode != null) 'barcode': i.barcode,
+                },
+              })
+          .toList(),
       'discount': discount,
       'paymentMethod': paymentMethod,
       'customerName': customerName,
@@ -1247,7 +1298,7 @@ class PharmacyProvider with ChangeNotifier {
     };
     if (_canUseServer) {
       try {
-        final result = await _withDrugsOnServer(items.map((i) => i.drugId), () => _api.createPharmacySale(clinicId: clinicId, body: body));
+        final result = await _withDrugsOnServer(items.where((i) => !i.isAdHoc).map((i) => i.drugId), () => _api.createPharmacySale(clinicId: clinicId, body: body));
         _applyOperationResult(result);
         await _saveTransactions();
         notifyListeners();
@@ -1566,4 +1617,29 @@ class PharmacyProvider with ChangeNotifier {
     _supplierSub?.cancel();
     super.dispose();
   }
+}
+
+/// A not-in-catalog item as sold so far, for price suggestions and the "add to catalog" report.
+class AdHocSoldItem {
+  final String name;
+  final String itemType;
+  final int timesSold;
+  final int quantity;
+  final double total;
+  final double lastPrice;
+  final double? lastCost;
+  final String? barcode;
+  final DateTime lastSold;
+
+  const AdHocSoldItem({
+    required this.name,
+    required this.itemType,
+    required this.timesSold,
+    required this.quantity,
+    required this.total,
+    required this.lastPrice,
+    required this.lastCost,
+    required this.barcode,
+    required this.lastSold,
+  });
 }

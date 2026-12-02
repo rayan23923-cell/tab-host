@@ -11,9 +11,9 @@ import 'ph_strings.dart';
 /// Product details of a drug: names, form, pack size, prices, shelf and barcode. Stock itself is
 /// never typed here; it changes only through receiving, sales, returns and recorded corrections.
 /// Returns the saved drug, or null if cancelled.
-Future<PharmacyDrug?> showDrugForm(BuildContext context, {PharmacyDrug? drug, String? barcode, String? name}) {
+Future<PharmacyDrug?> showDrugForm(BuildContext context, {PharmacyDrug? drug, String? barcode, String? name, double? price}) {
   return Navigator.of(context).push<PharmacyDrug>(
-    MaterialPageRoute(fullscreenDialog: true, builder: (_) => DrugFormPage(drug: drug, barcode: barcode, initialName: name)),
+    MaterialPageRoute(fullscreenDialog: true, builder: (_) => DrugFormPage(drug: drug, barcode: barcode, initialName: name, initialPrice: price)),
   );
 }
 
@@ -21,7 +21,8 @@ class DrugFormPage extends StatefulWidget {
   final PharmacyDrug? drug;
   final String? barcode;
   final String? initialName;
-  const DrugFormPage({super.key, this.drug, this.barcode, this.initialName});
+  final double? initialPrice;
+  const DrugFormPage({super.key, this.drug, this.barcode, this.initialName, this.initialPrice});
 
   @override
   State<DrugFormPage> createState() => _DrugFormPageState();
@@ -56,7 +57,7 @@ class _DrugFormPageState extends State<DrugFormPage> {
     _manufacturer = TextEditingController(text: d?.manufacturer ?? '');
     _unitsPerPack = TextEditingController(text: '${d?.unitsPerPack ?? 1}');
     _unitName = TextEditingController(text: d?.unitName ?? '');
-    _sellPack = TextEditingController(text: d == null || d.sellingPrice == 0 ? '' : _num(d.sellingPrice));
+    _sellPack = TextEditingController(text: d == null ? (widget.initialPrice == null ? '' : _num(widget.initialPrice!)) : (d.sellingPrice == 0 ? '' : _num(d.sellingPrice)));
     _sellUnit = TextEditingController(text: d?.unitPrice == null ? '' : _num(d!.unitPrice!));
     _reorder = TextEditingController(text: '${d?.lowStockThreshold ?? 5}');
     _boxPosition = TextEditingController(text: d?.boxPosition ?? '');

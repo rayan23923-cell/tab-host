@@ -28,6 +28,7 @@ import '../providers/todo_provider.dart';
 import '../providers/expense_provider.dart';
 import '../providers/log_provider.dart';
 import '../providers/update_provider.dart';
+import '../widgets/update_banner.dart';
 import '../widgets/qr_scanner_dialog.dart';
 import '../providers/laboratory_provider.dart';
 
@@ -319,7 +320,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     return Padding(
                       padding: const EdgeInsetsDirectional.only(start: 8.0),
                       child: InkWell(
-                        onTap: () => Navigator.pushNamed(context, '/settings'),
+                        onTap: () => showUpdateSheet(context),
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                           decoration: BoxDecoration(

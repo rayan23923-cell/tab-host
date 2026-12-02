@@ -129,13 +129,30 @@ class TransactionItem {
   final double pricePerUnit;
   final double subtotal;
 
+  /// For an item sold that is not in the catalog: drug, supplies, cosmetics, baby or other.
+  final String? itemType;
+
+  /// For an item not in the catalog: cost per unit if the seller knows it.
+  final double? unitCost;
+
+  /// For an item not in the catalog: a scanned barcode nothing matched.
+  final String? barcode;
+
   TransactionItem({
     required this.drugId,
     required this.drugName,
     required this.quantity,
     required this.pricePerUnit,
     required this.subtotal,
+    this.itemType,
+    this.unitCost,
+    this.barcode,
   });
+
+  /// An item sold that is not in the catalog. Its id starts with [adHocPrefix].
+  bool get isAdHoc => drugId.startsWith(adHocPrefix);
+
+  static const adHocPrefix = 'adhoc-';
 
   Map<String, dynamic> toMap() {
     return {
@@ -144,6 +161,10 @@ class TransactionItem {
       'quantity': quantity,
       'pricePerUnit': pricePerUnit,
       'subtotal': subtotal,
+      if (isAdHoc) 'adHoc': true,
+      if (itemType != null) 'itemType': itemType,
+      if (unitCost != null) 'unitCost': unitCost,
+      if (barcode != null) 'barcode': barcode,
     };
   }
 
@@ -154,6 +175,9 @@ class TransactionItem {
       quantity: (map['quantity'] as num?)?.toInt() ?? 0,
       pricePerUnit: (map['pricePerUnit'] as num?)?.toDouble() ?? 0,
       subtotal: (map['subtotal'] as num?)?.toDouble() ?? 0,
+      itemType: map['itemType'] as String?,
+      unitCost: (map['unitCost'] as num?)?.toDouble(),
+      barcode: map['barcode'] as String?,
     );
   }
 }

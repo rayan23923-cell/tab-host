@@ -80,6 +80,49 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        // In-app updates: hands a downloaded, checksum-verified APK to Android's package installer.
+        // The new APK is signed with the same key, so it installs over this one and keeps the data.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.example.mikrotik_manager/updater").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "canInstall" -> result.success(
+                    android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+                )
+                "openInstallSettings" -> {
+                    try {
+                        val intent = android.content.Intent(
+                            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            android.net.Uri.parse("package:$packageName"),
+                        )
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("ERROR", e.message, null)
+                    }
+                }
+                "installApk" -> {
+                    val path = call.argument<String>("path")
+                    if (path == null) {
+                        result.error("INVALID_ARGS", "path is required", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val file = java.io.File(path)
+                        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", file)
+                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("ERROR", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.example.mikrotik_manager/system").setMethodCallHandler { call, result ->
             when (call.method) {
                 "openInputSettings" -> {

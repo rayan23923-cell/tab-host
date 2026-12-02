@@ -4,6 +4,7 @@ import 'settings_screen.dart';
 import 'package:provider/provider.dart';
 import '../providers/l10n_provider.dart';
 import '../widgets/clinic_archive_banner.dart';
+import '../widgets/update_banner.dart';
 import '../widgets/side_push_menu.dart';
 import '../widgets/shell_menu_scope.dart';
 
@@ -69,6 +70,7 @@ class _MainShellState extends State<MainShell> {
               child: Column(
                 children: [
                   const ClinicArchiveBanner(),
+                  const UpdateBanner(),
                   Expanded(
                     child: MediaQuery(
                       data: MediaQuery.of(context).copyWith(

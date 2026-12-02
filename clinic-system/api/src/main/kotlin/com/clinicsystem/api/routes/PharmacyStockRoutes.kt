@@ -121,7 +121,7 @@ fun Route.pharmacyStockRoutes(
             val result = stock.sell(
                 clinicId = clinicId,
                 actor = caller.toActor(),
-                lines = request.items.map { SaleLine(it.drugId, it.quantity, it.unitPrice) },
+                lines = request.items.map { SaleLine(it.drugId, it.quantity, it.unitPrice, it.name, it.itemType, it.unitCost, it.barcode) },
                 discount = request.discount,
                 paymentMethod = request.paymentMethod,
                 customerName = request.customerName,

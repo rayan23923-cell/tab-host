@@ -61,9 +61,14 @@ data class PharmacyReceiptRequest(
 
 @Serializable
 data class PharmacySaleLineRequest(
+    /** A drug id, or "adhoc-…" for an item not in the catalog (then name and unitPrice are required). */
     val drugId: String,
     val quantity: Int,
     val unitPrice: Double? = null,
+    val name: String? = null,
+    val itemType: String? = null,
+    val unitCost: Double? = null,
+    val barcode: String? = null,
 )
 
 @Serializable

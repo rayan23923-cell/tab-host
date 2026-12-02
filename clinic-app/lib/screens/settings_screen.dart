@@ -18,6 +18,8 @@ import 'profile_screen.dart';
 import 'notification_settings_screen.dart';
 import 'settings_dialog.dart';
 import '../providers/update_provider.dart';
+import '../services/apk_update_feed.dart';
+import '../widgets/update_banner.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -210,9 +212,10 @@ class SettingsScreen extends StatelessWidget {
             ),
           ]),
           
-          _buildSettingsGroup(context, 'App Version & Updates', [
+          _buildSettingsGroup(context, context.watch<L10nProvider>().isArabic ? 'الإصدار والتحديثات' : 'App Version & Updates', [
             Consumer<UpdateProvider>(
               builder: (context, update, child) {
+                final ar = context.watch<L10nProvider>().isArabic;
                 return ListTile(
                   leading: Container(
                     padding: const EdgeInsets.all(8),
@@ -228,8 +231,8 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   title: Text(
                     update.hasUpdate 
-                      ? 'New Update Available: ${update.availableUpdate?.version}' 
-                      : 'App Version: ${update.currentVersion?.version ?? 'Unknown'}',
+                      ? (ar ? 'يتوفر تحديث: ${update.availableUpdate?.version}' : 'New Update Available: ${update.availableUpdate?.version}')
+                      : (ar ? 'إصدار التطبيق: ${update.currentVersion?.version ?? '-'}' : 'App Version: ${update.currentVersion?.version ?? 'Unknown'}'),
                     style: TextStyle(
                       fontSize: 15, 
                       fontWeight: update.hasUpdate ? FontWeight.bold : FontWeight.normal
@@ -237,12 +240,16 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   subtitle: Text(
                     update.status == UpdateStatus.downloading 
-                      ? 'Downloading: ${(update.downloadProgress * 100).toInt()}%'
+                      ? '${ar ? 'جارٍ التحميل' : 'Downloading'}: ${(update.downloadProgress * 100).toInt()}%'
                       : update.status == UpdateStatus.downloaded
-                        ? 'Update downloaded, ready to install'
-                        : update.hasUpdate 
-                          ? 'Tap to see what\'s new' 
-                          : (update.status == UpdateStatus.checking ? 'Checking for updates...' : 'Your app is up to date'),
+                        ? (ar ? 'تم التحميل، جاهز للتثبيت' : 'Update downloaded, ready to install')
+                        : update.hasUpdate
+                          ? (ar ? 'اضغط لعرض الجديد والتحديث' : 'Tap to see what\'s new')
+                          : (update.status == UpdateStatus.checking
+                              ? (ar ? 'جارٍ البحث عن تحديث...' : 'Checking for updates...')
+                              : update.status == UpdateStatus.error
+                                ? (ar ? 'تعذر الوصول لسيرفر التحديثات' : "Couldn't reach the update server")
+                                : (ar ? 'التطبيق محدّث. اضغط للبحث عن تحديث' : 'Your app is up to date. Tap to check')),
                     style: TextStyle(
                       fontSize: 12, 
                       color: (update.hasUpdate || update.status == UpdateStatus.downloading) ? Colors.red.shade700 : Colors.grey
@@ -255,11 +262,16 @@ class SettingsScreen extends StatelessWidget {
                       : const Icon(Icons.chevron_right, size: 20, color: Colors.grey),
                   onTap: () {
                     if (update.hasUpdate) {
-                      _showUpdateDetailsDialog(context, update);
+                      if (Platform.isAndroid) {
+                        showUpdateSheet(context);
+                      } else {
+                        _showUpdateDetailsDialog(context, update);
+                      }
                     } else {
                       update.checkForUpdate();
                     }
                   },
+                  onLongPress: Platform.isAndroid ? () => _editUpdateMirror(context) : null,
                 );
               },
             ),
@@ -810,6 +822,35 @@ class SettingsScreen extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  /// The clinic's own update server (tried before GitHub). Long-press the version row to change it.
+  Future<void> _editUpdateMirror(BuildContext context) async {
+    final ar = context.read<L10nProvider>().isArabic;
+    final c = TextEditingController(text: await ApkUpdateFeed.savedMirror() ?? '');
+    if (!context.mounted) return;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(ar ? 'سيرفر التحديثات' : 'Update server'),
+        content: TextField(
+          controller: c,
+          keyboardType: TextInputType.url,
+          textDirection: TextDirection.ltr,
+          decoration: InputDecoration(
+            hintText: 'http://1.2.3.4/azo-updates/latest.json',
+            helperText: ar ? 'اتركه فارغًا لاستخدام الافتراضي' : 'Leave empty for the default',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ar ? 'إلغاء' : 'Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ar ? 'حفظ' : 'Save')),
+        ],
+      ),
+    );
+    if (saved != true || !context.mounted) return;
+    await ApkUpdateFeed.setMirror(c.text);
+    if (context.mounted) await context.read<UpdateProvider>().checkForUpdate();
   }
 
   void _showUpdateDetailsDialog(BuildContext context, UpdateProvider update) {

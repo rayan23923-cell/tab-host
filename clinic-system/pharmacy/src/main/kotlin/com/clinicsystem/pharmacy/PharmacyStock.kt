@@ -13,6 +13,7 @@ import org.jetbrains.exposed.v1.core.eq
 import org.jetbrains.exposed.v1.core.greater
 import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.lessEq
+import org.jetbrains.exposed.v1.core.notInList
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
@@ -64,9 +65,18 @@ object StockMovementTypes {
     const val RETURN = "return"
     const val ADJUST = "adjust"
     const val DISPOSE = "dispose"
+    /** An item sold that is not in the catalog: recorded so it can be returned, never touches stock. */
+    const val ADHOC_SALE = "adhoc_sale"
+    const val ADHOC_RETURN = "adhoc_return"
 
     val manual = setOf(ADJUST, DISPOSE)
+    val adHoc = setOf(ADHOC_SALE, ADHOC_RETURN)
 }
+
+/** Sale lines for items not in the catalog carry a client-made id with this prefix instead of a drug id. */
+const val AD_HOC_PREFIX = "adhoc-"
+
+fun isAdHocItem(id: String): Boolean = id.startsWith(AD_HOC_PREFIX)
 
 data class StockActor(val userId: String?, val userName: String?)
 
@@ -84,11 +94,20 @@ data class ReceiveLine(
 )
 
 data class SaleLine(
+    /** A drug id, or an [AD_HOC_PREFIX] id for an item not in the catalog. */
     val drugId: String,
     /** In units. */
     val quantity: Int,
-    /** Price charged per unit; null uses the drug's own unit price. */
+    /** Price charged per unit; null uses the drug's own unit price. Required for an ad-hoc item. */
     val unitPrice: Double? = null,
+    /** Ad-hoc item only: what the seller typed. */
+    val name: String? = null,
+    /** Ad-hoc item only: drug, supplies, cosmetics, baby, other. */
+    val itemType: String? = null,
+    /** Ad-hoc item only: cost per unit if the seller knows it, for profit reports. */
+    val unitCost: Double? = null,
+    /** Ad-hoc item only: a scanned barcode nothing in the catalog matched. */
+    val barcode: String? = null,
 )
 
 data class SaleAllocation(
@@ -162,6 +181,7 @@ class PharmacyStockService(private val database: Database, private val clock: ()
             .where {
                 var cond = PharmacyStockMovementsTable.clinicId eq clinicId
                 if (drugId != null) cond = cond and (PharmacyStockMovementsTable.drugId eq drugId)
+                else cond = cond and (PharmacyStockMovementsTable.type notInList StockMovementTypes.adHoc.toList())
                 cond
             }
             .orderBy(PharmacyStockMovementsTable.createdAt, SortOrder.DESC)
@@ -334,6 +354,23 @@ class PharmacyStockService(private val database: Database, private val clock: ()
         var cost = 0.0
         lines.forEach { line ->
             if (line.quantity <= 0) throw AppException.Validation("PHARMACY_QUANTITY_INVALID", "Quantity must be greater than zero")
+            if (isAdHocItem(line.drugId)) {
+                val name = line.name?.trim().orEmpty()
+                val price = line.unitPrice
+                if (name.isEmpty()) throw AppException.Validation("PHARMACY_ADHOC_NAME_REQUIRED", "An item not in the catalog needs a name")
+                if (price == null || price < 0) throw AppException.Validation("PHARMACY_ADHOC_PRICE_REQUIRED", "An item not in the catalog needs a price")
+                val unitCost = line.unitCost?.takeIf { it >= 0 }
+                insertMovement(clinicId, line.drugId, null, StockMovementTypes.ADHOC_SALE, -line.quantity, unitCost, price, name, txId, actor, at)
+                val subtotal = price * line.quantity
+                gross += subtotal
+                cost += (unitCost ?: 0.0) * line.quantity
+                items += jsonObject(
+                    "drugId" to line.drugId, "drugName" to name, "quantity" to line.quantity,
+                    "pricePerUnit" to price, "subtotal" to subtotal, "adHoc" to true,
+                    "itemType" to (line.itemType ?: "other"), "unitCost" to unitCost, "barcode" to line.barcode?.trim()?.ifEmpty { null },
+                )
+                return@forEach
+            }
             val drug = drugInClinic(clinicId, line.drugId)
             val price = line.unitPrice ?: drug.effectiveUnitPrice()
             val sellable = batchesOf(drug.id).filter { it.quantity > 0 && (it.expiryDate == null || it.expiryDate >= todayStr) }
@@ -421,6 +458,23 @@ class PharmacyStockService(private val database: Database, private val clock: ()
         var cost = 0.0
         lines.forEach { line ->
             if (line.quantity <= 0) throw AppException.Validation("PHARMACY_QUANTITY_INVALID", "Quantity must be greater than zero")
+            if (isAdHocItem(line.drugId)) {
+                val mine = saleMovements.filter { it.drugId == line.drugId }
+                val sold = mine.filter { it.type == StockMovementTypes.ADHOC_SALE }
+                if (sold.isEmpty()) throw AppException.NotFound("PHARMACY_ADHOC_NOT_IN_SALE", "This item is not in the sale")
+                val returnable = -sold.sumOf { it.quantityDelta } - mine.filter { it.type == StockMovementTypes.ADHOC_RETURN }.sumOf { it.quantityDelta }
+                val name = sold.first().reason ?: ""
+                if (line.quantity > returnable) {
+                    throw AppException.Validation("PHARMACY_RETURN_TOO_MANY", "Only $returnable of $name can still be returned from this sale")
+                }
+                val price = sold.first().unitPrice ?: 0.0
+                val unitCost = sold.first().unitCost
+                insertMovement(clinicId, line.drugId, null, StockMovementTypes.ADHOC_RETURN, line.quantity, unitCost, price, name, saleId, actor, at)
+                refund += line.quantity * price
+                cost += line.quantity * (unitCost ?: 0.0)
+                items += jsonObject("drugId" to line.drugId, "drugName" to name, "quantity" to line.quantity, "adHoc" to true)
+                return@forEach
+            }
             val drug = drugInClinic(clinicId, line.drugId)
             val drugMovements = saleMovements.filter { it.drugId == drug.id }
             // Units still returnable from each batch slot (null = sold with no batch).

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 import '../models/app_version.dart';
+import '../services/apk_update_feed.dart';
 import '../services/update_service.dart';
 
 enum UpdateStatus {
@@ -27,6 +29,16 @@ class UpdateProvider with ChangeNotifier {
   String? _errorMessage;
   double _downloadProgress = 0.0;
   StreamSubscription? _updateStreamSub;
+  Timer? _feedTimer;
+  File? _downloadedApk;
+  bool _dismissed = false;
+
+  /// Android gets its updates from the release feed (our server, then GitHub); other platforms
+  /// keep the Firestore document.
+  bool get _useFeed => !kIsWeb && Platform.isAndroid;
+
+  /// The banner was closed for this run of the app (only for an update that isn't mandatory).
+  bool get bannerDismissed => _dismissed && !isMandatoryUpdate;
 
   UpdateStatus get status => _status;
   AppVersion? get availableUpdate => _availableUpdate;
@@ -45,8 +57,35 @@ class UpdateProvider with ChangeNotifier {
     _currentVersion = await _updateService.getCurrentVersion();
     notifyListeners();
 
+    if (_useFeed) {
+      await _checkFeed(silent: true);
+      _feedTimer = Timer.periodic(const Duration(hours: 6), (_) => _checkFeed(silent: true));
+      return;
+    }
     // Start listening for updates
     _startListeningForUpdates();
+  }
+
+  Future<void> _checkFeed({bool silent = false}) async {
+    if (_status == UpdateStatus.downloading || _status == UpdateStatus.installing) return;
+    if (!silent) {
+      _status = UpdateStatus.checking;
+      _errorMessage = null;
+      notifyListeners();
+    }
+    final latest = await ApkUpdateFeed.fetchLatest();
+    final current = _currentVersion;
+    if (latest != null && current != null && latest.isNewerThan(current.version, int.tryParse(current.buildNumber) ?? 0)) {
+      if (_availableUpdate?.buildNumber != latest.buildNumber) {
+        _availableUpdate = latest;
+        _downloadedApk = null;
+        _status = UpdateStatus.available;
+      }
+    } else if (!silent) {
+      _status = latest == null ? UpdateStatus.error : UpdateStatus.upToDate;
+      _errorMessage = latest == null ? 'offline' : null;
+    }
+    notifyListeners();
   }
 
   void _startListeningForUpdates() {
@@ -66,6 +105,7 @@ class UpdateProvider with ChangeNotifier {
 
   /// Manually check for updates
   Future<void> checkForUpdate() async {
+    if (_useFeed) return _checkFeed();
     _status = UpdateStatus.checking;
     _errorMessage = null;
     notifyListeners();
@@ -96,6 +136,21 @@ class UpdateProvider with ChangeNotifier {
     _downloadProgress = 0.0;
     _errorMessage = null;
     notifyListeners();
+
+    if (_useFeed) {
+      try {
+        _downloadedApk = await ApkUpdateFeed.download(_availableUpdate!, (p) {
+          _downloadProgress = p;
+          notifyListeners();
+        });
+        _status = UpdateStatus.downloaded;
+      } catch (e) {
+        _status = UpdateStatus.error;
+        _errorMessage = '$e'.contains('checksum') ? 'checksum' : 'download';
+      }
+      notifyListeners();
+      return;
+    }
 
     try {
       final fileName = 'update_${_availableUpdate!.version}.exe';
@@ -135,6 +190,27 @@ class UpdateProvider with ChangeNotifier {
   /// Install the update (Silent on Windows)
   Future<void> installUpdate() async {
     if (_status != UpdateStatus.downloaded || _availableUpdate == null) return;
+
+    if (_useFeed) {
+      final apk = _downloadedApk;
+      if (apk == null) return;
+      if (!await ApkUpdateFeed.canInstall()) {
+        // Android asks once to allow installs from this app; the button is pressed again after.
+        _errorMessage = 'permission';
+        notifyListeners();
+        await ApkUpdateFeed.openInstallSettings();
+        return;
+      }
+      _errorMessage = null;
+      try {
+        await ApkUpdateFeed.install(apk);
+      } catch (e) {
+        _status = UpdateStatus.error;
+        _errorMessage = 'install';
+      }
+      notifyListeners();
+      return;
+    }
 
     _status = UpdateStatus.installing;
     notifyListeners();
@@ -198,6 +274,11 @@ try {
 
   /// Dismiss the update notification (only if not mandatory)
   void dismissUpdate() {
+    if (_useFeed) {
+      _dismissed = true;
+      notifyListeners();
+      return;
+    }
     if (!isMandatoryUpdate) {
       _status = UpdateStatus.idle;
       _availableUpdate = null;
@@ -217,6 +298,7 @@ try {
   @override
   void dispose() {
     _updateStreamSub?.cancel();
+    _feedTimer?.cancel();
     super.dispose();
   }
 }

@@ -10,6 +10,7 @@ import '../../models/pharmacy_batch.dart';
 import '../../models/pharmacy_transaction.dart';
 import '../../providers/permission_provider.dart';
 import '../../providers/pharmacy_provider.dart';
+import 'adhoc_item_sheet.dart';
 import 'drug_detail_screen.dart';
 import 'ph_strings.dart';
 import 'returns_screen.dart';
@@ -166,6 +167,15 @@ class _PharmacyReportsTabState extends State<PharmacyReportsTab> with AutomaticK
             row(ph(context, 'purchases'), s.purchasesTotal),
             row(ph(context, 'written_off'), s.disposedCost, color: Colors.red),
           ]),
+        ),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.add_shopping_cart, color: Colors.deepPurple),
+            title: Text(ph(context, 'adhoc_report_title')),
+            subtitle: Text(ph(context, 'adhoc_report_hint')),
+            trailing: Text('${context.watch<PharmacyProvider>().adHocSoldItems.length}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdHocItemsScreen())),
+          ),
         ),
       ]),
     );
