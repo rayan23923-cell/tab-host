@@ -5,7 +5,7 @@
 # One-time setup, in the repository settings under Secrets and variables > Actions:
 #   secret   AZO_KEYSTORE_B64     the signing keystore, base64 (the same key every APK so far used)
 #   secret   AZO_KEYSTORE_PASSWORD / AZO_KEY_ALIAS / AZO_KEY_PASSWORD   optional, default to the debug-style values
-#   variable UPDATE_MIRROR_URL    optional, e.g. http://1.2.3.4/azo-updates/latest.json
+#   variable UPDATE_MIRROR_URL    optional; overrides the clinic's update server named below
 name: Clinic app release
 
 on:
@@ -100,14 +100,15 @@ jobs:
         if: steps.check.outputs.exists == 'false'
         working-directory: clinic-app
         env:
-          MIRROR: ${{ vars.UPDATE_MIRROR_URL }}
-        run: flutter build apk --release ${MIRROR:+--dart-define=UPDATE_MIRROR_URL=$MIRROR}
+          MIRROR: ${{ vars.UPDATE_MIRROR_URL || 'https://dental.azoclinic.duckdns.org/downloads/azo-updates/latest.json' }}
+        run: flutter build apk --release --dart-define=UPDATE_MIRROR_URL=$MIRROR
 
       - name: Publish release
         if: steps.check.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
-          MIRROR: ${{ vars.UPDATE_MIRROR_URL }}
+          # Named in latest.json so apps that only know GitHub learn the clinic's server.
+          MIRROR: ${{ vars.UPDATE_MIRROR_URL || 'https://dental.azoclinic.duckdns.org/downloads/azo-updates/latest.json' }}
         run: |
           set -euo pipefail
           NAME=${{ steps.v.outputs.name }}; CODE=${{ steps.v.outputs.code }}

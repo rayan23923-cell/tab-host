@@ -26,8 +26,12 @@ import '../models/app_version.dart';
 class ApkUpdateFeed {
   static const _channel = MethodChannel('com.example.mikrotik_manager/updater');
 
-  /// Set at build time with --dart-define=UPDATE_MIRROR_URL=http://<server>/azo-updates/latest.json
-  static const builtInMirror = String.fromEnvironment('UPDATE_MIRROR_URL');
+  /// The clinic's own update server (Caddy on the clinic's AWS server, synced from GitHub every
+  /// 10 minutes). A build can point elsewhere with --dart-define=UPDATE_MIRROR_URL=…
+  static const builtInMirror = String.fromEnvironment(
+    'UPDATE_MIRROR_URL',
+    defaultValue: 'https://dental.azoclinic.duckdns.org/downloads/azo-updates/latest.json',
+  );
   static const githubFeed = 'https://github.com/rayan23923-cell/tab-host/releases/latest/download/latest.json';
   static const mirrorPrefKey = 'update_mirror_url';
 
@@ -63,10 +67,17 @@ class ApkUpdateFeed {
     }.toList();
   }
 
-  /// The newest release any feed offers, or null when none can be reached.
+  /// Where else each offered version can be downloaded, best first (versionCode → URLs).
+  static final Map<int, List<String>> _sources = {};
+
+  /// The newest release any feed offers, or null when none can be reached. All feeds are read;
+  /// the newest version wins, and on a tie the clinic's own server (listed first) wins. So a
+  /// mirror that hasn't synced a new release yet never hides it.
   static Future<AppVersion?> fetchLatest() async {
-    final tried = <String>{};
     final queue = await feeds();
+    final tried = <String>{};
+    final found = <AppVersion>[];
+    _sources.clear();
     while (queue.isNotEmpty) {
       final feed = queue.removeAt(0);
       if (!tried.add(feed)) continue;
@@ -76,22 +87,21 @@ class ApkUpdateFeed {
         final j = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
         final mirror = (j['mirror'] as String?)?.trim();
         if (feed == githubFeed && mirror != null && mirror.isNotEmpty && !tried.contains(mirror)) {
-          // Prefer the clinic's own server for the download when GitHub names one.
+          // GitHub names the clinic's server: remember it so it is asked first next time.
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString(advertisedPrefKey, mirror);
-          queue.insert(0, githubFeed);
-          tried.remove(githubFeed);
-          queue.insert(0, mirror);
-          continue;
+          queue.add(mirror);
         }
         final file = j['file'] as String?;
         final url = file != null ? Uri.parse(feed).resolve(file).toString() : j['url'] as String?;
         if (url == null) continue;
+        final code = (j['versionCode'] as num?)?.toInt() ?? 0;
+        (_sources[code] ??= []).add(url);
         final notesAr = (j['notesAr'] as String?)?.trim() ?? '';
         final notesEn = (j['notesEn'] as String?)?.trim() ?? '';
-        return AppVersion(
+        found.add(AppVersion(
           version: '${j['versionName'] ?? ''}',
-          buildNumber: (j['versionCode'] as num?)?.toInt() ?? 0,
+          buildNumber: code,
           downloadUrl: url,
           releaseNotes: [notesAr, notesEn].where((s) => s.isNotEmpty).join('\n\n'),
           releaseDate: DateTime.tryParse('${j['releaseDate']}') ?? DateTime.now(),
@@ -99,12 +109,21 @@ class ApkUpdateFeed {
           platform: 'android',
           isMandatory: j['mandatory'] == true,
           checksum: '${j['sha256'] ?? ''}'.toLowerCase(),
-        );
+        ));
       } catch (e) {
         debugPrint('ApkUpdateFeed: $feed failed: $e');
       }
     }
-    return null;
+    if (found.isEmpty) return null;
+    var best = found.first;
+    for (final v in found.skip(1)) {
+      if (v.buildNumber > best.buildNumber) best = v;
+    }
+    // A mirror found after GitHub (advertised) still downloads first.
+    final urls = _sources[best.buildNumber]!;
+    final mirrors = urls.where((u) => !u.startsWith('https://github.com/')).toList();
+    _sources[best.buildNumber] = [...mirrors, ...urls.where((u) => !mirrors.contains(u))];
+    return best;
   }
 
   static Future<File> _target(AppVersion v) async {
@@ -120,25 +139,42 @@ class ApkUpdateFeed {
       onProgress(1);
       return file;
     }
-    final client = http.Client();
-    try {
-      final res = await client.send(http.Request('GET', Uri.parse(v.downloadUrl)));
-      if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
-      final total = res.contentLength ?? v.fileSizeBytes;
-      final sink = file.openWrite();
-      var got = 0;
-      await for (final chunk in res.stream) {
-        sink.add(chunk);
-        got += chunk.length;
-        if (total > 0) onProgress(got / total);
+    Object? lastError;
+    var verified = false;
+    for (final url in _sources[v.buildNumber] ?? [v.downloadUrl]) {
+      final client = http.Client();
+      try {
+        onProgress(0);
+        final res = await client.send(http.Request('GET', Uri.parse(url)));
+        if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
+        final total = res.contentLength ?? v.fileSizeBytes;
+        final sink = file.openWrite();
+        var got = 0;
+        try {
+          await for (final chunk in res.stream) {
+            sink.add(chunk);
+            got += chunk.length;
+            if (total > 0) onProgress(got / total);
+          }
+        } finally {
+          await sink.close();
+        }
+        if (await _verify(file, v.checksum)) {
+          verified = true;
+          break;
+        }
+        lastError = Exception('checksum');
+      } catch (e) {
+        // This source failed: try the next one (the clinic's server first, then GitHub).
+        lastError = e;
+        debugPrint('ApkUpdateFeed: download from $url failed: $e');
+      } finally {
+        client.close();
       }
-      await sink.close();
-    } finally {
-      client.close();
     }
-    if (!await _verify(file, v.checksum)) {
-      await file.delete();
-      throw Exception('checksum');
+    if (!verified) {
+      if (await file.exists()) await file.delete();
+      throw lastError ?? Exception('download');
     }
     // Old downloads only take space.
     for (final f in file.parent.listSync().whereType<File>()) {

@@ -1,0 +1,5 @@
+{
+  "ar": "• التحديثات تُحمَّل الآن من سيرفر العيادة أولًا، ومن GitHub إن تعذر الوصول إليه.\n• إن لم يكتمل التحميل من مصدر يُكمل التطبيق من المصدر الآخر تلقائيًا.",
+  "en": "• Updates now download from the clinic's own server first, and from GitHub when it can't be reached.\n• If a download fails from one source, the app continues from the other automatically.",
+  "mandatory": false
+}

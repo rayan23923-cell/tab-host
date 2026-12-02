@@ -12,6 +12,14 @@
 # Port 80 must be open in the instance's security group.
 set -euo pipefail
 
+# The clinic's AWS server already mirrors releases with Caddy (which owns ports 80/443 and serves
+# other sites): https://dental.azoclinic.duckdns.org/downloads/azo-updates/latest.json.
+# Don't run this there. It is only for a fresh server with nothing on port 80.
+if command -v caddy >/dev/null 2>&1 || pgrep -x caddy >/dev/null 2>&1; then
+  echo "Caddy is running here; this script would fight it for port 80. Not changing anything." >&2
+  exit 1
+fi
+
 REPO="rayan23923-cell/tab-host"
 WEB_ROOT="/var/www/azo-updates"
 SYNC="/usr/local/bin/azo-updates-sync"
