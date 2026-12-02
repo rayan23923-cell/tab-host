@@ -1,0 +1,156 @@
+# Builds the clinic app APK and publishes it as a GitHub Release whenever the version in
+# clinic-app/pubspec.yaml changes. The app's update button (and the clinic's own update server,
+# tools/app-updates/install-mirror.sh) picks the release up from there.
+#
+# One-time setup, in the repository settings under Secrets and variables > Actions:
+#   secret   AZO_KEYSTORE_B64     the signing keystore, base64 (the same key every APK so far used)
+#   secret   AZO_KEYSTORE_PASSWORD / AZO_KEY_ALIAS / AZO_KEY_PASSWORD   optional, default to the debug-style values
+#   variable UPDATE_MIRROR_URL    optional, e.g. http://1.2.3.4/azo-updates/latest.json
+name: Clinic app release
+
+on:
+  push:
+    paths:
+      - clinic-app/pubspec.yaml
+      - clinic-app/release-notes/**
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: clinic-app-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: v
+        run: |
+          line=$(grep '^version:' clinic-app/pubspec.yaml | awk '{print $2}')
+          echo "name=${line%%+*}" >> "$GITHUB_OUTPUT"
+          echo "code=${line##*+}" >> "$GITHUB_OUTPUT"
+
+      - name: Skip if this version is already released
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "app-v${{ steps.v.outputs.name }}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "app-v${{ steps.v.outputs.name }} is already released"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check signing key secret
+        if: steps.check.outputs.exists == 'false'
+        env:
+          KS: ${{ secrets.AZO_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KS" ]; then
+            echo "::error::Add the AZO_KEYSTORE_B64 secret first (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        if: steps.check.outputs.exists == 'false'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        if: steps.check.outputs.exists == 'false'
+        with:
+          flutter-version: 3.41.9
+          channel: stable
+          cache: true
+
+      - name: Android SDK packages
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" >/dev/null
+
+      - name: Signing files
+        if: steps.check.outputs.exists == 'false'
+        env:
+          KS: ${{ secrets.AZO_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.AZO_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AZO_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.AZO_KEY_PASSWORD }}
+        run: |
+          echo "$KS" | tr -d ' \r\n' | base64 -d > clinic-app/android/azo-clinic.jks
+          {
+            echo "storeFile=azo-clinic.jks"
+            echo "storePassword=${KS_PASS:-android}"
+            echo "keyAlias=${KEY_ALIAS:-androiddebugkey}"
+            echo "keyPassword=${KEY_PASS:-android}"
+          } > clinic-app/android/key.properties
+          # The repo pins a Windows JDK path for local builds; use the runner's JDK instead.
+          mkdir -p ~/.gradle
+          echo "org.gradle.java.home=$JAVA_HOME" >> ~/.gradle/gradle.properties
+
+      - name: Build APK
+        if: steps.check.outputs.exists == 'false'
+        working-directory: clinic-app
+        env:
+          MIRROR: ${{ vars.UPDATE_MIRROR_URL }}
+        run: flutter build apk --release ${MIRROR:+--dart-define=UPDATE_MIRROR_URL=$MIRROR}
+
+      - name: Publish release
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIRROR: ${{ vars.UPDATE_MIRROR_URL }}
+        run: |
+          set -euo pipefail
+          NAME=${{ steps.v.outputs.name }}; CODE=${{ steps.v.outputs.code }}
+          APK=clinic-app/build/app/outputs/flutter-apk/app-release.apk
+          CERT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | grep 'SHA-256' | head -1 | sed 's/.*: *//')
+          case "$CERT" in
+            1c62df62*) ;;
+            *) echo "::error::APK is signed with $CERT, not the clinic key. Installing it would need an uninstall, which deletes the clinic data."; exit 1 ;;
+          esac
+          OUT=$(mktemp -d)
+          FILE="azo-clinic-$NAME.apk"
+          cp "$APK" "$OUT/$FILE"
+          cp tools/app-updates/install-mirror.sh "$OUT/"
+          NOTES_FILE="clinic-app/release-notes/$NAME.json"
+          python3 - "$OUT" "$FILE" "$NAME" "$CODE" "$NOTES_FILE" "${MIRROR:-}" <<'PY'
+          import hashlib, json, os, sys, datetime
+          out, file, name, code, notes_file, mirror = sys.argv[1:7]
+          path = os.path.join(out, file)
+          h = hashlib.sha256()
+          with open(path, 'rb') as f:
+              for chunk in iter(lambda: f.read(1 << 20), b''):
+                  h.update(chunk)
+          notes = json.load(open(notes_file, encoding='utf-8')) if os.path.exists(notes_file) else {}
+          data = {
+              "versionCode": int(code), "versionName": name, "file": file,
+              "sha256": h.hexdigest(), "sizeBytes": os.path.getsize(path),
+              "mandatory": bool(notes.get("mandatory", False)),
+              "notesAr": notes.get("ar", ""), "notesEn": notes.get("en", ""),
+              "releaseDate": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          if mirror:
+              data["mirror"] = mirror
+          json.dump(data, open(os.path.join(out, "latest.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          open(os.path.join(out, "notes.md"), "w", encoding="utf-8").write(
+              f"{data['notesAr']}\n\n{data['notesEn']}\n\nversionCode {code} · sha256 `{data['sha256']}`\n")
+          PY
+          # The release goes up as a draft and becomes "latest" only once every file is attached,
+          # so no app ever sees a latest.json whose APK is still uploading.
+          gh release create "app-v$NAME" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Azo Clinic $NAME" --notes-file "$OUT/notes.md" --draft \
+            "$OUT/$FILE" "$OUT/install-mirror.sh" "$OUT/latest.json"
+          gh release edit "app-v$NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+      - name: Remove signing files
+        if: always()
+        run: rm -f clinic-app/android/azo-clinic.jks clinic-app/android/key.properties
