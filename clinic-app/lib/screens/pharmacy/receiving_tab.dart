@@ -342,6 +342,17 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
                     label: Text(ph(context, 'search_catalog')),
                   ),
                 ]),
+                const SizedBox(height: 8),
+                // Manual entry, in plain sight: a drug with no barcode, or when the camera is not handy.
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                  onPressed: () async {
+                    final drug = await showDrugForm(context);
+                    if (drug != null) _addLine(drug);
+                  },
+                  icon: const Icon(Icons.add_circle_outline),
+                  label: Text(ph(context, 'create_new_drug')),
+                ),
               ]),
             ),
           ),
