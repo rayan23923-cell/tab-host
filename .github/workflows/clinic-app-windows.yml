@@ -81,8 +81,18 @@ jobs:
             $src = Join-Path $env:WINDIR "System32\$dll"
             if (Test-Path $src) { Copy-Item $src $rel -Force }
           }
+          Remove-Item "$rel/*.lib","$rel/*.exp" -ErrorAction SilentlyContinue
           $exe = Get-ChildItem $rel -Filter *.exe | Select-Object -First 1
           if (-not $exe) { throw 'No .exe in the build output' }
+
+          # Smoke test: the app must start and still be running 30 seconds later (a missing DLL
+          # or a crash during start-up ends the process before that).
+          $p = Start-Process $exe.FullName -PassThru
+          Start-Sleep -Seconds 30
+          if ($p.HasExited) { throw "The app exited during start-up (exit code $($p.ExitCode))" }
+          Write-Host "App still running after 30s (pid $($p.Id))"
+          Stop-Process -Id $p.Id -Force
+          Start-Sleep -Seconds 3
           New-Item -ItemType Directory -Force out | Out-Null
           Compress-Archive -Path "$rel/*" -DestinationPath "out/azo-clinic-windows-$name.zip" -Force
 
