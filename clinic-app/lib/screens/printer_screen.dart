@@ -3,7 +3,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
-import 'package:flutter_thermal_printer/flutter_thermal_printer.dart' hide Printer, PaperSize;
 import 'package:flutter_thermal_printer/utils/printer.dart' show Printer;
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart' as esc_pos;
 import '../providers/printer_provider.dart';

@@ -1,3 +1,4 @@
+import 'platform/web_default_font.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'screens/printing_settings_screen.dart';
@@ -105,6 +106,7 @@ void main() {
     debugPrint('AZO: main() started');
     WidgetsFlutterBinding.ensureInitialized();
     debugPrint('AZO: WidgetsFlutterBinding initialized');
+    await registerWebDefaultFont();
     if (!kIsWeb && Platform.isWindows) {
       sqfliteFfiInit();
       databaseFactory = databaseFactoryFfi;

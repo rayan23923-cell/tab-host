@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'app_fonts.dart';
 
 class AppTheme {
   static const primaryColor = Color(0xFF0054A6); // MikroTik Blue

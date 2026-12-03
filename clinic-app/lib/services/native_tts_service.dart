@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
-import 'dart:io';
+import 'dart:io' hide Platform;
+import '../platform/platform.dart';
 
 class NativeTtsService {
   static const MethodChannel _channel = MethodChannel('com.example.mikrotik_manager/tts');
