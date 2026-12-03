@@ -41,6 +41,7 @@ import com.clinicsystem.api.routes.queueWindowRoutes
 import com.clinicsystem.api.routes.xrayRoutes
 import com.clinicsystem.api.routes.resolveWebUiSource
 import com.clinicsystem.api.routes.webUiRoutes
+import com.clinicsystem.api.https.LocalHttps
 import com.clinicsystem.core.config.AppConfig
 import com.clinicsystem.core.sms.NoOpSmsSender
 import com.clinicsystem.core.sms.SmsSender
@@ -164,8 +165,10 @@ private val REFRESH_TOKEN_CLEANUP_INTERVAL: Duration = Duration.ofHours(24)
 class ServerHandle internal constructor(
     private val engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>,
     private val dataSource: DataSource,
+    private val localHttps: LocalHttps? = null,
 ) {
     fun stop() {
+        localHttps?.stop()
         engine.stop(1000, 2000)
         // A clean connection close lets SQLite checkpoint the -wal file back into the main
         // database file instead of leaving that for next boot.
@@ -223,7 +226,11 @@ fun startServer(config: AppConfig, smsSender: SmsSender = NoOpSmsSender): Server
     }
     engine.start(wait = false)
     logger.info("SERVER_STARTED")
-    return ServerHandle(engine, dataSource)
+    // HTTPS under a fixed DuckDNS name, when configured; never allowed to stop the plain server from running.
+    val localHttps = runCatching { LocalHttps.startIfConfigured(config) }
+        .onFailure { logger.warn("HTTPS could not start: {}", it.message) }
+        .getOrNull()
+    return ServerHandle(engine, dataSource, localHttps)
 }
 
 /** Fails fast rather than serving traffic with defaults nobody meant to keep. */

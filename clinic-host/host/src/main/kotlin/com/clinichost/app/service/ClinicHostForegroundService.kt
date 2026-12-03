@@ -88,6 +88,10 @@ class ClinicHostForegroundService : Service() {
                 "AI_ENABLED" -> settings.aiEnabled.toString()
                 "ANTHROPIC_API_KEY" -> settings.anthropicApiKey
                 "AI_MOCK_MODE" -> settings.aiMockMode.toString()
+                "DUCKDNS_DOMAIN" -> settings.duckDnsDomain
+                "DUCKDNS_TOKEN" -> settings.duckDnsToken
+                "HTTPS_PORT" -> settings.httpsPort.toString()
+                "TLS_DIR" -> File(applicationContext.filesDir, "tls").absolutePath
                 else -> null
             }
         }

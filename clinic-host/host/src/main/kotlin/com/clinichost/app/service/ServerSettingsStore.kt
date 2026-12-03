@@ -129,6 +129,23 @@ class ServerSettingsStore(context: Context) {
         set(value) = prefs.edit().putString(KEY_HOTSPOT_PASSWORD, value).apply()
 
     /**
+     * Fixed name + HTTPS inside the clinic (clinic-system's LocalHttps): the DuckDNS sub-domain this server keeps
+     * pointed at its LAN address and gets a Let's Encrypt certificate for. Both this and [duckDnsToken] must be
+     * set for it to run. The token lives in this encrypted store like the other secrets.
+     */
+    var duckDnsDomain: String?
+        get() = prefs.getString(KEY_DUCKDNS_DOMAIN, null)
+        set(value) = prefs.edit().putString(KEY_DUCKDNS_DOMAIN, value?.trim()?.takeIf { it.isNotEmpty() }).apply()
+
+    var duckDnsToken: String?
+        get() = prefs.getString(KEY_DUCKDNS_TOKEN, null)
+        set(value) = prefs.edit().putString(KEY_DUCKDNS_TOKEN, value?.trim()?.takeIf { it.isNotEmpty() }).apply()
+
+    var httpsPort: Int
+        get() = prefs.getInt(KEY_HTTPS_PORT, 8443)
+        set(value) = prefs.edit().putInt(KEY_HTTPS_PORT, value).apply()
+
+    /**
      * Outgoing tunnel to the cloud server that exposes the clinic API on the internet (see [PublicTunnel]).
      * Nothing is stored until a tunnel setup is imported ([TunnelImport]); the private key lives in this same
      * Keystore-encrypted store as the JWT secret. Switched on by default once imported.
@@ -185,6 +202,9 @@ class ServerSettingsStore(context: Context) {
         private const val KEY_AI_ENABLED = "ai_enabled"
         private const val KEY_ANTHROPIC_API_KEY = "anthropic_api_key"
         private const val KEY_AI_MOCK_MODE = "ai_mock_mode"
+        private const val KEY_DUCKDNS_DOMAIN = "duckdns_domain"
+        private const val KEY_DUCKDNS_TOKEN = "duckdns_token"
+        private const val KEY_HTTPS_PORT = "https_port"
         private const val KEY_SIMPLE_MODE = "simple_mode"
         private const val KEY_JWT_SECRET = "jwt_secret"
         private const val KEY_ADMIN_PASSWORD = "admin_password"
