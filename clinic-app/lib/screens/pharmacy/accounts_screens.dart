@@ -203,6 +203,7 @@ class _SupplierStatementScreenState extends State<SupplierStatementScreen> {
       appBar: AppBar(title: Text(widget.name), actions: [
         if (canEdit)
           TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
             icon: const Icon(Icons.assignment_return),
             label: Text(ph(context, 'return_to_supplier')),
             onPressed: () async {

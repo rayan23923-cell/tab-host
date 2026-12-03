@@ -159,13 +159,30 @@ class _DrugFormPageState extends State<DrugFormPage> {
       appBar: AppBar(
         title: Text(widget.drug == null ? ph(context, 'create_new_drug') : ph(context, 'edit_drug')),
         actions: [
-          TextButton(
+          // White like the AppBar's title: the default primary colour vanished on the blue bar.
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
             onPressed: _saving ? null : _save,
-            child: _saving
-                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : Text(ph(context, 'save')),
+            icon: _saving
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : const Icon(Icons.save),
+            label: Text(ph(context, 'save')),
           ),
         ],
+      ),
+      // A full-width save button under the form too, always in reach.
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+            onPressed: _saving ? null : _save,
+            icon: _saving
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : const Icon(Icons.save),
+            label: Text(ph(context, 'save')),
+          ),
+        ),
       ),
       body: Form(
         key: _form,

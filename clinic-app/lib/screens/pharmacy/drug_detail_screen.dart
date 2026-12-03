@@ -188,7 +188,7 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
                 },
               ),
           ],
-          bottom: TabBar(tabs: [
+          bottom: TabBar(labelColor: Colors.white, unselectedLabelColor: Colors.white70, indicatorColor: Colors.white, dividerColor: Colors.transparent, tabs: [
             Tab(text: ph(context, 'batches')),
             Tab(text: ph(context, 'movements')),
             Tab(text: ph(context, 'barcodes')),

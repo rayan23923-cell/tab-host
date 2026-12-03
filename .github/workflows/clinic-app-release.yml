@@ -96,6 +96,12 @@ jobs:
           mkdir -p ~/.gradle
           echo "org.gradle.java.home=$JAVA_HOME" >> ~/.gradle/gradle.properties
 
+      # The browser version, which the bundled server serves at http://<server-ip>:8080/.
+      # It goes into clinic-system's resources, so only the "clinic + server" APK carries it.
+      - name: Build web UI
+        if: steps.check.outputs.exists == 'false'
+        run: bash clinic-app/tool/build_web_ui.sh
+
       - name: Build APK
         if: steps.check.outputs.exists == 'false'
         working-directory: clinic-app
@@ -111,6 +117,7 @@ jobs:
           AZO_EDITION=clinic flutter build apk --release --dart-define=UPDATE_MIRROR_URL=$MIRROR
           cp build/app/outputs/flutter-apk/app-release.apk build/editions/clinic.apk
           ls -l build/editions
+          unzip -l build/editions/server.apk | grep -q 'webui/index.html' || { echo "::error::The server APK has no web UI"; exit 1; }
 
       - name: Publish release
         if: steps.check.outputs.exists == 'false'

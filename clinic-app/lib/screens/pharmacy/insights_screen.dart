@@ -44,7 +44,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: Text(ph(context, 'insights')),
-          bottom: TabBar(isScrollable: true, tabs: [
+          bottom: TabBar(labelColor: Colors.white, unselectedLabelColor: Colors.white70, indicatorColor: Colors.white, dividerColor: Colors.transparent, isScrollable: true, tabs: [
             Tab(icon: const Icon(Icons.playlist_add_check), text: ph(context, 'reorder')),
             Tab(icon: const Icon(Icons.trending_up), text: ph(context, 'top_sellers')),
             Tab(icon: const Icon(Icons.savings_outlined), text: ph(context, 'top_profit')),
