@@ -542,26 +542,12 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 20),
 
-                  if (kIsWeb)
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      margin: const EdgeInsets.only(bottom: 16),
-                      decoration: BoxDecoration(
-                        color: Colors.red.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Text(
-                        'Windows is required for API access. Web is not supported.',
-                        style: TextStyle(color: Colors.red, fontSize: 12),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
                   Builder(
                     builder: (context) {
                       return _igLoginButton(
                         label: l10n.translate('connect'),
                         isBusy: _isLoggingIn,
-                        onPressed: (_isLoggingIn || kIsWeb)
+                        onPressed: _isLoggingIn
                             ? null
                             : () async {
                                     setState(() => _isLoggingIn = true);

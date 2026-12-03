@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:tflite_flutter/tflite_flutter.dart';
+import '../platform/tflite.dart';
 import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 

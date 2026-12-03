@@ -1,4 +1,5 @@
-import 'dart:io';
+import 'dart:io' hide Platform;
+import '../platform/platform.dart';
 import 'package:flutter/services.dart';
 
 /// What actually happened after asking to join/leave a Wi-Fi network. The two platforms cannot

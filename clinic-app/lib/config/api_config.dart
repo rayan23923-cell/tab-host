@@ -21,6 +21,13 @@ class ApiConfig {
   /// Call once at app startup (e.g. in `main()`) to restore a previously
   /// configured server address.
   static Future<void> load() async {
+    // The web version is served by the clinic-system server itself (see its WebUiRoutes.kt),
+    // so the server is always the page's own origin: whatever address the browser used to
+    // open the page. A saved address from elsewhere would only break it (cross-origin).
+    if (kIsWeb) {
+      _baseUrl = Uri.base.origin;
+      return;
+    }
     final prefs = await SharedPreferences.getInstance();
     _baseUrl = prefs.getString(_prefsKey) ?? defaultBaseUrl;
     // A network address saved earlier that turns out to be this device: use loopback instead.
@@ -32,6 +39,7 @@ class ApiConfig {
   }
 
   static Future<void> setBaseUrl(String url) async {
+    if (kIsWeb) return;
     _baseUrl = await sameDevice(url.trim().replaceAll(RegExp(r'/+$'), ''));
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefsKey, _baseUrl);

@@ -8,3 +8,6 @@ local.properties
 .claude/
 *.hprof
 *.log
+
+# Browser build of clinic-app bundled into the server by clinic-app/tool/build_web_ui.*
+clinic-system/api/src/main/resources/webui/
