@@ -4,8 +4,10 @@ import 'package:provider/provider.dart';
 import '../../models/pharmacy_batch.dart';
 import '../../models/pharmacy_drug.dart';
 import '../../models/pharmacy_transaction.dart';
+import '../../providers/permission_provider.dart';
 import '../../providers/pharmacy_provider.dart';
 import 'drug_detail_screen.dart';
+import 'pharmacy_access.dart';
 import 'ph_strings.dart';
 
 /// The pharmacy's front page: today's numbers and everything that needs attention (expired and
@@ -167,16 +169,18 @@ class _PharmacyHomeTabState extends State<PharmacyHomeTab> with AutomaticKeepAli
   }
 
   Widget _quickActions(BuildContext context) {
+    final perms = context.watch<PermissionProvider>();
+    bool can(String page) => canOpenPharmacyPage(perms, page);
     final actions = <(IconData, String, Color, VoidCallback)>[
       (Icons.point_of_sale, ph(context, 'qa_sell'), Colors.teal, () => widget.onGoTo?.call('sales')),
       (Icons.price_check, ph(context, 'price_check'), Colors.indigo, () => widget.onOpen?.call('price')),
       (Icons.local_shipping, ph(context, 'qa_receive'), Colors.brown, () => widget.onGoTo?.call('receiving')),
-      (Icons.undo, ph(context, 'returns'), Colors.orange.shade800, () => widget.onOpen?.call('returns')),
-      (Icons.account_balance_wallet, ph(context, 'customers_short'), Colors.deepPurple, () => widget.onOpen?.call('customers')),
+      if (can('returns')) (Icons.undo, ph(context, 'returns'), Colors.orange.shade800, () => widget.onOpen?.call('returns')),
+      if (can('customers')) (Icons.account_balance_wallet, ph(context, 'customers_short'), Colors.deepPurple, () => widget.onOpen?.call('customers')),
       (Icons.inventory_2, ph(context, 'qa_inventory'), Colors.blueGrey, () => widget.onGoTo?.call('inventory')),
-      (Icons.playlist_add_check, ph(context, 'reorder'), Colors.red.shade700, () => widget.onOpen?.call('reorder')),
-      (Icons.point_of_sale_outlined, ph(context, 'shift'), Colors.green.shade800, () => widget.onOpen?.call('shift')),
-      (Icons.store, ph(context, 'supplier_accounts'), Colors.indigo, () => widget.onOpen?.call('supplier_accounts')),
+      if (can('reorder')) (Icons.playlist_add_check, ph(context, 'reorder'), Colors.red.shade700, () => widget.onOpen?.call('reorder')),
+      if (can('shift')) (Icons.point_of_sale_outlined, ph(context, 'shift'), Colors.green.shade800, () => widget.onOpen?.call('shift')),
+      if (can('supplier_accounts')) (Icons.store, ph(context, 'supplier_accounts'), Colors.indigo, () => widget.onOpen?.call('supplier_accounts')),
     ];
     return LayoutBuilder(builder: (context, c) {
       final cols = c.maxWidth > 600 ? 6 : 3;

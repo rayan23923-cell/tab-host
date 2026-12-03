@@ -624,7 +624,7 @@ class PermissionProvider with ChangeNotifier {
           UserRole.doctor: ['patients', 'patients_view_all', 'patients_create', 'prescription', 'history', 'queue', 'catalog', 'medical_conditions', 'notes', 'messages', 'todo', 'appointments', 'expenses', 'logs', 'patient_tabs_basic', 'patient_tabs_anamnesis', 'patient_tabs_photos', 'patient_tabs_radiographs', 'patient_tabs_stl', 'patient_tabs_dental_chart', 'patient_tabs_oral_exam', 'patient_tabs_treatment_plan', 'patient_tabs_prescription', 'patient_tabs_ratings', 'patient_tabs_follow_ups', 'patient_tabs_costs', 'patient_tabs_xray', 'laboratory_view', 'cosmetic_view', 'patients_list', 'lab_tabs_requests', 'lab_tabs_catalog', 'lab_tabs_groups', 'lab_tabs_offers', 'lab_tabs_calculators', 'xray_tabs_catalog', 'xray_tabs_pending', 'xray_tabs_completed', 'pharmacy', 'pharmacy_tabs_inventory', 'pharmacy_tabs_sales', 'pharmacy_tabs_smart_add', 'pharmacy_tabs_drug_cats', 'pharmacy_tabs_form_cats', 'pharmacy_tabs_boxes', 'pharmacy_tabs_pending', 'pharmacy_tabs_alerts', 'pharmacy_tabs_history', 'pharmacy_tabs_label', 'x_ray', 'cosmetic', 'cosmetic_create', 'cosmetic_edit', 'cosmetic_delete', 'cosmetic_tabs_laser', 'cosmetic_tabs_botox', 'cosmetic_tabs_filler', 'cosmetic_tabs_skincare', 'inventory_todo', 'dashboard_todo', 'printers', 'templates'],
           UserRole.reception: ['patients', 'patients_create', 'patients_list', 'queue', 'history', 'appointments', 'todo', 'notes', 'messages', 'patient_tabs_basic', 'patient_tabs_follow_ups', 'lab_tabs_requests', 'xray_tabs_pending'],
           UserRole.accountant: ['cost', 'history', 'services', 'notes', 'expenses', 'patient_tabs_costs', 'acc_tabs_incoming', 'acc_tabs_pending', 'acc_tabs_completed'],
-          UserRole.pharmacist: ['stock', 'catalog', 'patients', 'queue', 'inventory_todo'],
+          UserRole.pharmacist: pharmacistPermissions,
           UserRole.laboratory: ['patients', 'patients_list', 'queue', 'laboratory', 'laboratory_create', 'laboratory_edit', 'laboratory_delete', 'lab_tabs_requests', 'lab_tabs_catalog', 'lab_tabs_groups', 'lab_tabs_offers', 'lab_tabs_calculators', 'patient_tabs_basic', 'patient_tabs_xray', 'laboratory_view', 'x_ray', 'logs'],
           UserRole.cosmetic: ['patients', 'patients_list', 'queue', 'cosmetic', 'cosmetic_create', 'cosmetic_edit', 'cosmetic_delete', 'cosmetic_tabs_laser', 'cosmetic_tabs_botox', 'cosmetic_tabs_filler', 'cosmetic_tabs_skincare', 'patient_tabs_basic', 'patient_tabs_photos', 'cosmetic_view', 'logs'],
           UserRole.xrayTechnician: ['patients', 'patients_list', 'queue', 'x_ray', 'x_ray_create', 'x_ray_edit', 'x_ray_delete', 'xray_tabs_catalog', 'xray_tabs_pending', 'xray_tabs_completed', 'patient_tabs_basic', 'patient_tabs_xray', 'patient_tabs_stl', 'logs'],
@@ -639,7 +639,22 @@ class PermissionProvider with ChangeNotifier {
     await prefs.setString('role_templates', jsonEncode(_roleTemplates.map((k, v) => MapEntry(k.index.toString(), v))));
   }
 
+  /// Everything a pharmacist works with: the whole pharmacy (selling, stock, receiving, returns,
+  /// debts, suppliers, shift, counts, prices, reports, settings), the drug catalogue and stock,
+  /// and the queue and patient list to fill prescriptions.
+  static const pharmacistPermissions = [
+    'pharmacy', 'pharmacy_create', 'pharmacy_edit',
+    'pharmacy_tabs_alerts', 'pharmacy_tabs_sales', 'pharmacy_tabs_pending', 'pharmacy_tabs_inventory',
+    'pharmacy_tabs_smart_add', 'pharmacy_tabs_history', 'pharmacy_tabs_drug_cats', 'pharmacy_tabs_form_cats',
+    'pharmacy_tabs_boxes', 'pharmacy_tabs_suppliers', 'pharmacy_tabs_label',
+    'pharmacy_returns', 'pharmacy_customers', 'pharmacy_supplier_accounts', 'pharmacy_shift',
+    'pharmacy_insights', 'pharmacy_stock_count', 'pharmacy_price_tools', 'pharmacy_settings',
+    'stock', 'catalog', 'patients', 'patients_list', 'queue', 'inventory_todo', 'messages', 'notes', 'todo', 'printers',
+  ];
+
   bool _areTemplatesOutdated() {
+    // The pharmacist template could not even open the pharmacy: refresh it on cached devices.
+    if (!(_roleTemplates[UserRole.pharmacist] ?? const []).contains('pharmacy_shift')) return true;
     final admin = _roleTemplates[UserRole.admin] ?? [];
     if (!admin.contains('clinic_info') || !admin.contains('archived_patients')) return true;
     if (!_roleTemplates.containsKey(UserRole.laboratory) || !_roleTemplates.containsKey(UserRole.dentist)) return true;

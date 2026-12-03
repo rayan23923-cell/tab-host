@@ -24,8 +24,25 @@ import '../services/app_edition.dart';
 import '../widgets/update_banner.dart';
 import 'menu_setup_screen.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  /// What the search box at the top filters the menu by.
+  String _q = '';
+  final _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  bool _matches(String text) => _q.isEmpty || text.toLowerCase().contains(_q.toLowerCase());
 
   @override
   Widget build(BuildContext context) {
@@ -50,8 +67,33 @@ class SettingsScreen extends StatelessWidget {
           const SizedBox(height: 12),
           // Profile Header Section
           _buildProfileHeader(context, user, l10n, userProvider),
-          
-          const SizedBox(height: 24),
+          _buildQuickRow(context, l10n),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: TextField(
+              controller: _searchController,
+              decoration: InputDecoration(
+                hintText: l10n.isArabic ? 'ابحث في القائمة...' : 'Search the menu...',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _q.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(() {
+                          _q = '';
+                          _searchController.clear();
+                        }),
+                      ),
+                isDense: true,
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: Colors.grey.shade300)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: Colors.grey.shade300)),
+              ),
+              onChanged: (v) => setState(() => _q = v.trim()),
+            ),
+          ),
+          const SizedBox(height: 8),
           
           _buildSettingsGroup(context, l10n.translate('general'), [
             // Available to every role regardless of permissions — merged in from the old
@@ -216,18 +258,13 @@ class SettingsScreen extends StatelessWidget {
           ]),
           
           _buildSettingsGroup(context, context.watch<L10nProvider>().isArabic ? 'الشاشة الرئيسية' : 'Home screen', [
-            ListTile(
-              leading: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: Colors.teal.withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
-                child: const Icon(Icons.dashboard_customize_outlined, color: Colors.teal, size: 22),
-              ),
-              title: Text(context.watch<L10nProvider>().isArabic ? 'اختيار الأقسام المعروضة' : 'Choose the sections shown'),
-              subtitle: Text(
-                context.watch<L10nProvider>().isArabic ? 'أخفِ الأقسام التي لا تستخدمها' : "Hide the sections you don't use",
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
-              ),
-              trailing: const Icon(Icons.chevron_right, size: 20, color: Colors.grey),
+            _buildSettingItem(
+              context,
+              context.watch<L10nProvider>().isArabic ? 'اختيار الأقسام المعروضة' : 'Choose the sections shown',
+              Icons.dashboard_customize_outlined,
+              null,
+              color: Colors.teal,
+              subtitle: context.watch<L10nProvider>().isArabic ? 'أخفِ الأقسام التي لا تستخدمها' : "Hide the sections you don't use",
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MenuSetupScreen())),
             ),
           ]),
@@ -302,7 +339,7 @@ class SettingsScreen extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: OutlinedButton.icon(
-              onPressed: () => userProvider.logout().then((_) => Navigator.of(context).pushReplacementNamed('/login')),
+              onPressed: () => _confirmLogout(context, l10n, userProvider),
               icon: const Icon(Icons.logout),
               label: Text(l10n.translate('logout')),
               style: OutlinedButton.styleFrom(
@@ -382,6 +419,10 @@ class SettingsScreen extends StatelessWidget {
   }
 
   Widget _buildSettingsGroup(BuildContext context, String title, List<Widget> items) {
+    // While searching, a group keeps the items whose name matches; other rows (the update and
+    // edition tiles) stay only when the group's own name matches. An empty group isn't shown.
+    final shown = items.where((w) => w is _MenuItem ? (_matches(w.title) || _matches(title)) : _matches(title)).toList();
+    if (shown.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -397,11 +438,78 @@ class SettingsScreen extends StatelessWidget {
           ),
         ),
         Container(
-          color: Colors.white,
-          child: Column(children: items),
+          margin: const EdgeInsets.symmetric(horizontal: 12),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 3))],
+          ),
+          child: Column(children: [
+            for (var i = 0; i < shown.length; i++) ...[
+              if (i > 0) Divider(height: 1, indent: 64, color: Colors.grey.shade200),
+              shown[i],
+            ],
+          ]),
         ),
       ],
     );
+  }
+
+  /// One-tap shortcuts to what people change most: language, theme, notifications, their account.
+  Widget _buildQuickRow(BuildContext context, L10nProvider l10n) {
+    Widget button(IconData icon, String label, Color color, VoidCallback onTap) => Expanded(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: color.withOpacity(0.12), shape: BoxShape.circle),
+                  child: Icon(icon, color: color, size: 22),
+                ),
+                const SizedBox(height: 6),
+                Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+              ]),
+            ),
+          ),
+        );
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+      child: Row(children: [
+        button(Icons.language, l10n.translate('language'), Colors.teal,
+            () => showDialog(context: context, builder: (context) => const LanguageSettingsDialog())),
+        button(Icons.palette_outlined, l10n.translate('theme'), Colors.purple, () => _showThemeDialog(context, l10n)),
+        button(Icons.notifications_active_outlined, l10n.isArabic ? 'الإشعارات' : 'Alerts', Colors.orange.shade800,
+            () => Navigator.push(context, MaterialPageRoute(builder: (context) => const NotificationSettingsScreen()))),
+        button(Icons.person_outline, l10n.isArabic ? 'حسابي' : 'My account', Colors.blue,
+            () => Navigator.push(context, MaterialPageRoute(builder: (context) => const ProfileScreen()))),
+      ]),
+    );
+  }
+
+  Future<void> _confirmLogout(BuildContext context, L10nProvider l10n, PermissionProvider userProvider) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('logout')),
+        content: Text(l10n.isArabic ? 'هل تريد تسجيل الخروج من هذا الجهاز؟' : 'Log out of this device?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.translate('cancel'))),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.translate('logout')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await userProvider.logout();
+    if (context.mounted) Navigator.of(context).pushReplacementNamed('/login');
   }
 
   Widget _buildSettingItem(
@@ -411,8 +519,9 @@ class SettingsScreen extends StatelessWidget {
     String? route, {
     Color? color,
     VoidCallback? onTap,
+    String? subtitle,
   }) {
-    return ListTile(
+    return _MenuItem(title: title, child: ListTile(
       leading: Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
@@ -425,13 +534,14 @@ class SettingsScreen extends StatelessWidget {
         title,
         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.normal),
       ),
+      subtitle: subtitle == null ? null : Text(subtitle, style: const TextStyle(fontSize: 12, color: Colors.grey)),
       trailing: const Icon(Icons.chevron_right, size: 20, color: Colors.grey),
       onTap: onTap ?? () {
         if (route != null) {
           Navigator.pushNamed(context, route);
         }
       },
-    );
+    ));
   }
 
   void _showKeyboardOptions(BuildContext context) async {
@@ -963,6 +1073,16 @@ class SettingsScreen extends StatelessWidget {
 
 /// Which edition this device has (clinic only, or clinic + server), and a way to change it.
 /// Moving to the edition with the server needs the system settings permission.
+/// A menu row with the name the menu's search matches against.
+class _MenuItem extends StatelessWidget {
+  final String title;
+  final Widget child;
+  const _MenuItem({required this.title, required this.child});
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+
 class _EditionTile extends StatefulWidget {
   const _EditionTile();
 

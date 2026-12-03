@@ -34,6 +34,11 @@ import '../widgets/qr_scanner_dialog.dart';
 import '../providers/laboratory_provider.dart';
 
 import '../widgets/dashboard_widgets.dart';
+import '../models/pharmacy_transaction.dart';
+import '../providers/pharmacy_provider.dart';
+import 'menu_setup_screen.dart';
+import 'pharmacy/ph_strings.dart';
+import 'pharmacy/pharmacy_home_tab.dart' show sendPendingNow;
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -46,6 +51,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   bool _isSearchExpanded = false;
+  String _query = '';
 
   @override
   void initState() {
@@ -71,6 +77,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void _collapseSearch() {
     setState(() {
       _isSearchExpanded = false;
+      _query = '';
       _searchController.clear();
     });
     _searchFocusNode.unfocus();
@@ -142,16 +149,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 20.0),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _buildNextAppointmentCard(context),
-                      const SizedBox(height: 16),
-                      _buildMetricsRow(context),
-                      const SizedBox(height: 16),
-                      _buildRecentPatientsSection(context),
-                      const SizedBox(height: 8),
-                      _buildCategorizedActions(context),
-                      const SizedBox(height: 40),
-                    ],
+                    children: _query.isNotEmpty
+                        ? [_buildSearchResults(context), const SizedBox(height: 40)]
+                        : [
+                            _buildTodayLine(context),
+                            _buildNextAppointmentCard(context),
+                            _buildMetricsRow(context),
+                            _buildPharmacyCard(context),
+                            _buildRecentPatientsSection(context),
+                            const SizedBox(height: 8),
+                            _buildCategorizedActions(context),
+                            const SizedBox(height: 40),
+                          ],
                   ),
                 ),
               ),
@@ -298,7 +307,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        l10n.translate('welcome_back'),
+                        _greeting(l10n.isArabic),
                         style: const TextStyle(color: DashTheme.textMuted, fontSize: 13),
                       ),
                       Text(
@@ -365,9 +374,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         border: InputBorder.none,
                         isCollapsed: true,
                       ),
-                      onChanged: (val) {
-                        // Implement global search if needed
-                      },
+                      onChanged: (val) => setState(() => _query = val.trim()),
                     ),
                   ),
                   IconButton(
@@ -413,59 +420,290 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// or an honest empty state (see [NextAppointmentCard]) when nothing is scheduled.
   Widget _buildNextAppointmentCard(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
+    if (!context.watch<PermissionProvider>().canAccess('appointments')) return const SizedBox.shrink();
     final patientProvider = context.watch<PatientProvider>();
     final now = DateTime.now();
     final upcoming = patientProvider.appointments.where((p) => p.nextVisit != null && p.nextVisit!.isAfter(now)).toList()
       ..sort((a, b) => a.nextVisit!.compareTo(b.nextVisit!));
 
-    return NextAppointmentCard(
-      appointment: upcoming.isNotEmpty ? upcoming.first : null,
-      onTap: () => Navigator.pushNamed(context, '/appointments'),
-      titleLabel: l10n.translate('next_visit'),
-      emptyLabel: l10n.translate('no_appointments'),
-      viewLabel: l10n.translate('my_appointments'),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: NextAppointmentCard(
+        appointment: upcoming.isNotEmpty ? upcoming.first : null,
+        onTap: () => Navigator.pushNamed(context, '/appointments'),
+        titleLabel: l10n.translate('next_visit'),
+        emptyLabel: l10n.translate('no_appointments'),
+        viewLabel: l10n.translate('my_appointments'),
+      ),
     );
   }
 
+  String _greeting(bool ar) {
+    final h = DateTime.now().hour;
+    if (h >= 5 && h < 12) return ar ? 'صباح الخير،' : 'Good morning,';
+    if (h >= 12 && h < 17) return ar ? 'مساء الخير،' : 'Good afternoon,';
+    return ar ? 'مساء الخير،' : 'Good evening,';
+  }
+
+  /// Today's date, and how much is waiting in the queue, in one quiet line.
+  Widget _buildTodayLine(BuildContext context) {
+    final ar = context.watch<L10nProvider>().isArabic;
+    final now = DateTime.now();
+    const daysAr = ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
+    const daysEn = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const monthsAr = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+    const monthsEn = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    final date = ar
+        ? '${daysAr[now.weekday - 1]} ${now.day} ${monthsAr[now.month - 1]} ${now.year}'
+        : '${daysEn[now.weekday - 1]}, ${now.day} ${monthsEn[now.month - 1]} ${now.year}';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        children: [
+          const Icon(Icons.calendar_today_rounded, size: 14, color: DashTheme.textMuted),
+          const SizedBox(width: 6),
+          Text(date, style: const TextStyle(color: DashTheme.textMuted, fontSize: 12.5, fontWeight: FontWeight.w500)),
+        ],
+      ),
+    );
+  }
+
+  /// Only the figures this user may see: patients, queue and the clinic's revenue each need their
+  /// own permission, so a pharmacist or receptionist isn't shown the clinic's takings.
   Widget _buildMetricsRow(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
+    final permissions = context.watch<PermissionProvider>();
     final patientProvider = context.watch<PatientProvider>();
     final queueProvider = context.watch<QueueProvider>();
 
-    // Exactly 3 metrics, always — a fixed-width horizontal scroller left them clipped or
-    // unevenly spaced depending on screen width, so lay them out as equal columns instead.
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: DashboardMetricCard(
-              title: l10n.translate('today_patients_metric'),
-              value: '${patientProvider.getTodayPatientsCount()}',
-              icon: Icons.people_alt_rounded,
-              color: DashTheme.primary,
-            ),
+    final metrics = <Widget>[
+      if (permissions.canAccess('patients') || permissions.canAccess('patients_list'))
+        DashboardMetricCard(
+          title: l10n.translate('today_patients_metric'),
+          value: '${patientProvider.getTodayPatientsCount()}',
+          icon: Icons.people_alt_rounded,
+          color: DashTheme.primary,
+          onTap: () => Navigator.pushNamed(context, '/patient_list'),
+        ),
+      if (permissions.canAccess('queue'))
+        DashboardMetricCard(
+          title: l10n.translate('active_queue_metric'),
+          value: '${queueProvider.queue.length}',
+          icon: Icons.access_time_filled_rounded,
+          color: Colors.orange.shade700,
+          onTap: () => Navigator.pushNamed(context, '/queue'),
+        ),
+      if (permissions.canAccess('cost'))
+        DashboardMetricCard(
+          title: l10n.translate('daily_revenue_metric'),
+          value: '\$${context.watch<CostProvider>().getTodayRevenue()}',
+          icon: Icons.payments_rounded,
+          color: Colors.green.shade700,
+          onTap: () => Navigator.pushNamed(context, '/costs'),
+        ),
+    ];
+    if (metrics.isEmpty) return const SizedBox.shrink();
+
+    // Equal columns rather than a fixed-width scroller, which clipped or spaced them unevenly.
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < metrics.length; i++) ...[
+              if (i > 0) const SizedBox(width: 12),
+              Expanded(child: metrics[i]),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// For anyone who works in the pharmacy: today's sales, what's running low, unsent work, and
+  /// one tap to a new sale.
+  Widget _buildPharmacyCard(BuildContext context) {
+    final permissions = context.watch<PermissionProvider>();
+    if (!permissions.canAccess('pharmacy') || !context.watch<MenuPrefsProvider>().isVisible('pharmacy')) {
+      return const SizedBox.shrink();
+    }
+    final pharmacy = context.watch<PharmacyProvider>();
+    final ar = context.watch<L10nProvider>().isArabic;
+    final now = DateTime.now();
+    final today = pharmacy.transactions.where((t) =>
+        t.type == TransactionType.sale && t.date.year == now.year && t.date.month == now.month && t.date.day == now.day);
+    final salesToday = today.fold<double>(0, (s, t) => s + t.totalAmount);
+    final low = pharmacy.drugs.where((d) => d.quantity > 0 && d.isLowStock).length;
+    final expired = pharmacy.drugs.where((d) => d.quantity > 0 && d.isExpired).length;
+    final pending = pharmacy.pendingSyncCount;
+    final canSell = permissions.canAccess('pharmacy_tabs_sales') || permissions.canAccess('pharmacy_tabs_pending');
+    final canSeeStock = permissions.canAccess('pharmacy_tabs_inventory');
+
+    Widget stat(String value, String label, Color color) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: color)),
+              const SizedBox(height: 2),
+              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+            ],
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: DashboardMetricCard(
-              title: l10n.translate('active_queue_metric'),
-              value: '${queueProvider.queue.length}',
-              icon: Icons.access_time_filled_rounded,
-              color: Colors.orange.shade700,
-            ),
+        );
+
+    Widget chip(IconData icon, String text, Color color, VoidCallback onTap) => Padding(
+          padding: const EdgeInsetsDirectional.only(end: 6, top: 8),
+          child: ActionChip(
+            avatar: Icon(icon, size: 16, color: color),
+            label: Text(text, style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600)),
+            backgroundColor: color.withOpacity(0.08),
+            side: BorderSide.none,
+            visualDensity: VisualDensity.compact,
+            onPressed: onTap,
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: DashboardMetricCard(
-              title: l10n.translate('daily_revenue_metric'),
-              value: '\$${context.watch<CostProvider>().getTodayRevenue()}',
-              icon: Icons.payments_rounded,
-              color: Colors.green.shade700,
+        );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(DashTheme.cardRadius),
+          boxShadow: DashTheme.cardShadow(),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(color: Colors.pink.shade50, shape: BoxShape.circle),
+                  child: Icon(Icons.local_pharmacy, color: Colors.pink.shade600, size: 18),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(ar ? 'الصيدلية اليوم' : 'Pharmacy today',
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: DashTheme.textDark)),
+                ),
+                if (canSell)
+                  FilledButton.icon(
+                    onPressed: () => Navigator.pushNamed(context, '/pharmacy', arguments: 'sales'),
+                    icon: const Icon(Icons.point_of_sale, size: 18),
+                    label: Text(ar ? 'بيع جديد' : 'New sale'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.pink.shade600,
+                      visualDensity: VisualDensity.compact,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  )
+                else
+                  TextButton(
+                    onPressed: () => Navigator.pushNamed(context, '/pharmacy'),
+                    child: Text(ar ? 'فتح' : 'Open'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                stat(phMoney(context, salesToday), ar ? 'مبيعات اليوم (هذا الجهاز)' : "Today's sales (this device)", Colors.green.shade700),
+                stat('${today.length}', ar ? 'عدد الفواتير' : 'Invoices', DashTheme.textDark),
+                stat('${pharmacy.drugs.where((d) => d.quantity > 0).length}', ar ? 'أصناف متوفرة' : 'Items in stock', DashTheme.primary),
+              ],
+            ),
+            if (low > 0 || expired > 0 || pending > 0)
+              Wrap(
+                children: [
+                  if (pending > 0)
+                    chip(Icons.cloud_upload_outlined, ar ? '$pending بانتظار الإرسال' : '$pending waiting to send', Colors.orange.shade800,
+                        () => sendPendingNow(context)),
+                  if (low > 0 && canSeeStock)
+                    chip(Icons.trending_down, ar ? '$low صنف قارب على النفاد' : '$low running low', Colors.red.shade700,
+                        () => Navigator.pushNamed(context, '/pharmacy', arguments: 'home')),
+                  if (expired > 0 && canSeeStock)
+                    chip(Icons.event_busy, ar ? '$expired صنف منتهي' : '$expired expired', Colors.brown,
+                        () => Navigator.pushNamed(context, '/pharmacy', arguments: 'home')),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// What the search box finds: the sections this user can open, and patients by name or phone.
+  Widget _buildSearchResults(BuildContext context) {
+    final l10n = context.watch<L10nProvider>();
+    final ar = l10n.isArabic;
+    final permissions = context.watch<PermissionProvider>();
+    final q = _query.toLowerCase();
+
+    final actions = [
+      for (final g in _actionGroups(context))
+        for (final a in g.actions)
+          if ((a['title'] as String).toLowerCase().contains(q)) a,
+    ];
+    final canPatients = permissions.canAccess('patients') || permissions.canAccess('patients_list');
+    final patients = canPatients
+        ? context
+            .watch<PatientProvider>()
+            .patients
+            .where((p) => p.name.toLowerCase().contains(q) || p.phone.contains(q))
+            .take(15)
+            .toList()
+        : const <Patient>[];
+
+    if (actions.isEmpty && patients.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 40),
+        child: Center(
+          child: Column(
+            children: [
+              Icon(Icons.search_off, size: 48, color: Colors.grey.shade400),
+              const SizedBox(height: 8),
+              Text(ar ? 'لا توجد نتائج لـ «$_query»' : 'Nothing matches "$_query"', style: TextStyle(color: Colors.grey.shade600)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (actions.isNotEmpty) ...[
+          DashboardSectionHeader(title: ar ? 'الأقسام' : 'Sections', icon: Icons.apps),
+          _buildActionGrid(context, actions),
+        ],
+        if (patients.isNotEmpty) ...[
+          DashboardSectionHeader(title: l10n.translate('patients'), icon: Icons.people_outline),
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(DashTheme.cardRadius),
+              boxShadow: DashTheme.cardShadow(opacity: 0.04),
+            ),
+            child: Column(
+              children: [
+                for (final p in patients)
+                  ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: DashTheme.primaryLight,
+                      backgroundImage: _patientAvatarProvider(p),
+                      child: _patientAvatarProvider(p) == null ? const Icon(Icons.person, color: DashTheme.primary, size: 18) : null,
+                    ),
+                    title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text([p.age, p.sex, if (p.phone.isNotEmpty) p.phone].join(' • ')),
+                    trailing: const Icon(Icons.chevron_right, color: Colors.grey),
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PatientDetailsScreen(patientId: p.id))),
+                  ),
+              ],
             ),
           ),
         ],
-      ),
+      ],
     );
   }
 
@@ -748,7 +986,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildCategorizedActions(BuildContext context) {
+  /// The home-screen sections this user may open and chose to see, in their three groups.
+  List<({String title, IconData icon, List<Map<String, dynamic>> actions})> _actionGroups(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
     final permissions = context.watch<PermissionProvider>();
     final menu = context.watch<MenuPrefsProvider>();
@@ -812,23 +1051,44 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _actionData(l10n.translate('ai_assistant_button'), Icons.auto_awesome, Colors.deepPurple.shade400, () => Navigator.pushNamed(context, '/ai_assistant')),
     ];
 
-     return Column(
+    return [
+      (title: l10n.translate('clinical_services'), icon: Icons.medical_services_outlined, actions: clinicalActions),
+      (title: l10n.translate('financial_management_header'), icon: Icons.account_balance_wallet_outlined, actions: financialActions),
+      (title: l10n.translate('operations_header'), icon: Icons.settings_suggest_outlined, actions: opsActions),
+    ].where((g) => g.actions.isNotEmpty).toList();
+  }
+
+  Widget _buildCategorizedActions(BuildContext context) {
+    final groups = _actionGroups(context);
+    final ar = context.watch<L10nProvider>().isArabic;
+    void customize() => Navigator.push(context, MaterialPageRoute(builder: (_) => const MenuSetupScreen()));
+    if (groups.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24),
+        child: Center(
+          child: TextButton.icon(
+            onPressed: customize,
+            icon: const Icon(Icons.dashboard_customize_outlined),
+            label: Text(ar ? 'لا توجد أقسام معروضة. اختر الأقسام' : 'No sections shown. Choose sections'),
+          ),
+        ),
+      );
+    }
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (clinicalActions.isNotEmpty) ...[
-          DashboardSectionHeader(title: l10n.translate('clinical_services'), icon: Icons.medical_services_outlined),
-          _buildActionGrid(context, clinicalActions),
+        for (final g in groups) ...[
+          DashboardSectionHeader(title: g.title, icon: g.icon),
+          _buildActionGrid(context, g.actions),
         ],
-
-        if (financialActions.isNotEmpty) ...[
-          DashboardSectionHeader(title: l10n.translate('financial_management_header'), icon: Icons.account_balance_wallet_outlined),
-          _buildActionGrid(context, financialActions),
-        ],
-
-        if (opsActions.isNotEmpty) ...[
-          DashboardSectionHeader(title: l10n.translate('operations_header'), icon: Icons.settings_suggest_outlined),
-          _buildActionGrid(context, opsActions),
-        ],
+        Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: TextButton.icon(
+            onPressed: customize,
+            icon: const Icon(Icons.tune, size: 18),
+            label: Text(ar ? 'تخصيص الأقسام' : 'Customize sections'),
+          ),
+        ),
       ],
     );
   }

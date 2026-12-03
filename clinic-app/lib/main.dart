@@ -529,7 +529,7 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
         '/profile': (context) => const ProfileScreen(),
         '/clinic_info': (context) => const ClinicSidebar(),
         '/doctor_dashboard': (context) => const DoctorDashboardScreen(),
-        '/pharmacy': (context) => const PharmacyScreen(),
+        '/pharmacy': (context) => PharmacyScreen(initialTab: ModalRoute.of(context)?.settings.arguments as String?),
         '/tv_setup': (context) => const TvSetupScreen(),
         '/laboratory': (context) => const LaboratoryScreen(),
         '/departmental_finance': (context) => const DepartmentalFinanceScreen(),

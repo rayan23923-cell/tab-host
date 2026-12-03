@@ -20,6 +20,7 @@ import 'pharmacy/stock_count_screen.dart';
 import 'pharmacy/drug_detail_screen.dart';
 import 'pharmacy/drug_form_sheet.dart';
 import 'pharmacy/drug_picker.dart';
+import 'pharmacy/pharmacy_access.dart';
 import 'pharmacy/pharmacy_home_tab.dart';
 import 'pharmacy/pharmacy_reports_tab.dart';
 import 'pharmacy/pharmacy_scanner.dart';
@@ -45,7 +46,9 @@ ImageProvider? drugImageProvider(String? path) {
 /// The pharmacy portal: Home, Sales, Inventory, Receiving and Reports, with price check,
 /// returns, customer debts and settings one tap away.
 class PharmacyScreen extends StatefulWidget {
-  const PharmacyScreen({super.key});
+  /// The tab to open on ('home', 'sales', 'inventory', 'receiving', 'reports'), if allowed.
+  final String? initialTab;
+  const PharmacyScreen({super.key, this.initialTab});
 
   @override
   State<PharmacyScreen> createState() => _PharmacyScreenState();
@@ -67,6 +70,10 @@ class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStat
   }
 
   void _open(String what) {
+    if (!canOpenPharmacyPage(context.read<PermissionProvider>(), what)) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ph(context, 'access_denied'))));
+      return;
+    }
     final Widget page = switch (what) {
       'price' => const PriceCheckScreen(scanOnOpen: true),
       'returns' => const ReturnsScreen(),
@@ -127,7 +134,8 @@ class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStat
     final ids = availableTabs.map((t) => t.id).toList();
     if (_tabController == null || _tabController!.length != ids.length) {
       _tabController?.dispose();
-      _tabController = TabController(length: ids.length, vsync: this);
+      final start = _tabController == null && widget.initialTab != null ? ids.indexOf(widget.initialTab!) : -1;
+      _tabController = TabController(length: ids.length, vsync: this, initialIndex: start < 0 ? 0 : start);
     }
     _tabIds = ids;
 
@@ -187,6 +195,7 @@ class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStat
                 icon: const Icon(Icons.more_vert, color: Colors.white),
                 onSelected: _open,
                 itemBuilder: (ctx) => [
+                  for (final item in [
                   PopupMenuItem(value: 'returns', child: ListTile(leading: const Icon(Icons.undo), title: Text(ph(ctx, 'returns')))),
                   PopupMenuItem(value: 'customers', child: ListTile(leading: const Icon(Icons.account_balance_wallet), title: Text(ph(ctx, 'customers')))),
                   PopupMenuItem(value: 'supplier_accounts', child: ListTile(leading: const Icon(Icons.store), title: Text(ph(ctx, 'supplier_accounts')))),
@@ -197,6 +206,8 @@ class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStat
                   PopupMenuItem(value: 'price_tools', child: ListTile(leading: const Icon(Icons.price_change), title: Text(ph(ctx, 'price_tools')))),
                   PopupMenuItem(value: 'import_drugs', child: ListTile(leading: const Icon(Icons.upload_file), title: Text(ph(ctx, 'import_drugs')))),
                   PopupMenuItem(value: 'settings', child: ListTile(leading: const Icon(Icons.settings), title: Text(ph(ctx, 'settings')))),
+                  ])
+                    if (canOpenPharmacyPage(permissions, item.value!)) item,
                 ],
               ),
             ],
@@ -620,3 +631,4 @@ class PendingRequestsTab extends StatelessWidget {
     );
   }
 }
+
