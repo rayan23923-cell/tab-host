@@ -104,7 +104,7 @@ object PharmacyBatchesTable : Table("pharmacy_batches") {
 object PharmacyStockMovementsTable : Table("pharmacy_stock_movements") {
     val id = varchar("id", 64)
     val clinicId = varchar("clinic_id", 36)
-    val drugId = varchar("drug_id", 36)
+    val drugId = varchar("drug_id", 64) // 64: an item sold outside the catalog is "adhoc-" + a UUID (42)
     val batchId = varchar("batch_id", 64).nullable()
     val type = varchar("type", 16)
     val quantityDelta = integer("quantity_delta")

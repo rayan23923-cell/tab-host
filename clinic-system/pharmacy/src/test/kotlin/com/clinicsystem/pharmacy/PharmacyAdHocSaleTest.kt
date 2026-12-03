@@ -30,7 +30,8 @@ class PharmacyAdHocSaleTest {
             "c1", actor,
             listOf(
                 SaleLine(drug.id, 2),
-                SaleLine("adhoc-mask", 3, unitPrice = 250.0, name = "كمامة", itemType = "supplies", unitCost = 100.0),
+                // A full-length id, as the app makes them ("adhoc-" + a UUID): 42 characters.
+                SaleLine("adhoc-0f8fad5b-d9cb-469f-a165-70867728950e", 3, unitPrice = 250.0, name = "كمامة", itemType = "supplies", unitCost = 100.0),
             ),
             paymentMethod = "cash",
         )
@@ -40,10 +41,10 @@ class PharmacyAdHocSaleTest {
         assertTrue(sale.transaction.itemsJson.contains("كمامة"))
         assertTrue(stock.listMovements("c1").none { isAdHocItem(it.drugId) })
 
-        val ret = stock.returnSale("c1", actor, sale.transaction.id, listOf(ReturnLine("adhoc-mask", 2)), null)
+        val ret = stock.returnSale("c1", actor, sale.transaction.id, listOf(ReturnLine("adhoc-0f8fad5b-d9cb-469f-a165-70867728950e", 2)), null)
         assertEquals(500.0, ret.transaction.totalAmount)
         assertFailsWith<AppException.Validation> {
-            stock.returnSale("c1", actor, sale.transaction.id, listOf(ReturnLine("adhoc-mask", 2)), null)
+            stock.returnSale("c1", actor, sale.transaction.id, listOf(ReturnLine("adhoc-0f8fad5b-d9cb-469f-a165-70867728950e", 2)), null)
         }
         assertFailsWith<AppException.NotFound> {
             stock.returnSale("c1", actor, sale.transaction.id, listOf(ReturnLine("adhoc-other", 1)), null)
