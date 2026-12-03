@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- Receive mDNS queries so devices can open the server as <name>.local (offline HTTPS). -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Required by WifiManager.startLocalOnlyHotspot() on all supported API levels, per
          Android's own docs — the hotspot feature itself grants no location access. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />

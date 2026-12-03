@@ -20,11 +20,27 @@ sealed interface LocalHttpsStatus {
     data class Working(val step: String) : LocalHttpsStatus
 
     /** Serving `https://[name]:[port]/`, currently pointed at [address]. */
-    data class Ready(val name: String, val port: Int, val address: String?, val expires: Instant) : LocalHttpsStatus {
+    data class Ready(
+        val name: String,
+        val port: Int,
+        val address: String?,
+        val expires: Instant,
+        /** True for the offline mode: each device must trust the clinic's own CA once (`/https-setup`). */
+        val needsCaInstall: Boolean = false,
+    ) : LocalHttpsStatus {
         val url: String get() = if (port == 443) "https://$name/" else "https://$name:$port/"
+
+        /** The same server by number, for devices that cannot resolve [name]. */
+        val addressUrl: String? get() = address?.let { if (port == 443) "https://$it/" else "https://$it:$port/" }
     }
 
     data class Problem(val message: String, val retryAt: Instant?) : LocalHttpsStatus
+}
+
+/** One way of serving HTTPS in front of the clinic server. */
+interface HttpsService {
+    fun start()
+    fun stop()
 }
 
 /**
@@ -48,7 +64,7 @@ class LocalHttps internal constructor(
     private val acmeFactory: (accountKey: java.security.KeyPair) -> AcmeClient = { key ->
         AcmeClient(config.acmeDirectoryUrl, key, duckDns::setTxt, duckDns::clearTxt)
     },
-) {
+) : HttpsService {
     @Volatile private var running = false
     private var worker: Thread? = null
     private var lastAddress: String? = null
@@ -60,7 +76,7 @@ class LocalHttps internal constructor(
     private val certFile = File(dir, "certificate.pem")
     private val keyFile = File(dir, "certificate-key.pem")
 
-    fun start() {
+    override fun start() {
         running = true
         dir.mkdirs()
         loadExistingCertificate()
@@ -68,7 +84,7 @@ class LocalHttps internal constructor(
         worker = thread(name = "local-https", isDaemon = true) { loop() }
     }
 
-    fun stop() {
+    override fun stop() {
         running = false
         worker?.interrupt()
         proxy.stop()
@@ -163,17 +179,31 @@ class LocalHttps internal constructor(
             mutableStatus.value = value
         }
 
-        /** Starts HTTPS for [config] if it is configured, else reports [LocalHttpsStatus.Off] and returns null. */
-        fun startIfConfigured(config: AppConfig): LocalHttps? {
+        /** PEM of the clinic's own CA while the offline mode runs; served at `/ca.crt` for devices to install. */
+        @Volatile var caCertificatePem: String? = null
+            internal set
+
+        /**
+         * Starts HTTPS for [config] if it is configured, else reports [LocalHttpsStatus.Off] and returns null.
+         * DuckDNS + Let's Encrypt when a domain and token are set (needs internet now and then), otherwise the
+         * offline mode with the clinic's own CA when [AppConfig.localHttpsEnabled].
+         */
+        fun startIfConfigured(config: AppConfig): HttpsService? {
+            caCertificatePem = null
             if (!config.httpsEnabled) {
                 publish(LocalHttpsStatus.Off)
                 return null
             }
             val dir = File(config.tlsDir ?: File(File(config.databasePath).absoluteFile.parentFile, "tls").path)
+            val proxy = TlsProxy(port = config.httpsPort, backendPort = config.serverPort)
+            if (!config.duckDnsHttpsEnabled) {
+                publish(LocalHttpsStatus.Working("Preparing the clinic certificate"))
+                return OfflineHttps(config = config, proxy = proxy, dir = File(dir, "offline")).also { it.start() }
+            }
             return LocalHttps(
                 config = config,
                 duckDns = DuckDns(config.duckDnsDomain!!, config.duckDnsToken!!),
-                proxy = TlsProxy(port = config.httpsPort, backendPort = config.serverPort),
+                proxy = proxy,
                 dir = dir,
             ).also { it.start() }
         }

@@ -99,8 +99,17 @@ data class AppConfig(
     val tlsDir: String? = null,
     /** ACME directory; Let's Encrypt production unless overridden (staging / a test CA). */
     val acmeDirectoryUrl: String = DEFAULT_ACME_DIRECTORY_URL,
+    /**
+     * HTTPS with no internet at all: the server makes its own certificate authority (installed once on each
+     * device from `/https-setup`), signs a certificate for [localHostName]`.local` and its current LAN addresses,
+     * and announces that name on the network over mDNS. Used when no DuckDNS name is configured.
+     */
+    val localHttpsEnabled: Boolean = false,
+    /** The mDNS name without `.local`. */
+    val localHostName: String = DEFAULT_LOCAL_HOSTNAME,
 ) {
-    val httpsEnabled: Boolean get() = !duckDnsDomain.isNullOrBlank() && !duckDnsToken.isNullOrBlank()
+    val duckDnsHttpsEnabled: Boolean get() = !duckDnsDomain.isNullOrBlank() && !duckDnsToken.isNullOrBlank()
+    val httpsEnabled: Boolean get() = duckDnsHttpsEnabled || localHttpsEnabled
 
     val isProduction: Boolean get() = environment != "development"
 
@@ -167,6 +176,9 @@ data class AppConfig(
                 duckDnsToken = env("DUCKDNS_TOKEN")?.trim()?.takeIf { it.isNotBlank() },
                 tlsDir = env("TLS_DIR")?.takeIf { it.isNotBlank() },
                 acmeDirectoryUrl = env("ACME_DIRECTORY_URL")?.takeIf { it.isNotBlank() } ?: DEFAULT_ACME_DIRECTORY_URL,
+                localHttpsEnabled = env("LOCAL_HTTPS")?.toBooleanStrictOrNull() ?: false,
+                localHostName = env("LOCAL_HOSTNAME")?.trim()?.lowercase()?.removeSuffix(".local")
+                    ?.takeIf { it.matches(Regex("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")) } ?: DEFAULT_LOCAL_HOSTNAME,
             )
         }
 
@@ -189,6 +201,7 @@ data class AppConfig(
         // but rejected every scan). The upload route reads a file fully into memory, so keep this bounded.
         private const val DEFAULT_MAX_UPLOAD_BYTES = 67_108_864L // 64 MiB
         const val DEFAULT_HTTPS_PORT = 8443
+        const val DEFAULT_LOCAL_HOSTNAME = "azo-clinic"
         const val DEFAULT_ACME_DIRECTORY_URL = "https://acme-v02.api.letsencrypt.org/directory"
         private const val DEFAULT_AI_MODEL = "claude-opus-5"
 

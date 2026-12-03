@@ -81,7 +81,7 @@ internal fun der(tag: Int, vararg content: ByteArray): ByteArray {
     return byteArrayOf(tag.toByte()) + derLength(body.size) + body
 }
 
-private fun derOid(vararg arcs: Int): ByteArray {
+internal fun derOid(vararg arcs: Int): ByteArray {
     val out = ByteArrayOutputStream()
     out.write(40 * arcs[0] + arcs[1])
     for (arc in arcs.drop(2)) {
@@ -152,3 +152,78 @@ internal fun readEcKeyPair(pemText: String): KeyPair {
 
 internal fun writeEcKeyPair(keyPair: KeyPair): String =
     pem("PRIVATE KEY", keyPair.private.encoded) + pem("PUBLIC KEY", keyPair.public.encoded)
+
+// ---- X.509 (a clinic's own CA and the server certificate it signs) ----
+
+private fun derTime(instant: java.time.Instant): ByteArray {
+    val t = java.time.ZonedDateTime.ofInstant(instant, java.time.ZoneOffset.UTC)
+    // UTCTime until 2049, GeneralizedTime after (RFC 5280 4.1.2.5)
+    return if (t.year < 2050) {
+        der(0x17, java.time.format.DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'").format(t).toByteArray())
+    } else {
+        der(0x18, java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss'Z'").format(t).toByteArray())
+    }
+}
+
+private fun derName(commonName: String, organization: String?): ByteArray {
+    val seq = 0x30
+    val set = 0x31
+    val rdns = mutableListOf<ByteArray>()
+    if (organization != null) rdns += der(set, der(seq, derOid(2, 5, 4, 10), der(0x0c, organization.toByteArray())))
+    rdns += der(set, der(seq, derOid(2, 5, 4, 3), der(0x0c, commonName.toByteArray())))
+    return der(seq, *rdns.toTypedArray())
+}
+
+private fun extension(oid: ByteArray, critical: Boolean, value: ByteArray): ByteArray =
+    if (critical) der(0x30, oid, der(0x01, byteArrayOf(0xff.toByte())), der(0x04, value))
+    else der(0x30, oid, der(0x04, value))
+
+internal class CertificateSpec(
+    val subjectCn: String,
+    val issuerCn: String,
+    val organization: String?,
+    val subjectPublicKey: java.security.PublicKey,
+    val signingKey: PrivateKey,
+    val notBefore: java.time.Instant,
+    val notAfter: java.time.Instant,
+    val isCa: Boolean,
+    val dnsNames: List<String> = emptyList(),
+    val ipAddresses: List<String> = emptyList(),
+)
+
+/** A v3 certificate signed with ECDSA-SHA256, built by hand so no BouncyCastle is needed (Android has none). */
+internal fun buildCertificate(spec: CertificateSpec): X509Certificate {
+    val seq = 0x30
+    val serial = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }.also { it[0] = (it[0].toInt() and 0x7f).toByte() }
+    val sigAlg = der(seq, derOid(1, 2, 840, 10045, 4, 3, 2))
+    val skid = MessageDigest.getInstance("SHA-1").digest(spec.subjectPublicKey.encoded)
+    val extensions = mutableListOf<ByteArray>()
+    extensions += extension(derOid(2, 5, 29, 19), true, if (spec.isCa) der(seq, der(0x01, byteArrayOf(0xff.toByte())), der(0x02, byteArrayOf(0))) else der(seq))
+    // keyUsage: CA -> keyCertSign|cRLSign ; server -> digitalSignature
+    extensions += extension(derOid(2, 5, 29, 15), true, if (spec.isCa) der(0x03, byteArrayOf(1, 0x06)) else der(0x03, byteArrayOf(7, 0x80.toByte())))
+    extensions += extension(derOid(2, 5, 29, 14), false, der(0x04, skid))
+    if (!spec.isCa) {
+        extensions += extension(derOid(2, 5, 29, 37), false, der(seq, derOid(1, 3, 6, 1, 5, 5, 7, 3, 1)))
+        val names = spec.dnsNames.map { der(0x82, it.toByteArray()) } +
+            spec.ipAddresses.map { der(0x87, java.net.InetAddress.getByName(it).address) }
+        extensions += extension(derOid(2, 5, 29, 17), false, der(seq, *names.toTypedArray()))
+    }
+    val tbs = der(
+        seq,
+        der(0xa0, der(0x02, byteArrayOf(2))), // v3
+        der(0x02, serial),
+        sigAlg,
+        derName(spec.issuerCn, spec.organization),
+        der(seq, derTime(spec.notBefore), derTime(spec.notAfter)),
+        derName(spec.subjectCn, spec.organization),
+        spec.subjectPublicKey.encoded,
+        der(0xa3, der(seq, *extensions.toTypedArray())),
+    )
+    val signature = Signature.getInstance("SHA256withECDSA").run {
+        initSign(spec.signingKey)
+        update(tbs)
+        sign()
+    }
+    val certDer = der(seq, tbs, sigAlg, der(0x03, byteArrayOf(0) + signature))
+    return CertificateFactory.getInstance("X.509").generateCertificate(certDer.inputStream()) as X509Certificate
+}

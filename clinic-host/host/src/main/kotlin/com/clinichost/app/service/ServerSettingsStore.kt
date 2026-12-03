@@ -146,6 +146,19 @@ class ServerSettingsStore(context: Context) {
         set(value) = prefs.edit().putInt(KEY_HTTPS_PORT, value).apply()
 
     /**
+     * HTTPS with no internet at all (clinic-system's OfflineHttps): the server's own certificate authority,
+     * installed once on each device from `/https-setup`, and the name [localHostName]`.local`. On by default;
+     * the DuckDNS mode above takes over when its name and token are set.
+     */
+    var localHttpsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LOCAL_HTTPS, true)
+        set(value) = prefs.edit().putBoolean(KEY_LOCAL_HTTPS, value).apply()
+
+    var localHostName: String
+        get() = prefs.getString(KEY_LOCAL_HOSTNAME, null) ?: "azo-clinic"
+        set(value) = prefs.edit().putString(KEY_LOCAL_HOSTNAME, value.trim().lowercase().removeSuffix(".local").takeIf { it.isNotEmpty() }).apply()
+
+    /**
      * Outgoing tunnel to the cloud server that exposes the clinic API on the internet (see [PublicTunnel]).
      * Nothing is stored until a tunnel setup is imported ([TunnelImport]); the private key lives in this same
      * Keystore-encrypted store as the JWT secret. Switched on by default once imported.
@@ -205,6 +218,8 @@ class ServerSettingsStore(context: Context) {
         private const val KEY_DUCKDNS_DOMAIN = "duckdns_domain"
         private const val KEY_DUCKDNS_TOKEN = "duckdns_token"
         private const val KEY_HTTPS_PORT = "https_port"
+        private const val KEY_LOCAL_HTTPS = "local_https"
+        private const val KEY_LOCAL_HOSTNAME = "local_hostname"
         private const val KEY_SIMPLE_MODE = "simple_mode"
         private const val KEY_JWT_SECRET = "jwt_secret"
         private const val KEY_ADMIN_PASSWORD = "admin_password"
