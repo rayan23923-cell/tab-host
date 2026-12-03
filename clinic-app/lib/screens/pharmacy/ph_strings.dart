@@ -50,6 +50,11 @@ const Map<String, List<String>> _strings = {
   'unit_price': ['سعر الوحدة', 'Unit price'],
   'pack_price': ['سعر العلبة', 'Pack price'],
   'no_drugs': ['لا توجد أدوية مطابقة', 'No matching drugs'],
+  'pick_from_stock': ['اختيار من المخزون', 'Pick from stock'],
+  'pick_from_stock_hint': ['{n} صنف متوفر. اضغط على الصنف لإضافته للفاتورة', '{n} items in stock. Tap one to add it to the invoice'],
+  'sb_box': ['الصندوق', 'Box'],
+  'sb_close': ['إغلاق', 'Close'],
+  'sb_done': ['تم', 'Done'],
   // drug detail
   'batches': ['الدفعات', 'Batches'],
   'movements': ['حركة المخزون', 'Stock movements'],

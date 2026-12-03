@@ -14,6 +14,7 @@ import 'drug_picker.dart';
 import 'adhoc_item_sheet.dart';
 import 'pharmacy_scanner.dart';
 import 'ph_strings.dart';
+import 'stock_browser_sheet.dart';
 import 'pos_checkout.dart';
 import 'price_check_screen.dart';
 import 'returns_screen.dart';
@@ -538,6 +539,12 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
           ),
           const SizedBox(width: 8),
           IconButton.filledTonal(
+            tooltip: ph(context, 'pick_from_stock'),
+            icon: const Icon(Icons.inventory_2),
+            onPressed: canSell ? () => showStockBrowser(context, onAdd: (d) => _addOne(pharmacy, d)) : null,
+          ),
+          const SizedBox(width: 6),
+          IconButton.filledTonal(
             tooltip: ph(context, 'price_check'),
             icon: const Icon(Icons.price_check),
             onPressed: () => Navigator.push(
@@ -639,6 +646,13 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
             const SizedBox(height: 4),
             Text(ph(context, 'cart_empty_hint'), textAlign: TextAlign.center, style: TextStyle(color: Colors.grey.shade600)),
             const SizedBox(height: 20),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: Colors.teal, minimumSize: const Size(220, 48)),
+              icon: const Icon(Icons.inventory_2),
+              label: Text(ph(context, 'pick_from_stock')),
+              onPressed: canSell ? () => showStockBrowser(context, onAdd: (d) => _addOne(pharmacy, d)) : null,
+            ),
+            const SizedBox(height: 12),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(foregroundColor: Colors.deepPurple, side: BorderSide(color: Colors.deepPurple.shade200)),
               icon: const Icon(Icons.add_shopping_cart),
