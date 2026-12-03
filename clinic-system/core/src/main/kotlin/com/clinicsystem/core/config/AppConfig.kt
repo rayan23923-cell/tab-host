@@ -84,7 +84,33 @@ data class AppConfig(
      * without rebuilding the server.
      */
     val webUiPath: String? = null,
+    /**
+     * HTTPS inside the clinic under a fixed name, see `:api`'s `https/LocalHttps.kt`. Off unless both
+     * [duckDnsDomain] and [duckDnsToken] are set: then the server keeps `<domain>.duckdns.org` pointed at its
+     * own LAN address, gets a Let's Encrypt certificate for it through a DNS-01 challenge (DuckDNS TXT record),
+     * renews it, and serves HTTPS on [httpsPort] in front of the plain HTTP port.
+     */
+    val httpsPort: Int = DEFAULT_HTTPS_PORT,
+    /** The DuckDNS sub-domain alone (`azoclinic-local`), or the full name; `.duckdns.org` is assumed. */
+    val duckDnsDomain: String? = null,
+    /** The DuckDNS account token. Never logged, never returned by an endpoint. */
+    val duckDnsToken: String? = null,
+    /** Where the ACME account key, the certificate and its key are kept. Defaults next to the database. */
+    val tlsDir: String? = null,
+    /** ACME directory; Let's Encrypt production unless overridden (staging / a test CA). */
+    val acmeDirectoryUrl: String = DEFAULT_ACME_DIRECTORY_URL,
+    /**
+     * HTTPS with no internet at all: the server makes its own certificate authority (installed once on each
+     * device from `/https-setup`), signs a certificate for [localHostName]`.local` and its current LAN addresses,
+     * and announces that name on the network over mDNS. Used when no DuckDNS name is configured.
+     */
+    val localHttpsEnabled: Boolean = false,
+    /** The mDNS name without `.local`. */
+    val localHostName: String = DEFAULT_LOCAL_HOSTNAME,
 ) {
+    val duckDnsHttpsEnabled: Boolean get() = !duckDnsDomain.isNullOrBlank() && !duckDnsToken.isNullOrBlank()
+    val httpsEnabled: Boolean get() = duckDnsHttpsEnabled || localHttpsEnabled
+
     val isProduction: Boolean get() = environment != "development"
 
     companion object {
@@ -143,6 +169,16 @@ data class AppConfig(
                 aiModel = env("AI_MODEL") ?: DEFAULT_AI_MODEL,
                 aiMockMode = env("AI_MOCK_MODE")?.toBooleanStrictOrNull() ?: false,
                 webUiPath = env("WEB_UI_PATH")?.takeIf { it.isNotBlank() },
+                httpsPort = env("HTTPS_PORT")?.toIntOrNull()?.also {
+                    require(it in 1..65535) { "HTTPS_PORT must be between 1 and 65535, was $it" }
+                } ?: DEFAULT_HTTPS_PORT,
+                duckDnsDomain = env("DUCKDNS_DOMAIN")?.trim()?.takeIf { it.isNotBlank() },
+                duckDnsToken = env("DUCKDNS_TOKEN")?.trim()?.takeIf { it.isNotBlank() },
+                tlsDir = env("TLS_DIR")?.takeIf { it.isNotBlank() },
+                acmeDirectoryUrl = env("ACME_DIRECTORY_URL")?.takeIf { it.isNotBlank() } ?: DEFAULT_ACME_DIRECTORY_URL,
+                localHttpsEnabled = env("LOCAL_HTTPS")?.toBooleanStrictOrNull() ?: false,
+                localHostName = env("LOCAL_HOSTNAME")?.trim()?.lowercase()?.removeSuffix(".local")
+                    ?.takeIf { it.matches(Regex("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")) } ?: DEFAULT_LOCAL_HOSTNAME,
             )
         }
 
@@ -164,6 +200,9 @@ data class AppConfig(
         // 64 MiB: an intraoral-scanner STL is typically 20-80 MB (the old 15 MiB fit photos and radiographs
         // but rejected every scan). The upload route reads a file fully into memory, so keep this bounded.
         private const val DEFAULT_MAX_UPLOAD_BYTES = 67_108_864L // 64 MiB
+        const val DEFAULT_HTTPS_PORT = 8443
+        const val DEFAULT_LOCAL_HOSTNAME = "azo-clinic"
+        const val DEFAULT_ACME_DIRECTORY_URL = "https://acme-v02.api.letsencrypt.org/directory"
         private const val DEFAULT_AI_MODEL = "claude-opus-5"
 
         // Placeholders only: every non-development deployment (ENVIRONMENT != "development")

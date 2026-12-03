@@ -42,6 +42,10 @@ dependencies {
     // WebSocket the client keeps open while the app is running is the local equivalent.
     implementation("io.ktor:ktor-server-websockets:$ktorVersion")
 
+    // Announces the server's `<name>.local` on the clinic network for offline HTTPS (https/OfflineHttps.kt).
+    // Pure Java, so it also runs inside the Android server app.
+    implementation("org.jmdns:jmdns:3.6.1")
+
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
 

@@ -39,8 +39,11 @@ import com.clinicsystem.api.routes.pharmacyAccountRoutes
 import com.clinicsystem.api.routes.queueRoutes
 import com.clinicsystem.api.routes.queueWindowRoutes
 import com.clinicsystem.api.routes.xrayRoutes
+import com.clinicsystem.api.routes.httpsSetupRoutes
 import com.clinicsystem.api.routes.resolveWebUiSource
 import com.clinicsystem.api.routes.webUiRoutes
+import com.clinicsystem.api.https.HttpsService
+import com.clinicsystem.api.https.LocalHttps
 import com.clinicsystem.core.config.AppConfig
 import com.clinicsystem.core.sms.NoOpSmsSender
 import com.clinicsystem.core.sms.SmsSender
@@ -164,8 +167,10 @@ private val REFRESH_TOKEN_CLEANUP_INTERVAL: Duration = Duration.ofHours(24)
 class ServerHandle internal constructor(
     private val engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>,
     private val dataSource: DataSource,
+    private val localHttps: HttpsService? = null,
 ) {
     fun stop() {
+        localHttps?.stop()
         engine.stop(1000, 2000)
         // A clean connection close lets SQLite checkpoint the -wal file back into the main
         // database file instead of leaving that for next boot.
@@ -223,7 +228,11 @@ fun startServer(config: AppConfig, smsSender: SmsSender = NoOpSmsSender): Server
     }
     engine.start(wait = false)
     logger.info("SERVER_STARTED")
-    return ServerHandle(engine, dataSource)
+    // HTTPS (DuckDNS + Let's Encrypt, or the offline local CA), when configured; never allowed to stop the plain server from running.
+    val localHttps = runCatching { LocalHttps.startIfConfigured(config) }
+        .onFailure { logger.warn("HTTPS could not start: {}", it.message) }
+        .getOrNull()
+    return ServerHandle(engine, dataSource, localHttps)
 }
 
 /** Fails fast rather than serving traffic with defaults nobody meant to keep. */
@@ -360,6 +369,8 @@ fun Application.module(
         aiRoutes(aiService, clinicUsers, jwtService, patientService)
         smsRoutes(smsSender, clinicUsers, jwtService)
         realtimeRoutes(clinicUsers, jwtService)
+        // One-time device setup for the offline HTTPS mode (404 when it is off).
+        httpsSetupRoutes()
         // Last and lowest-priority: the browser version of the app at "/", when one is available.
         resolveWebUiSource(config.webUiPath)?.let { webUiRoutes(it) }
     }

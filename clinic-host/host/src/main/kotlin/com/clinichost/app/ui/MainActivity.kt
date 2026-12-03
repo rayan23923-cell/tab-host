@@ -39,6 +39,8 @@ import com.clinichost.app.service.DeviceStatus.usedGbText
 import com.clinichost.app.service.HotspotManager
 import com.clinichost.app.service.HotspotState
 import com.clinichost.app.service.PublicTunnelHost
+import com.clinicsystem.api.https.LocalHttps
+import com.clinicsystem.api.https.LocalHttpsStatus
 import com.clinichost.app.service.ServerSettingsStore
 import com.clinichost.app.service.TunnelStatus
 import com.clinichost.app.service.ServerStatus
@@ -285,6 +287,18 @@ private fun AdvancedDashboard(
 
         HorizontalDivider()
 
+        Text("Fixed name and HTTPS (inside the clinic)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "Opens the system at https://azo-clinic.local:8443 with no internet at all, also over this tablet's " +
+                "own hotspot. The server makes its own certificate and follows a new IP by itself; each device " +
+                "trusts it once from http://<this tablet>:8080/https-setup. Optionally, a DuckDNS name gives a " +
+                "public certificate instead (needs internet now and then).",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        LocalHttpsSection(settings = settings)
+
+        HorizontalDivider()
+
         Text("SMS reminders", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         if (smsAvailable) {
             Text(
@@ -528,6 +542,108 @@ private fun AdminAccountSection(settings: ServerSettingsStore, serverPort: Int?)
  * start since [ClinicHostForegroundService] resolves [com.clinicsystem.core.config.AppConfig]
  * once at `onStartCommand`.
  */
+@Composable
+private fun LocalHttpsSection(settings: ServerSettingsStore) {
+    var offline by remember { mutableStateOf(settings.localHttpsEnabled) }
+    var hostName by remember { mutableStateOf(settings.localHostName) }
+    var domain by remember { mutableStateOf(settings.duckDnsDomain ?: "") }
+    var token by remember { mutableStateOf(settings.duckDnsToken ?: "") }
+    var port by remember { mutableStateOf(settings.httpsPort.toString()) }
+    var showToken by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
+    val status by LocalHttps.status.collectAsState()
+    val serverStatus by ClinicHostForegroundService.statusFlow.collectAsState()
+    val plainPort = settings.port
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("HTTPS without internet")
+                Text("Own certificate + name.local, works on this tablet's hotspot", style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = offline, onCheckedChange = { offline = it; saved = false })
+        }
+        OutlinedTextField(
+            value = hostName,
+            onValueChange = { v -> hostName = v.lowercase().filter { it.isLetterOrDigit() || it == '-' }.take(63); saved = false },
+            label = { Text("Name on the network (name.local)") },
+            singleLine = true,
+            enabled = offline,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = port,
+            onValueChange = { port = it.filter(Char::isDigit).take(5); saved = false },
+            label = { Text("HTTPS port") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text("Optional: DuckDNS (public certificate, needs internet sometimes)", style = MaterialTheme.typography.labelLarge)
+        OutlinedTextField(
+            value = domain,
+            onValueChange = { domain = it; saved = false },
+            label = { Text("DuckDNS name (e.g. azoclinic-local)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = token,
+            onValueChange = { token = it; saved = false },
+            label = { Text("DuckDNS token") },
+            singleLine = true,
+            visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        TextButton(onClick = { showToken = !showToken }) { Text(if (showToken) "Hide token" else "Show token") }
+        Button(
+            onClick = {
+                settings.localHttpsEnabled = offline
+                hostName.trim('-').takeIf { it.isNotEmpty() }?.let { settings.localHostName = it }
+                settings.duckDnsDomain = domain
+                settings.duckDnsToken = token
+                port.toIntOrNull()?.takeIf { it in 1024..65535 }?.let { settings.httpsPort = it }
+                saved = true
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Save") }
+        if (saved) {
+            Text(
+                "Saved. Restart the server (Stop then Start above) to apply.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        when (val st = status) {
+            LocalHttpsStatus.Off -> Text("Off.", style = MaterialTheme.typography.bodySmall)
+            is LocalHttpsStatus.Working -> Text(st.step + "…", style = MaterialTheme.typography.bodySmall)
+            is LocalHttpsStatus.Ready -> {
+                Text("Ready: ${st.url}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                st.addressUrl?.let { Text("By number: $it", fontWeight = FontWeight.Bold) }
+                if (st.needsCaInstall) {
+                    val lan = (serverStatus as? ServerStatus.Running)?.lanAddresses.orEmpty()
+                    val setupHosts = (listOfNotNull(st.address) + lan).distinct()
+                    Text(
+                        "First time on a device: open " +
+                            setupHosts.joinToString(" or ") { "http://$it:$plainPort/https-setup" } +
+                            " and install the clinic certificate (once per device).",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Text(
+                    "Current address ${st.address ?: "?"} · certificate valid until ${st.expires.toString().substringBefore('T')}" +
+                        if (st.needsCaInstall) " (renewed automatically)" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            is LocalHttpsStatus.Problem -> Text(
+                "Problem: ${st.message}" + (st.retryAt?.let { " · retrying at ${it.toString().substringAfter('T').take(5)} UTC" } ?: ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
 @Composable
 private fun AiAssistantSection(settings: ServerSettingsStore) {
     var enabled by remember { mutableStateOf(settings.aiEnabled) }
