@@ -317,6 +317,7 @@ const Map<String, List<String>> _strings = {
   'box_hint': ['مثال: رف أ، ثلاجة 1', 'e.g. Shelf A, Fridge 1'],
   'already_exists': ['موجود مسبقاً', 'Already exists'],
   'saved': ['تم الحفظ', 'Saved'],
+  'drug_saved_no_stock': ['تم حفظ الدواء. كميته صفر، فاستلم منه من شاشة الاستلام حتى يظهر في البيع.', "Drug saved. It has no stock yet: receive some on the Receiving screen to sell it."],
   'delete_q': ['حذف "{name}"؟', 'Delete "{name}"?'],
   'delete_used_q': ['"{name}" مستخدم في {n} دواء. حذفه لا يحذف الأدوية. متابعة؟', '"{name}" is used by {n} drugs. Deleting it keeps the drugs. Continue?'],
   'add_supplier': ['إضافة مورد', 'Add supplier'],

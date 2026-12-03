@@ -241,6 +241,24 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
     super.dispose();
   }
 
+  /// Adds a drug and shows it. A new drug has no stock yet, so the default "in stock" view would
+  /// hide it, which looked as if nothing was saved: switch to "all" and search for it.
+  Future<void> _addDrug({String? barcode}) async {
+    final created = await showDrugForm(context, barcode: barcode);
+    if (created == null || !mounted) return;
+    setState(() {
+      if (!_matchesFilter(created)) _filter = _InvFilter.all;
+      _drugCategory = null;
+      _formCategory = null;
+      _search.text = created.name;
+      _q = created.name;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      backgroundColor: Colors.green.shade700,
+      content: Text(ph(context, created.quantity > 0 ? 'saved' : 'drug_saved_no_stock')),
+    ));
+  }
+
   bool _matchesFilter(PharmacyDrug d) {
     final days = d.expirationDate?.difference(DateTime.now()).inDays;
     return switch (_filter) {
@@ -289,7 +307,7 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
               heroTag: 'inv_add',
               icon: const Icon(Icons.add),
               label: Text(ph(context, 'create_new_drug')),
-              onPressed: () => showDrugForm(context),
+              onPressed: () => _addDrug(),
             )
           : null,
       body: Column(children: [
@@ -322,7 +340,7 @@ class _InventoryTabState extends State<InventoryTab> with AutomaticKeepAliveClie
                             } else {
                               ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                                 content: Text(ph(context, 'unknown_barcode', args: {'code': scan.code})),
-                                action: canEdit ? SnackBarAction(label: ph(context, 'create_new_drug'), onPressed: () => showDrugForm(context, barcode: scan.code)) : null,
+                                action: canEdit ? SnackBarAction(label: ph(context, 'create_new_drug'), onPressed: () => _addDrug(barcode: scan.code)) : null,
                               ));
                             }
                           },
