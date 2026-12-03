@@ -42,46 +42,81 @@ final List<MenuSection> menuSections = [
 
 /// Which home-screen sections each user chose to see, saved on this device per user. Hiding a
 /// section only shortens the home screen: the permission itself is unchanged.
+///
+/// Saved under the user's email (or username), not their id: the id of the same account changes
+/// when it is reconciled with the server or the cloud login, which used to lose the choice and ask
+/// again after an update. Older choices saved under an id are still read and moved over.
 class MenuPrefsProvider extends ChangeNotifier {
-  static String _key(String userId) => 'menu_sections_v1_$userId';
+  static String _legacyKey(String userId) => 'menu_sections_v1_$userId';
+  static String _key(String account) => 'menu_sections_v2_$account';
 
-  String? _userId;
+  String? _account;
   Set<String>? _visible; // null = not chosen yet (everything shows)
   bool _loaded = false;
+  final Set<String> _wizardShownFor = {};
 
   bool get loaded => _loaded;
 
   /// The user hasn't picked their sections yet: the setup wizard should show.
-  bool get needsSetup => _loaded && _userId != null && _visible == null;
+  bool get needsSetup => _loaded && _account != null && _visible == null && !_wizardShownFor.contains(_account);
+
+  /// Called by the screen that opens the wizard; true only once per account for the whole app run,
+  /// so a rebuilt home screen never stacks a second copy of it.
+  bool claimWizard() {
+    final account = _account;
+    if (!needsSetup || account == null) return false;
+    _wizardShownFor.add(account);
+    return true;
+  }
 
   bool isVisible(String section) => _visible == null || _visible!.contains(section);
 
   Set<String> get visible => _visible ?? menuSections.map((s) => s.key).toSet();
 
-  Future<void> loadFor(String? userId) async {
-    if (userId == _userId && _loaded) return;
-    _userId = userId;
+  static String? accountOf(ClinicUser? user) {
+    if (user == null) return null;
+    final email = user.email.trim().toLowerCase();
+    if (email.isNotEmpty) return email;
+    final name = user.username.trim().toLowerCase();
+    if (name.isNotEmpty) return name;
+    return user.id.isEmpty ? null : 'id:${user.id}';
+  }
+
+  Future<void> loadFor(ClinicUser? user) async {
+    final account = accountOf(user);
+    final userId = user?.id;
+    if (account == _account) {
+      // Same person, new id (server/cloud reconciliation): keep the choice as it is.
+      if (_loaded) return;
+    }
+    _account = account;
     _loaded = false;
     _visible = null;
-    if (userId != null) {
+    if (account != null) {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_key(userId));
+      if (_account != account) return; // a newer call took over
+      var raw = prefs.getString(_key(account));
+      if (raw == null && userId != null) {
+        raw = prefs.getString(_legacyKey(userId));
+        if (raw != null) await prefs.setString(_key(account), raw);
+      }
       if (raw != null) {
         try {
           _visible = (jsonDecode(raw) as List).cast<String>().toSet();
         } catch (_) {}
       }
     }
+    if (_account != account) return;
     _loaded = true;
     notifyListeners();
   }
 
   Future<void> save(Set<String> visible) async {
-    final id = _userId;
-    if (id == null) return;
+    final account = _account;
+    if (account == null) return;
     _visible = {...visible};
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_key(id), jsonEncode(_visible!.toList()));
+    await prefs.setString(_key(account), jsonEncode(_visible!.toList()));
     notifyListeners();
   }
 }

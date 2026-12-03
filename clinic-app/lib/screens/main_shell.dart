@@ -39,12 +39,10 @@ class _MainShellState extends State<MainShell> {
     _settingsMenuKey.currentState?.openMenu();
   }
 
-  bool _menuWizardShown = false;
-
-  /// First login: ask which home-screen sections to show (once per user on this device).
+  /// First login: ask which home-screen sections to show (once per user on this device). The
+  /// "already shown" flag lives in the provider, so a rebuilt shell can't open it a second time.
   void _maybeShowMenuWizard(MenuPrefsProvider menu) {
-    if (!menu.needsSetup || _menuWizardShown) return;
-    _menuWizardShown = true;
+    if (!menu.claimWizard()) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MenuSetupScreen(firstRun: true)));

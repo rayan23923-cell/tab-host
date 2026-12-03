@@ -312,7 +312,7 @@ void main() {
           ChangeNotifierProvider(create: (_) => ClinicManagementProvider()),
           ChangeNotifierProxyProvider<PermissionProvider, MenuPrefsProvider>(
             create: (_) => MenuPrefsProvider(),
-            update: (_, permissions, menu) => menu!..loadFor(permissions.currentUser?.id),
+            update: (_, permissions, menu) => menu!..loadFor(permissions.currentUser),
           ),
           ChangeNotifierProvider(create: (_) => UpdateProvider()),
           ChangeNotifierProvider(create: (_) => UpdateAdminProvider()),
