@@ -240,6 +240,8 @@ private fun AdvancedDashboard(
 
         StatusCard(status)
 
+        ServerLinksCard(status = status, settings = settings, arabic = false)
+
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(
                 onClick = { ClinicHostForegroundService.start(context) },
@@ -486,7 +488,7 @@ private fun AdminAccountSection(settings: ServerSettingsStore, serverPort: Int?)
         ) { Text("Rename account") }
 
         if (showPassword) {
-            Text("Current password: ${settings.adminPassword}", fontWeight = FontWeight.Bold)
+            CopyableValue(settings.adminPassword, label = "Current password")
         }
         TextButton(onClick = { showPassword = !showPassword }) {
             Text(if (showPassword) "Hide current password" else "Show current password")
@@ -617,17 +619,15 @@ private fun LocalHttpsSection(settings: ServerSettingsStore) {
             LocalHttpsStatus.Off -> Text("Off.", style = MaterialTheme.typography.bodySmall)
             is LocalHttpsStatus.Working -> Text(st.step + "…", style = MaterialTheme.typography.bodySmall)
             is LocalHttpsStatus.Ready -> {
-                Text("Ready: ${st.url}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                st.addressUrl?.let { Text("By number: $it", fontWeight = FontWeight.Bold) }
+                Text("Ready", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                CopyableValue(st.name, label = "Fixed name (DNS)")
+                CopyableValue(st.url, label = "By name")
+                st.addressUrl?.let { CopyableValue(it, label = "By number") }
                 if (st.needsCaInstall) {
                     val lan = (serverStatus as? ServerStatus.Running)?.lanAddresses.orEmpty()
                     val setupHosts = (listOfNotNull(st.address) + lan).distinct()
-                    Text(
-                        "First time on a device: open " +
-                            setupHosts.joinToString(" or ") { "http://$it:$plainPort/https-setup" } +
-                            " and install the clinic certificate (once per device).",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    Text("First time on a device, open this and install the clinic certificate (once per device):", style = MaterialTheme.typography.bodySmall)
+                    setupHosts.forEach { CopyableValue("http://$it:$plainPort/https-setup") }
                 }
                 Text(
                     "Current address ${st.address ?: "?"} · certificate valid until ${st.expires.toString().substringBefore('T')}" +
@@ -831,6 +831,8 @@ private fun SimpleDashboard(
                 }
             }
         }
+
+        ServerLinksCard(status = status, settings = settings, arabic = true)
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             SimpleMetricCard(
@@ -1061,8 +1063,8 @@ private fun HotspotSection(hotspotStatus: HotspotState, onStart: () -> Unit, onS
         when (hotspotStatus) {
             is HotspotState.Starting -> Text("Starting…", style = MaterialTheme.typography.bodyMedium)
             is HotspotState.On -> {
-                Text("Network: ${hotspotStatus.ssid}", fontWeight = FontWeight.Bold)
-                Text("Password: ${hotspotStatus.password}", fontWeight = FontWeight.Bold)
+                CopyableValue(hotspotStatus.ssid, label = "Network")
+                CopyableValue(hotspotStatus.password, label = "Password")
                 Text(
                     "Scan with any camera to join this Wi-Fi network directly:",
                     style = MaterialTheme.typography.bodySmall,
@@ -1138,7 +1140,7 @@ private fun RemoteAccessSection(settings: ServerSettingsStore) {
                         "manually\" and type:",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Text("http://$address:${settings.port}", fontWeight = FontWeight.Bold)
+                CopyableValue("http://$address:${settings.port}")
             }
         }
 
@@ -1238,7 +1240,7 @@ private fun PublicAccessSection(settings: ServerSettingsStore) {
                     Text("✓ Connected", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     settings.tunnelPublicUrl?.let {
                         Text("On the internet, type this address in clinic-app:", style = MaterialTheme.typography.bodySmall)
-                        Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        CopyableValue(it, style = MaterialTheme.typography.titleMedium)
                     }
                 }
                 is TunnelStatus.Waiting -> {
@@ -1446,10 +1448,6 @@ private fun StatusCard(status: ServerStatus) {
                         Text("Connect to Wi-Fi to make this reachable from other devices.")
                     } else {
                         val primaryUrl = "http://${status.lanAddresses.first()}:${status.port}"
-                        status.lanAddresses.forEach { address ->
-                            Text("http://$address:${status.port}", fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             "Scan in the clinic-app settings screen to connect instantly:",
                             style = MaterialTheme.typography.bodySmall,
