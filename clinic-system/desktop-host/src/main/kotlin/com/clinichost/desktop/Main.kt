@@ -47,8 +47,13 @@ private val logger by lazy { LoggerFactory.getLogger("ClinicHostDesktop") }
  * nothing to patch for this platform.
  */
 fun main() {
-    val baseDir = File(System.getProperty("user.home"), ".clinic-host")
+    // CLINIC_HOST_HOME / CLINIC_HOST_MANAGED are set by the Windows control panel
+    // (clinic-host-windows/panel), which owns the window, tray icon, start-with-Windows and
+    // backups itself and runs this process with no UI of its own. See [ManagedMode].
+    val baseDir = System.getenv("CLINIC_HOST_HOME")?.takeIf { it.isNotBlank() }?.let(::File)
+        ?: File(System.getProperty("user.home"), ".clinic-host")
     baseDir.mkdirs()
+    val managed = System.getenv("CLINIC_HOST_MANAGED") == "1"
 
     // Captured before DesktopSettingsStore/AppConfig.load ever touch config.properties (loading
     // AppConfig immediately generates and persists jwtSecret/adminPassword into it) — this is the
@@ -64,7 +69,9 @@ fun main() {
     val settings = DesktopSettingsStore(baseDir)
 
     val config = AppConfig.load { key ->
-        when (key) {
+        // In managed mode the panel passes its own settings (ports, HTTPS, host name) as
+        // environment variables; they win over this store's values.
+        (if (managed) System.getenv(key)?.takeIf { it.isNotBlank() } else null) ?: when (key) {
             "SERVER_PORT" -> settings.port.toString()
             "DATABASE_PATH" -> File(baseDir, "clinicsystem.db").absolutePath
             "UPLOADS_PATH" -> File(baseDir, "uploads").absolutePath
@@ -80,6 +87,7 @@ fun main() {
             "AI_ENABLED" -> settings.aiEnabled.toString()
             "ANTHROPIC_API_KEY" -> settings.anthropicApiKey
             "AI_MOCK_MODE" -> settings.aiMockMode.toString()
+            "TLS_DIR" -> File(baseDir, "tls").absolutePath
             else -> null
         }
     }
@@ -101,7 +109,19 @@ fun main() {
     }
 
     DiscoveryResponder.start(config.serverPort)
-    NetworkUtils.currentLanAddresses().firstOrNull()?.let { MdnsAdvertiser.start(it, config.serverPort) }
+    // With local HTTPS on, the server itself already answers its own `.local` name
+    // (azo-clinic.local, see OfflineHttps), so a second responder is not started.
+    if (!config.localHttpsEnabled) {
+        NetworkUtils.currentLanAddresses().firstOrNull()?.let { MdnsAdvertiser.start(it, config.serverPort) }
+    }
+
+    if (managed) {
+        ManagedMode.run(baseDir, File(baseDir, "clinicsystem.db"), handle) {
+            MdnsAdvertiser.stop()
+            DiscoveryResponder.stop()
+        }
+        return
+    }
 
     // Applied on every launch, not just the first: a fresh install has no config.properties yet,
     // so DesktopSettingsStore.autoStartOnBoot's default of true takes effect right here, with no

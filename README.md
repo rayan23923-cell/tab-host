@@ -20,6 +20,8 @@
   مكتبة `clinic-host/host` المدمجة أيضًا داخل APK الخاص بـ `clinic-app`، فتثبيت تطبيق العيادة
   وحده يعطي أيقونتين: التطبيق نفسه وأيقونة «Clinic Host» للسيرفر (ولا يزال ممكنًا بناء
   `clinic-host` كتطبيق مستقل).
+- **[`clinic-host-windows/`](clinic-host-windows/README.md)** — نفس السيرفر لحاسوب ويندوز: لوحة تشغيل
+  بالعربي (`AzoClinicHost.exe`) مع Java مدمجة، مثبّت `setup.exe` ونسخة محمولة `zip` تُبنى في GitHub Actions.
 
 - **[`anesok-cam/`](anesok-cam/README.md)** — عميل Flutter لكاميرا الأسنان اللاسلكية ANESOK-401 (بث حي، التقاط،
   إضاءة، زر الكاميرا الفعلي) مع توثيق البروتوكول الذي فُكّ من الجهاز نفسه. نسخة من طبقة البروتوكول مدمجة في
