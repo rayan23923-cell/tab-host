@@ -94,8 +94,12 @@ class MainActivity : ComponentActivity() {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        val locationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) HotspotManager.start(this, settings.hotspotSsid, settings.hotspotPassword)
+        val hotspotPermissions = buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        }.toTypedArray()
+        val locationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            if (results.values.all { it }) HotspotManager.start(this, settings.hotspotSsid, settings.hotspotPassword)
         }
 
         val smsPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -115,12 +119,14 @@ class MainActivity : ComponentActivity() {
                         settings = settings,
                         onRequestBatteryExemption = ::requestBatteryOptimizationExemption,
                         onStartHotspot = {
-                            if (androidx.core.content.ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                                android.content.pm.PackageManager.PERMISSION_GRANTED
+                            if (hotspotPermissions.all {
+                                    androidx.core.content.ContextCompat.checkSelfPermission(this, it) ==
+                                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                                }
                             ) {
                                 HotspotManager.start(this, settings.hotspotSsid, settings.hotspotPassword)
                             } else {
-                                locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                locationPermissionLauncher.launch(hotspotPermissions)
                             }
                         },
                         onStopHotspot = HotspotManager::stop,
@@ -1068,7 +1074,7 @@ private fun HotspotCredentialsSection(settings: ServerSettingsStore, enabled: Bo
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "Optional — leave blank to let Android generate a name/password automatically.",
+            "Optional — leave blank to let Android generate a name/password automatically. Some phones don't let apps choose them; then Android's own name/password are used and shown below.",
             style = MaterialTheme.typography.bodySmall,
         )
         OutlinedTextField(
@@ -1116,6 +1122,9 @@ private fun HotspotSection(hotspotStatus: HotspotState, onStart: () -> Unit, onS
             is HotspotState.On -> {
                 CopyableValue(hotspotStatus.ssid, label = "Network")
                 CopyableValue(hotspotStatus.password, label = "Password")
+                hotspotStatus.note?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                }
                 Text(
                     "Scan with any camera to join this Wi-Fi network directly:",
                     style = MaterialTheme.typography.bodySmall,
