@@ -1149,6 +1149,10 @@ class PharmacyProvider with ChangeNotifier {
 
   static bool _isOffline(Object e) => e is! ClinicSystemApiException || e.statusCode == null || e.statusCode! >= 500;
 
+  /// The server couldn't be reached at all (as opposed to answering with an error).
+  static bool _unreachable(Object e) =>
+      ConnectionMonitor.isUnreachable(e) || (e is ClinicSystemApiException && e.statusCode == null);
+
   Future<void> _ensureOutboxLoaded() async {
     if (_outboxLoaded) return;
     final prefs = await SharedPreferences.getInstance();
@@ -1170,20 +1174,31 @@ class PharmacyProvider with ChangeNotifier {
 
   /// Sends queued offline operations. Safe to call often: each operation carries its own id,
   /// so the server ignores one it has already applied.
-  Future<void> flushOutbox() async {
+  ///
+  /// Returns null when everything was sent, or why it stopped (also kept in [lastSyncError]).
+  Future<String?> flushOutbox() async {
     await _ensureOutboxLoaded();
-    if (_flushing || _outbox.isEmpty || !_canUseServer) return;
+    if (_flushing || _outbox.isEmpty) return null;
+    // Sign in again by itself if the session was dropped; only a missing login stops here.
+    if (!await _api.ensureSession()) {
+      _lastSyncError = 'sync_needs_login';
+      notifyListeners();
+      return _lastSyncError;
+    }
     _flushing = true;
+    String? stoppedBy;
     try {
       while (_outbox.isNotEmpty) {
         final op = _outbox.first;
         final clinicId = op['clinicId'] as String;
         final body = Map<String, dynamic>.from(op['body'] as Map);
+        // Drugs created on this device while offline are sent first when the server lacks them.
+        final drugIds = [for (final i in (body['items'] as List? ?? const [])) if (i is Map && i['drugId'] is String) i['drugId'] as String];
+        Map<String, dynamic> result = const {};
         try {
-          final Map<String, dynamic> result;
           switch (op['kind']) {
             case 'receipt':
-              result = await _api.createPharmacyReceipt(clinicId: clinicId, body: body);
+              result = await _withDrugsOnServer(drugIds, () => _api.createPharmacyReceipt(clinicId: clinicId, body: body));
               break;
             case 'return':
               result = await _api.createPharmacyReturn(clinicId: clinicId, body: body);
@@ -1213,26 +1228,47 @@ class PharmacyProvider with ChangeNotifier {
               result = const {};
               break;
             default:
-              result = await _api.createPharmacySale(clinicId: clinicId, body: body);
+              result = await _withDrugsOnServer(drugIds, () => _api.createPharmacySale(clinicId: clinicId, body: body));
           }
-          _applyOperationResult(result);
-          _markTransactionSynced(body['id'] as String?);
           _lastSyncError = null;
         } catch (e) {
-          if (_isOffline(e)) break;
-          // The server refused it (e.g. a drug was deleted meanwhile): keep a note and move on
-          // so one bad entry doesn't block everything behind it.
+          if (_unreachable(e)) {
+            stoppedBy = 'sync_unreachable';
+            break;
+          }
+          final status = e is ClinicSystemApiException ? e.statusCode : null;
+          if (status == 401 || status == 403) {
+            // Signed out and the saved password no longer works: keep it for after the next login.
+            stoppedBy = 'sync_needs_login';
+            break;
+          }
+          if (status != null && status >= 500) {
+            // The server answered but failed: keep it and say why, instead of waiting silently.
+            stoppedBy = e is ClinicSystemApiException ? e.message : '$e';
+            break;
+          }
+          // The server refused it (e.g. a drug was deleted meanwhile), or the app could not build
+          // the request: keep a note and move on so one bad entry doesn't block everything behind it.
           _lastSyncError = e is ClinicSystemApiException ? e.message : e.toString();
           debugPrint('PharmacyProvider: dropped queued ${op['kind']}: $e');
         }
         _outbox.removeAt(0);
         await _saveOutbox();
+        // The server has it now: a problem reading its answer must not send it twice or stop the queue.
+        try {
+          _applyOperationResult(result);
+          _markTransactionSynced(body['id'] as String?);
+        } catch (e) {
+          debugPrint('PharmacyProvider: could not apply the answer to ${op['kind']}: $e');
+        }
       }
     } finally {
       _flushing = false;
+      if (stoppedBy != null) _lastSyncError = stoppedBy;
       await _saveTransactions();
       notifyListeners();
     }
+    return stoppedBy;
   }
 
   void _markTransactionSynced(String? id) {

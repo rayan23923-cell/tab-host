@@ -96,8 +96,8 @@ class _PharmacyHomeTabState extends State<PharmacyHomeTab> with AutomaticKeepAli
               child: ListTile(
                 leading: const Icon(Icons.sync_problem, color: Colors.amber),
                 title: Text('${ph(context, 'pending_sync')}: ${pharmacy.pendingSyncCount}'),
-                subtitle: pharmacy.lastSyncError == null ? null : Text(pharmacy.lastSyncError!),
-                trailing: TextButton(onPressed: () => pharmacy.flushOutbox(), child: Text(ph(context, 'sync_now'))),
+                subtitle: pharmacy.lastSyncError == null ? null : Text(phSyncError(context, pharmacy.lastSyncError!)),
+                trailing: TextButton(onPressed: () => sendPendingNow(context), child: Text(ph(context, 'sync_now'))),
               ),
             ),
           _quickActions(context),
@@ -278,4 +278,21 @@ class _PharmacyHomeTabState extends State<PharmacyHomeTab> with AutomaticKeepAli
   void _open(BuildContext context, String drugId) {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => DrugDetailScreen(drugId: drugId))).then((_) => _load());
   }
+}
+
+/// "Send now": sends the queued operations and says what happened, instead of nothing.
+Future<void> sendPendingNow(BuildContext context) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final pharmacy = context.read<PharmacyProvider>();
+  final error = await pharmacy.flushOutbox();
+  if (!context.mounted) return;
+  final left = pharmacy.pendingSyncCount;
+  messenger.showSnackBar(SnackBar(
+    backgroundColor: error == null && left == 0 ? Colors.green.shade700 : Colors.orange.shade800,
+    content: Text(error != null
+        ? phSyncError(context, error)
+        : left == 0
+            ? ph(context, 'sync_done')
+            : '${ph(context, 'pending_sync')}: $left'),
+  ));
 }

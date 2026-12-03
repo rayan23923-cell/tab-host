@@ -67,7 +67,15 @@ class PermissionProvider with ChangeNotifier {
     return perms.toList();
   }
 
-  PermissionProvider() {}
+  PermissionProvider() {
+    // Lets the API client log the signed-in user back in by itself when the server has dropped
+    // the session (e.g. the refresh token was refused), instead of every sync stalling silently.
+    ClinicSystemApiService.sessionCredentials = () {
+      final u = _currentUser;
+      if (u == null || u.email.isEmpty || u.password.isEmpty) return null;
+      return (email: u.email, password: u.password);
+    };
+  }
 
   Future<void> initialize() async {
     if (_isInitialized || _isInitializing) return;

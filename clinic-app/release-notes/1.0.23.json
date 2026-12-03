@@ -1,0 +1,5 @@
+{
+  "ar": "• إعادة الاتصال: إذا انتهت جلسة الدخول على السيرفر يدخل التطبيق من جديد تلقائياً بحساب المستخدم الحالي، فتُرسل العمليات المعلّقة من دون تسجيل خروج.\n• زر «إرسال الآن» يخبرك بالنتيجة: تم الإرسال، أو السيرفر غير متاح، أو يلزم الدخول من جديد، أو رسالة السيرفر.\n• عملية معلّقة لا تبقى عالقة بسبب خطأ داخل التطبيق، والدواء المضاف بلا اتصال يُرسل للسيرفر قبل البيع أو الاستلام المرتبط به.",
+  "en": "• Reconnecting: when the server session ends, the app signs the current user in again by itself, so pending operations are sent without logging out.\n• \"Send now\" tells you what happened: sent, server unreachable, sign in again, or the server's message.\n• A pending operation no longer gets stuck on an error inside the app, and a drug added while offline is sent to the server before the sale or delivery that uses it.",
+  "mandatory": false
+}

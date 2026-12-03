@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'connection_monitor.dart';
@@ -88,6 +88,41 @@ class ClinicSystemApiService {
   String? _accessToken;
   String? _refreshToken;
   bool _tokensLoaded = false;
+
+  /// The signed-in user's email and password, kept on this device for the offline login. Used
+  /// to sign in again when the server no longer has a session for this device.
+  static ({String email, String password})? Function()? sessionCredentials;
+  Future<bool>? _restoreInFlight;
+  DateTime? _lastRestoreFailure;
+
+  /// Loads the saved tokens and, if there are none, signs in again with the saved credentials.
+  /// Returns whether a session is ready.
+  Future<bool> ensureSession() async {
+    await _loadTokens();
+    if (_accessToken != null) return true;
+    return restoreSession();
+  }
+
+  /// Signs in again with the current user's saved credentials. At most one attempt at a time,
+  /// and after a failure not again for 30 seconds, so a wrong password can't flood the server.
+  Future<bool> restoreSession() {
+    final last = _lastRestoreFailure;
+    if (last != null && DateTime.now().difference(last) < const Duration(seconds: 30)) return Future.value(false);
+    return _restoreInFlight ??= () async {
+      try {
+        final creds = sessionCredentials?.call();
+        if (creds == null) return false;
+        await login(creds.email, creds.password);
+        _lastRestoreFailure = null;
+        return true;
+      } catch (e) {
+        _lastRestoreFailure = DateTime.now();
+        debugPrint('ClinicSystemApiService: signing in again failed: $e');
+        return false;
+      }
+    }()
+        .whenComplete(() => _restoreInFlight = null);
+  }
 
   Uri _uri(String path) => Uri.parse('${ApiConfig.baseUrl}$path');
 
@@ -234,6 +269,8 @@ class ClinicSystemApiService {
   /// clinic-system's own auth is built around.
   Future<T> _authorized<T>(Future<T> Function() call) async {
     await _loadTokens();
+    // No session at all (it was dropped earlier): sign in again before asking.
+    if (_accessToken == null) await restoreSession();
     final tokenUsed = _accessToken;
     try {
       return await call();
@@ -242,6 +279,7 @@ class ClinicSystemApiService {
         // Another request already refreshed while this one was failing: just retry with the new token.
         if (_accessToken != null && _accessToken != tokenUsed) return await call();
         if (await refresh()) return await call();
+        if (await restoreSession()) return await call();
       }
       rethrow;
     } catch (e) {

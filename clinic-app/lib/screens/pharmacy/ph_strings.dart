@@ -28,6 +28,9 @@ const Map<String, List<String>> _strings = {
   'out_of_stock_title': ['نفدت', 'Out of stock'],
   'pending_rx': ['وصفات بانتظار الصرف', 'Prescriptions waiting'],
   'pending_sync': ['عمليات بانتظار الإرسال للسيرفر', 'Waiting to reach the server'],
+  'sync_needs_login': ['انتهت جلسة الدخول على السيرفر ولم ينجح الدخول التلقائي. سجّل الخروج ثم ادخل من جديد، وستُرسل العمليات بعدها.', 'The server session ended and signing in again failed. Log out and back in, and they will be sent.'],
+  'sync_unreachable': ['تعذر الوصول للسيرفر. تأكد أن جهاز السيرفر يعمل وعلى نفس الشبكة، وستُرسل تلقائياً عند عودته.', "Couldn't reach the server. Check the server device is on and on the same network; they will be sent when it is back."],
+  'sync_done': ['تم إرسال كل العمليات للسيرفر', 'Everything was sent to the server'],
   'sync_now': ['إرسال الآن', 'Send now'],
   'nothing_here': ['لا يوجد شيء هنا', 'Nothing here'],
   'ok': ['حسناً', 'OK'],
@@ -639,3 +642,7 @@ String phError(BuildContext context, Object e) {
   }
   return '$e';
 }
+
+/// [lastSyncError] as text: a known reason key is translated, a server message is shown as is.
+String phSyncError(BuildContext context, String error) =>
+    error.startsWith('sync_') ? ph(context, error) : error;

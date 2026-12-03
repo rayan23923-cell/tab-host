@@ -176,7 +176,7 @@ class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStat
                 IconButton(
                   tooltip: '${ph(context, 'pending_sync')}: ${pharmacy.pendingSyncCount}',
                   icon: Badge(label: Text('${pharmacy.pendingSyncCount}'), child: const Icon(Icons.cloud_upload, color: Colors.white)),
-                  onPressed: () => pharmacy.flushOutbox(),
+                  onPressed: () => sendPendingNow(context),
                 ),
               IconButton(
                 tooltip: ph(context, 'price_check'),
