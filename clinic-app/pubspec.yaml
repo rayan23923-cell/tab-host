@@ -59,7 +59,7 @@ dependencies:
   image: ^4.3.0
   flutter_svg: ^2.2.1
   qr_flutter: ^4.1.0
-  flutter_tts: ^4.2.2
+  flutter_tts: ^4.2.5  # 4.2.3 has a broken Windows CMakeLists
   audioplayers: ^6.1.0
   sqflite: ^2.4.1
   sqflite_common_ffi: ^2.3.3
