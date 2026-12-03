@@ -10,6 +10,10 @@
     <!-- Required by WifiManager.startLocalOnlyHotspot() on all supported API levels, per
          Android's own docs — the hotspot feature itself grants no location access. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Android 13+ (when targeting 33+): startLocalOnlyHotspot() also needs this runtime permission. -->
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
     <!-- Only used if this device actually has a SIM/cellular radio — see SmsReminderSender's
          hasSystemFeature(FEATURE_TELEPHONY) guard; declaring it here doesn't require one. -->
     <uses-permission android:name="android.permission.SEND_SMS" />
