@@ -135,6 +135,10 @@ jobs:
             throw 'The server did not answer /health.'
           }
 
+          # Only the panel shows a window: no console (java, cmd, conhost) may be visible.
+          $visible = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -match '^(java|javaw|cmd|conhost)$' -and $_.StartTime -gt (Get-Date).AddMinutes(-10) }
+          if ($visible) { $visible | Format-Table Name,Id,MainWindowTitle | Out-String | Write-Host; throw 'A console window is visible.' }
+
           $web = curl.exe -s --max-time 30 http://127.0.0.1:8080/
           if (($web -join '') -notmatch 'flutter') { throw 'The web app is not served at /.' }
           $setup = curl.exe -s -o NUL -w '%{http_code}' --max-time 30 http://127.0.0.1:8080/https-setup

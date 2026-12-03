@@ -229,8 +229,10 @@ namespace AzoClinicHost
         {
             get
             {
-                var bundled = Path.Combine(Root, @"jre\bin\java.exe");
-                return File.Exists(bundled) ? bundled : "java.exe";
+                // javaw.exe: the GUI-subsystem build of the same JVM, so no console window can ever
+                // appear (its output still reaches server-console.log through the pipes below).
+                var bundled = Path.Combine(Root, @"jre\bin\javaw.exe");
+                return File.Exists(bundled) ? bundled : "javaw.exe";
             }
         }
 
