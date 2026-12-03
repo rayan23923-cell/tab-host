@@ -1,0 +1,5 @@
+{
+  "ar": "• اتصال آمن (HTTPS) بدون إنترنت: السيرفر يصدر شهادته بنفسه ويعمل على الواي فاي أو هوتسبوت جهاز السيرفر، ويتبع العنوان الجديد تلقائياً. ثبّت شهادة العيادة مرة واحدة على كل جهاز من http://<عنوان السيرفر>:8080/https-setup ثم افتح https://azo-clinic.local:8443 أو الرابط الظاهر في تطبيق السيرفر.\n• خيار اختياري لاسم DuckDNS بشهادة عامة عند توفر الإنترنت أحياناً.\n• الرابط القديم على المنفذ 8080 يبقى يعمل كما هو.",
+  "en": "• HTTPS with no internet: the server issues its own certificate, works on Wi-Fi or the server device's hotspot, and follows a new address automatically. Install the clinic certificate once per device from http://<server address>:8080/https-setup, then open https://azo-clinic.local:8443 or the link shown in the server app.\n• Optional DuckDNS name with a public certificate when internet is available now and then.\n• The existing address on port 8080 keeps working as before.",
+  "mandatory": false
+}
