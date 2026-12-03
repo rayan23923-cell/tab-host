@@ -74,20 +74,24 @@ BASE="https://github.com/$REPO/releases/latest/download"
 ROOT="$WEB_ROOT"
 TMP="\$(mktemp -d)"
 trap 'rm -rf "\$TMP"' EXIT
-curl -fsSL --retry 3 "\$BASE/latest.json" -o "\$TMP/latest.json"
-new=\$(grep -o '"versionCode": *[0-9]*' "\$TMP/latest.json" | grep -o '[0-9]*\$')
-old=0
-if [ -f "\$ROOT/latest.json" ]; then old=\$(grep -o '"versionCode": *[0-9]*' "\$ROOT/latest.json" | grep -o '[0-9]*\$' || echo 0); fi
-[ "\$new" -gt "\$old" ] || exit 0
-file=\$(grep -o '"file": *"[^"]*"' "\$TMP/latest.json" | sed 's/.*"\\([^"]*\\)"\$/\\1/')
-sha=\$(grep -o '"sha256": *"[^"]*"' "\$TMP/latest.json" | sed 's/.*"\\([^"]*\\)"\$/\\1/')
-curl -fsSL --retry 3 "\$BASE/\$file" -o "\$TMP/\$file"
-echo "\$sha  \$TMP/\$file" | sha256sum -c - >/dev/null
-install -m 644 "\$TMP/\$file" "\$ROOT/\$file"
-install -m 644 "\$TMP/latest.json" "\$ROOT/latest.json.new" && mv "\$ROOT/latest.json.new" "\$ROOT/latest.json"
-# Keep the newest two APKs.
-ls -1t "\$ROOT"/*.apk 2>/dev/null | tail -n +3 | xargs -r rm -f
-echo "Published \$file (versionCode \$new)"
+# latest.json is the edition with the server, latest-clinic.json the clinic-only edition.
+for feed in latest.json latest-clinic.json; do
+  curl -fsSL --retry 3 "\$BASE/\$feed" -o "\$TMP/\$feed" || continue
+  new=\$(grep -o '"versionCode": *[0-9]*' "\$TMP/\$feed" | grep -o '[0-9]*\$')
+  old=0
+  if [ -f "\$ROOT/\$feed" ]; then old=\$(grep -o '"versionCode": *[0-9]*' "\$ROOT/\$feed" | grep -o '[0-9]*\$' || echo 0); fi
+  [ "\$new" -gt "\$old" ] || continue
+  file=\$(grep -o '"file": *"[^"]*"' "\$TMP/\$feed" | sed 's/.*"\\([^"]*\\)"\$/\\1/')
+  sha=\$(grep -o '"sha256": *"[^"]*"' "\$TMP/\$feed" | sed 's/.*"\\([^"]*\\)"\$/\\1/')
+  curl -fsSL --retry 3 "\$BASE/\$file" -o "\$TMP/\$file"
+  echo "\$sha  \$TMP/\$file" | sha256sum -c - >/dev/null
+  install -m 644 "\$TMP/\$file" "\$ROOT/\$file"
+  install -m 644 "\$TMP/\$feed" "\$ROOT/\$feed.new" && mv "\$ROOT/\$feed.new" "\$ROOT/\$feed"
+  echo "Published \$file (versionCode \$new)"
+done
+# Keep the newest two versions of each edition.
+ls -1t "\$ROOT"/azo-clinic-only-*.apk 2>/dev/null | tail -n +3 | xargs -r rm -f
+ls -1t "\$ROOT"/azo-clinic-[0-9]*.apk 2>/dev/null | tail -n +3 | xargs -r rm -f
 SYNCSCRIPT
 chmod 755 "$SYNC"
 

@@ -84,6 +84,21 @@ class MainActivity : FlutterActivity() {
         // The new APK is signed with the same key, so it installs over this one and keeps the data.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.example.mikrotik_manager/updater").setMethodCallHandler { call, result ->
             when (call.method) {
+                // "server" when this APK bundles the clinic server (the default build), "clinic" for
+                // the clinic-only build (see app/build.gradle.kts, AZO_EDITION).
+                "edition" -> result.success(
+                    try {
+                        Class.forName("com.clinichost.app.ui.MainActivity")
+                        "server"
+                    } catch (_: ClassNotFoundException) {
+                        "clinic"
+                    }
+                )
+                // Whether the bundled server was ever opened on this device: it writes its settings
+                // file the first time it runs.
+                "serverUsedHere" -> result.success(
+                    java.io.File(applicationInfo.dataDir, "shared_prefs/clinic_host_server_settings.xml").exists()
+                )
                 "canInstall" -> result.success(
                     android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
                 )

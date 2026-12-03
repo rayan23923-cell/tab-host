@@ -23,6 +23,9 @@ import '../models/app_version.dart';
 ///  "notesAr": "…", "notesEn": "…", "releaseDate": "2026-12-02T00:00:00Z"}
 /// ```
 /// `file` is resolved against the feed's own URL, so a mirror serves the APK next to its feed.
+///
+/// latest.json describes the edition with the server; `latest-clinic.json`, next to it in the
+/// same format, describes the clinic-only edition (see AppEdition).
 class ApkUpdateFeed {
   static const _channel = MethodChannel('com.example.mikrotik_manager/updater');
 
@@ -67,14 +70,22 @@ class ApkUpdateFeed {
     }.toList();
   }
 
+  /// The feed of [edition] next to [feed]: latest.json is the server edition's,
+  /// latest-clinic.json the clinic edition's.
+  static String feedFor(String feed, String edition) {
+    if (edition != 'clinic') return feed;
+    return feed.endsWith('latest.json') ? '${feed.substring(0, feed.length - 'latest.json'.length)}latest-clinic.json' : feed;
+  }
+
   /// Where else each offered version can be downloaded, best first (versionCode → URLs).
   static final Map<int, List<String>> _sources = {};
+  static String _edition = 'server';
 
   /// The newest release any feed offers, or null when none can be reached. All feeds are read;
   /// the newest version wins, and on a tie the clinic's own server (listed first) wins. So a
   /// mirror that hasn't synced a new release yet never hides it.
-  static Future<AppVersion?> fetchLatest() async {
-    final queue = await feeds();
+  static Future<AppVersion?> fetchLatest({String edition = 'server'}) async {
+    final queue = (await feeds()).map((f) => feedFor(f, edition)).toList();
     final tried = <String>{};
     final found = <AppVersion>[];
     _sources.clear();
@@ -86,11 +97,11 @@ class ApkUpdateFeed {
         if (res.statusCode != 200) continue;
         final j = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
         final mirror = (j['mirror'] as String?)?.trim();
-        if (feed == githubFeed && mirror != null && mirror.isNotEmpty && !tried.contains(mirror)) {
+        if (feed == feedFor(githubFeed, edition) && mirror != null && mirror.isNotEmpty && !tried.contains(feedFor(mirror, edition))) {
           // GitHub names the clinic's server: remember it so it is asked first next time.
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString(advertisedPrefKey, mirror);
-          queue.add(mirror);
+          queue.add(feedFor(mirror, edition));
         }
         final file = j['file'] as String?;
         final url = file != null ? Uri.parse(feed).resolve(file).toString() : j['url'] as String?;
@@ -122,6 +133,8 @@ class ApkUpdateFeed {
     // A mirror found after GitHub (advertised) still downloads first.
     final urls = _sources[best.buildNumber]!;
     final mirrors = urls.where((u) => !u.startsWith('https://github.com/')).toList();
+    // The two editions share version numbers: keep the downloaded file apart by name too.
+    _edition = edition;
     _sources[best.buildNumber] = [...mirrors, ...urls.where((u) => !mirrors.contains(u))];
     return best;
   }
@@ -129,7 +142,7 @@ class ApkUpdateFeed {
   static Future<File> _target(AppVersion v) async {
     final dir = Directory('${(await getTemporaryDirectory()).path}/updates');
     await dir.create(recursive: true);
-    return File('${dir.path}/azo-clinic-${v.buildNumber}.apk');
+    return File('${dir.path}/azo-clinic-$_edition-${v.buildNumber}.apk');
   }
 
   /// Downloads the APK and checks its SHA-256. A file already downloaded and verified is reused.

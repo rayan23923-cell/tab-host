@@ -101,7 +101,16 @@ jobs:
         working-directory: clinic-app
         env:
           MIRROR: ${{ vars.UPDATE_MIRROR_URL || 'https://dental.azoclinic.duckdns.org/downloads/azo-updates/latest.json' }}
-        run: flutter build apk --release --dart-define=UPDATE_MIRROR_URL=$MIRROR
+        # Two editions from the same code, package name and key: with the bundled server (for the
+        # device that runs it) and clinic-only (every other device, smaller). See AppEdition.
+        run: |
+          set -euo pipefail
+          flutter build apk --release --dart-define=UPDATE_MIRROR_URL=$MIRROR
+          mkdir -p build/editions
+          cp build/app/outputs/flutter-apk/app-release.apk build/editions/server.apk
+          AZO_EDITION=clinic flutter build apk --release --dart-define=UPDATE_MIRROR_URL=$MIRROR
+          cp build/app/outputs/flutter-apk/app-release.apk build/editions/clinic.apk
+          ls -l build/editions
 
       - name: Publish release
         if: steps.check.outputs.exists == 'false'
@@ -112,44 +121,55 @@ jobs:
         run: |
           set -euo pipefail
           NAME=${{ steps.v.outputs.name }}; CODE=${{ steps.v.outputs.code }}
-          APK=clinic-app/build/app/outputs/flutter-apk/app-release.apk
-          CERT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | grep 'SHA-256' | head -1 | sed 's/.*: *//')
-          case "$CERT" in
-            1c62df62*) ;;
-            *) echo "::error::APK is signed with $CERT, not the clinic key. Installing it would need an uninstall, which deletes the clinic data."; exit 1 ;;
-          esac
           OUT=$(mktemp -d)
-          FILE="azo-clinic-$NAME.apk"
-          cp "$APK" "$OUT/$FILE"
+          for ED in server clinic; do
+            APK=clinic-app/build/editions/$ED.apk
+            CERT=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | grep 'SHA-256' | head -1 | sed 's/.*: *//')
+            case "$CERT" in
+              1c62df62*) ;;
+              *) echo "::error::$ED APK is signed with $CERT, not the clinic key. Installing it would need an uninstall, which deletes the clinic data."; exit 1 ;;
+            esac
+          done
+          # latest.json is the server edition (what every install before the split has);
+          # latest-clinic.json, in the same format, is the clinic-only edition.
+          cp clinic-app/build/editions/server.apk "$OUT/azo-clinic-$NAME.apk"
+          cp clinic-app/build/editions/clinic.apk "$OUT/azo-clinic-only-$NAME.apk"
           cp tools/app-updates/install-mirror.sh "$OUT/"
           NOTES_FILE="clinic-app/release-notes/$NAME.json"
-          python3 - "$OUT" "$FILE" "$NAME" "$CODE" "$NOTES_FILE" "${MIRROR:-}" <<'PY'
+          python3 - "$OUT" "$NAME" "$CODE" "$NOTES_FILE" "${MIRROR:-}" <<'PY'
           import hashlib, json, os, sys, datetime
-          out, file, name, code, notes_file, mirror = sys.argv[1:7]
-          path = os.path.join(out, file)
-          h = hashlib.sha256()
-          with open(path, 'rb') as f:
-              for chunk in iter(lambda: f.read(1 << 20), b''):
-                  h.update(chunk)
+          out, name, code, notes_file, mirror = sys.argv[1:6]
           notes = json.load(open(notes_file, encoding='utf-8')) if os.path.exists(notes_file) else {}
-          data = {
-              "versionCode": int(code), "versionName": name, "file": file,
-              "sha256": h.hexdigest(), "sizeBytes": os.path.getsize(path),
-              "mandatory": bool(notes.get("mandatory", False)),
-              "notesAr": notes.get("ar", ""), "notesEn": notes.get("en", ""),
-              "releaseDate": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-          }
-          if mirror:
-              data["mirror"] = mirror
-          json.dump(data, open(os.path.join(out, "latest.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          shas = {}
+          for feed, file in (("latest.json", f"azo-clinic-{name}.apk"), ("latest-clinic.json", f"azo-clinic-only-{name}.apk")):
+              path = os.path.join(out, file)
+              h = hashlib.sha256()
+              with open(path, 'rb') as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b''):
+                      h.update(chunk)
+              data = {
+                  "versionCode": int(code), "versionName": name, "file": file,
+                  "sha256": h.hexdigest(), "sizeBytes": os.path.getsize(path),
+                  "mandatory": bool(notes.get("mandatory", False)),
+                  "notesAr": notes.get("ar", ""), "notesEn": notes.get("en", ""),
+                  "releaseDate": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              }
+              if mirror:
+                  data["mirror"] = mirror
+              json.dump(data, open(os.path.join(out, feed), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+              shas[file] = (h.hexdigest(), os.path.getsize(path))
+          lines = "\n".join(f"- `{f}` · {s // 1048576} MB · sha256 `{h}`" for f, (h, s) in shas.items())
           open(os.path.join(out, "notes.md"), "w", encoding="utf-8").write(
-              f"{data['notesAr']}\n\n{data['notesEn']}\n\nversionCode {code} · sha256 `{data['sha256']}`\n")
+              f"{notes.get('ar', '')}\n\n{notes.get('en', '')}\n\n"
+              f"azo-clinic = عيادة + سيرفر (clinic + server) · azo-clinic-only = عيادة فقط (clinic only)\n\n"
+              f"versionCode {code}\n{lines}\n")
           PY
           # The release goes up as a draft and becomes "latest" only once every file is attached,
           # so no app ever sees a latest.json whose APK is still uploading.
           gh release create "app-v$NAME" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Azo Clinic $NAME" --notes-file "$OUT/notes.md" --draft \
-            "$OUT/$FILE" "$OUT/install-mirror.sh" "$OUT/latest.json"
+            "$OUT/azo-clinic-$NAME.apk" "$OUT/azo-clinic-only-$NAME.apk" "$OUT/install-mirror.sh" \
+            "$OUT/latest.json" "$OUT/latest-clinic.json"
           gh release edit "app-v$NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
       - name: Remove signing files

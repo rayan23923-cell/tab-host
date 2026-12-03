@@ -75,6 +75,8 @@ class ConnectionMonitor extends ChangeNotifier {
     }
     try {
       var ok = await _ping(ApiConfig.baseUrl);
+      // A server on this same device answers on loopback even with Wi-Fi off or a new IP.
+      if (!ok) ok = await _tryThisDevice();
       if (!ok && _failures >= 1) ok = await _findMovedServer();
       final wasDown = _state == ServerConnection.offline || _state == ServerConnection.reconnecting;
       if (ok) {
@@ -107,6 +109,35 @@ class ConnectionMonitor extends ChangeNotifier {
       final res = await http.get(Uri.parse('$baseUrl/health')).timeout(const Duration(seconds: 5));
       // 503 still means the server answered (e.g. storage almost full): it's reachable.
       return res.statusCode < 500 || res.statusCode == 503;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Switches to 127.0.0.1 when the clinic server runs on this device (the edition with the
+  /// server, or the separate Clinic Host app) but the saved address is a network one.
+  Future<bool> _tryThisDevice() async {
+    if (kIsWeb) return false;
+    final current = Uri.tryParse(ApiConfig.baseUrl);
+    if (current != null && ApiConfig.isLoopback(current.host)) return false;
+    final ports = {if (current != null && current.hasPort) current.port, 8080};
+    for (final port in ports) {
+      final url = ApiConfig.loopbackUrl(port);
+      if (await isClinicServer(url)) {
+        await ApiConfig.setBaseUrl(url);
+        _movedTo = url;
+        debugPrint('ConnectionMonitor: using the server on this device at $url');
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Whether a clinic server answers at [baseUrl] (its /health names the server and database).
+  static Future<bool> isClinicServer(String baseUrl) async {
+    try {
+      final res = await http.get(Uri.parse('$baseUrl/health')).timeout(const Duration(seconds: 2));
+      return (res.statusCode < 500 || res.statusCode == 503) && res.body.contains('"database"');
     } catch (_) {
       return false;
     }

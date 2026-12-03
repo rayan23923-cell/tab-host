@@ -17,6 +17,11 @@ val signingProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// "clinic" builds the clinic-only edition (no bundled server, no "Clinic Host" icon); anything
+// else, or nothing, builds the edition with the server. Set by the AZO_EDITION environment
+// variable or -Pazo.edition=clinic.
+val clinicOnly = ((findProperty("azo.edition") as String?) ?: System.getenv("AZO_EDITION") ?: "server") == "clinic"
+
 android {
     namespace = "com.example.mikrotik_manager"
     compileSdk = flutter.compileSdkVersion
@@ -80,7 +85,10 @@ dependencies {
     // FileProvider, to hand a downloaded update APK to the system installer.
     implementation("androidx.core:core-ktx:1.13.1")
     // The clinic server, bundled so one install provides both apps — see settings.gradle.kts.
-    implementation(project(":clinic_host"))
+    // The clinic-only edition, for every device except the one that runs the server, leaves it
+    // out: build it with AZO_EDITION=clinic. Both editions share the package name and signing key,
+    // so a device can move from one to the other by installing the other APK, keeping its data.
+    if (!clinicOnly) implementation(project(":clinic_host"))
 }
 
 // `kotlinOptions {}` is a compile error in Kotlin 2.2+ build scripts — compilerOptions is its

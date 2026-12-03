@@ -1,0 +1,5 @@
+{
+  "ar": "• نسختان من التطبيق: «عيادة + سيرفر» للجهاز الذي يشغّل السيرفر، و«عيادة فقط» لبقية الأجهزة وحجمها أصغر.\n• هذا التحديث يحافظ على نسخة الجهاز الذي يعمل عليه السيرفر، وينقل بقية الأجهزة إلى «عيادة فقط» تلقائياً. البيانات تبقى كما هي.\n• التحويل بين النسختين من الإعدادات ← الإصدار والتحديثات ← نسخة التطبيق. نسخة السيرفر تحتاج صلاحية إعدادات النظام.\n• إذا كان السيرفر على نفس الجهاز يتصل التطبيق به عبر localhost، فيبقى يعمل حتى لو انقطع الواي فاي أو تغير عنوان الجهاز.",
+  "en": "• Two editions: \"Clinic + server\" for the device that runs the server, and \"Clinic only\" for every other device, which is smaller.\n• This update keeps the edition on the device that runs the server and moves every other device to \"Clinic only\" on its own. Data stays as it is.\n• Switch editions from Settings > App Version & Updates > Edition. The server edition needs the system settings permission.\n• When the server is on the same device, the app reaches it over localhost, so it keeps working with Wi-Fi off or a new IP.",
+  "mandatory": false
+}

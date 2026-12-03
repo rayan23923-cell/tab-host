@@ -19,6 +19,7 @@ import 'notification_settings_screen.dart';
 import 'settings_dialog.dart';
 import '../providers/update_provider.dart';
 import '../services/apk_update_feed.dart';
+import '../services/app_edition.dart';
 import '../widgets/update_banner.dart';
 import 'menu_setup_screen.dart';
 
@@ -293,6 +294,7 @@ class SettingsScreen extends StatelessWidget {
                 );
               },
             ),
+            if (Platform.isAndroid) const _EditionTile(),
           ]),
 
           const SizedBox(height: 32),
@@ -954,6 +956,86 @@ class SettingsScreen extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Which edition this device has (clinic only, or clinic + server), and a way to change it.
+/// Moving to the edition with the server needs the system settings permission.
+class _EditionTile extends StatefulWidget {
+  const _EditionTile();
+
+  @override
+  State<_EditionTile> createState() => _EditionTileState();
+}
+
+class _EditionTileState extends State<_EditionTile> {
+  String? _installed;
+
+  @override
+  void initState() {
+    super.initState();
+    AppEdition.current().then((v) {
+      if (mounted) setState(() => _installed = v);
+    });
+  }
+
+  Future<void> _pick(BuildContext context, bool ar, bool canServer) async {
+    final update = context.read<UpdateProvider>();
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(ar ? 'نسخة التطبيق على هذا الجهاز' : 'App edition on this device'),
+        children: [
+          for (final e in const [AppEdition.clinic, AppEdition.server])
+            ListTile(
+              enabled: e == AppEdition.clinic || canServer,
+              leading: Icon(e == AppEdition.server ? Icons.dns : Icons.phone_android),
+              title: Text(AppEdition.label(e, ar)),
+              subtitle: Text(e == AppEdition.server
+                  ? (canServer
+                      ? (ar ? 'للجهاز الذي يشغّل سيرفر العيادة' : 'For the device that runs the clinic server')
+                      : (ar ? 'تحتاج صلاحية إعدادات النظام' : 'Needs the system settings permission'))
+                  : (ar ? 'لبقية الأجهزة، حجمها أصغر' : 'For every other device, smaller')),
+              trailing: e == _installed ? const Icon(Icons.check, color: Colors.green) : null,
+              onTap: () => Navigator.pop(ctx, e),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !context.mounted) return;
+    await update.switchEdition(picked);
+    if (!context.mounted) return;
+    if (update.hasUpdate) {
+      showUpdateSheet(context);
+    } else if (picked != _installed) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(ar ? 'تعذر الوصول لهذه النسخة الآن. حاول لاحقاً.' : "Couldn't reach that edition now. Try again later."),
+      ));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = context.watch<L10nProvider>().isArabic;
+    final canServer = context.watch<PermissionProvider>().canAccess('system_settings');
+    final target = context.watch<UpdateProvider>().targetEdition;
+    final installed = _installed;
+    return ListTile(
+      leading: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(color: Colors.teal.withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
+        child: Icon(installed == AppEdition.server ? Icons.dns : Icons.phone_android, color: Colors.teal, size: 22),
+      ),
+      title: Text('${ar ? 'نسخة التطبيق' : 'Edition'}: ${installed == null ? '-' : AppEdition.label(installed, ar)}'),
+      subtitle: Text(
+        target != null && installed != null && target != installed
+            ? (ar ? 'التحديث القادم يحوّله إلى: ${AppEdition.label(target, ar)}' : 'Next update moves it to: ${AppEdition.label(target, ar)}')
+            : (ar ? 'اضغط للتغيير' : 'Tap to change'),
+        style: const TextStyle(fontSize: 12, color: Colors.grey),
+      ),
+      trailing: const Icon(Icons.chevron_right, size: 20, color: Colors.grey),
+      onTap: () => _pick(context, ar, canServer),
     );
   }
 }

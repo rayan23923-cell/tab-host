@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 import '../models/app_version.dart';
 import '../services/apk_update_feed.dart';
+import '../services/app_edition.dart';
 import '../services/update_service.dart';
 
 enum UpdateStatus {
@@ -46,6 +47,23 @@ class UpdateProvider with ChangeNotifier {
   String? get errorMessage => _errorMessage;
   double get downloadProgress => _downloadProgress;
   bool get hasUpdate => _availableUpdate != null;
+
+  String? _targetEdition;
+
+  /// The edition the next update installs (Android only).
+  String? get targetEdition => _targetEdition;
+
+  /// Picks the edition for this device and checks for it at once.
+  Future<void> switchEdition(String edition) async {
+    await AppEdition.choose(edition);
+    _availableUpdate = null;
+    _downloadedApk = null;
+    await _checkFeed();
+  }
+
+  static String editionNote(String edition) => edition == AppEdition.clinic
+      ? 'هذا التحديث يحوّل الجهاز إلى نسخة «عيادة فقط» (بدون السيرفر). بياناته تبقى كما هي.\nThis update moves the device to the clinic-only edition (no server). Its data stays.'
+      : 'هذا التحديث يحوّل الجهاز إلى نسخة «عيادة + سيرفر». بياناته تبقى كما هي.\nThis update moves the device to the clinic + server edition. Its data stays.';
   bool get isMandatoryUpdate => _availableUpdate?.isMandatory ?? false;
 
   UpdateProvider() {
@@ -73,9 +91,18 @@ class UpdateProvider with ChangeNotifier {
       _errorMessage = null;
       notifyListeners();
     }
-    final latest = await ApkUpdateFeed.fetchLatest();
+    final edition = await AppEdition.target();
+    final installed = await AppEdition.current();
+    var latest = await ApkUpdateFeed.fetchLatest(edition: edition);
     final current = _currentVersion;
-    if (latest != null && current != null && latest.isNewerThan(current.version, int.tryParse(current.buildNumber) ?? 0)) {
+    final currentBuild = int.tryParse(current?.buildNumber ?? '') ?? 0;
+    // Moving to the other edition installs it even at the same version.
+    final switching = edition != installed;
+    if (latest != null && switching) {
+      latest = latest.copyWith(releaseNotes: [editionNote(edition), latest.releaseNotes].where((s) => s.isNotEmpty).join('\n\n'));
+    }
+    _targetEdition = edition;
+    if (latest != null && current != null && (latest.isNewerThan(current.version, currentBuild) || (switching && latest.buildNumber >= currentBuild))) {
       if (_availableUpdate?.buildNumber != latest.buildNumber) {
         _availableUpdate = latest;
         _downloadedApk = null;
