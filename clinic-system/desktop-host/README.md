@@ -81,6 +81,17 @@ What this module *does* add, matching clinic-host's polish level instead of clin
   without asking, and Windows shows its own UAC elevation prompt for the `msiexec` step regardless
   of anything this code does.
 
+## Managed mode (the Windows control panel)
+
+[`clinic-host-windows/`](../../clinic-host-windows/README.md) ships this module as "Azo Clinic Host":
+an Arabic WinForms control panel (`AzoClinicHost.exe`) starts it with `CLINIC_HOST_MANAGED=1` and
+`CLINIC_HOST_HOME=<data folder>`. In that mode `Main.kt` shows no tray icon or dialogs, skips
+`StartupManager` and the Tailscale offer (the panel owns start-with-Windows), takes the panel's
+ports/HTTPS/host-name settings from environment variables, and hands over to `ManagedMode`, which
+stops cleanly on a `stop.request` file and writes a consistent database copy (`VACUUM INTO`) on a
+`backup.request` file. With `LOCAL_HTTPS=true` the server's own `azo-clinic.local` responder is
+used instead of `MdnsAdvertiser`.
+
 ## Running it
 
 ```bash
