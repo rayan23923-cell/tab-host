@@ -1,0 +1,5 @@
+{
+  "ar": "• إصلاح: نافذة اختيار أقسام الشاشة الرئيسية لم تعد تظهر مرتين عند أول دخول.\n• إصلاح: اختيارك للأقسام يبقى محفوظاً بعد التحديثات ولا يُطلب منك مرة أخرى (يُحفظ الآن باسم الحساب). قد يُطلب منك الاختيار مرة أخيرة واحدة فقط.",
+  "en": "• Fix: the home screen sections picker no longer opens twice on first login.\n• Fix: your section choice is kept across updates and not asked again (now saved by account). You may be asked one last time.",
+  "mandatory": false
+}
