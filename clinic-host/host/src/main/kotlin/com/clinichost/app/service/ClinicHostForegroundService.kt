@@ -43,7 +43,7 @@ class ClinicHostForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (handle != null) return START_STICKY // already running
 
-        startForeground(NOTIFICATION_ID, buildNotification(contentText = getString(R.string.notification_channel_description)))
+        startForeground(NOTIFICATION_ID, buildNotification(contentText = getString(R.string.clinic_host_notification_channel_description)))
         status.value = ServerStatus.Starting
 
         // logback.xml resolves ${LOG_DIR:-./logs} via System.getProperty/getenv directly — it
@@ -117,7 +117,7 @@ class ClinicHostForegroundService : Service() {
             // opened on the router and simply stays down while there is no internet.
             PublicTunnelHost.sync(applicationContext)
             updateNotification(
-                if (addresses.isEmpty()) getString(R.string.notification_channel_description)
+                if (addresses.isEmpty()) getString(R.string.clinic_host_notification_channel_description)
                 else "http://${addresses.first()}:${config.serverPort}",
             )
             true
@@ -191,7 +191,7 @@ class ClinicHostForegroundService : Service() {
     private fun buildNotification(contentText: String): Notification {
         val channel = NotificationChannel(
             CHANNEL_ID,
-            getString(R.string.notification_channel_name),
+            getString(R.string.clinic_host_notification_channel_name),
             NotificationManager.IMPORTANCE_LOW,
         )
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -204,9 +204,9 @@ class ClinicHostForegroundService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.app_name))
+            .setContentTitle(getString(R.string.clinic_host_app_name))
             .setContentText(contentText)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.clinic_host_icon)
             .setContentIntent(openAppIntent)
             .setOngoing(true)
             .build()

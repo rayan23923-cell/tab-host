@@ -17,8 +17,15 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
+    // logback/httpclient5 jars pulled in by the bundled clinic server (:clinic_host) all ship
+    // these two files, which collide when merged into one APK — same exclusion clinic-host's own
+    // app uses. They're attribution/index text, not read at runtime.
+    packaging {
+        resources.excludes.add("META-INF/INDEX.LIST")
+        resources.excludes.add("META-INF/DEPENDENCIES")
+        // OSGi metadata that both jsch (pulled in by the bundled clinic server) and jspecify ship;
+        // Android never reads it, and two copies otherwise fail mergeDebugJavaResource.
+        resources.excludes.add("META-INF/versions/9/OSGI-INF/MANIFEST.MF")
     }
 
     defaultConfig {
@@ -26,7 +33,9 @@ android {
         applicationId = "com.example.mikrotik_manager"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 24
+        // 26 (Android 8.0), not 24: the bundled clinic server (:clinic_host) and its Ktor/
+        // Exposed stack need API 26. Android 7.x devices can no longer install this app.
+        minSdk = 26
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -48,6 +57,16 @@ android {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+    // The clinic server, bundled so one install provides both apps — see settings.gradle.kts.
+    implementation(project(":clinic_host"))
+}
+
+// `kotlinOptions {}` is a compile error in Kotlin 2.2+ build scripts — compilerOptions is its
+// replacement. (Kotlin was raised to 2.4.20 for the bundled server; see settings.gradle.kts.)
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }
 
 flutter {
