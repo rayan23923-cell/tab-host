@@ -33,9 +33,17 @@ import com.clinicsystem.api.routes.conditionsRoutes
 import com.clinicsystem.api.routes.notesRoutes
 import com.clinicsystem.api.routes.cosmeticRoutes
 import com.clinicsystem.api.routes.pharmacyRoutes
+import com.clinicsystem.api.routes.pharmacyStockRoutes
+import com.clinicsystem.api.routes.pharmacyCustomerRoutes
+import com.clinicsystem.api.routes.pharmacyAccountRoutes
 import com.clinicsystem.api.routes.queueRoutes
 import com.clinicsystem.api.routes.queueWindowRoutes
 import com.clinicsystem.api.routes.xrayRoutes
+import com.clinicsystem.api.routes.httpsSetupRoutes
+import com.clinicsystem.api.routes.resolveWebUiSource
+import com.clinicsystem.api.routes.webUiRoutes
+import com.clinicsystem.api.https.HttpsService
+import com.clinicsystem.api.https.LocalHttps
 import com.clinicsystem.core.config.AppConfig
 import com.clinicsystem.core.sms.NoOpSmsSender
 import com.clinicsystem.core.sms.SmsSender
@@ -93,6 +101,7 @@ import com.clinicsystem.pharmacy.PharmacyDrugImageStorage
 import com.clinicsystem.pharmacy.PharmacyDrugRepository
 import com.clinicsystem.pharmacy.PharmacyDrugService
 import com.clinicsystem.pharmacy.PharmacyMigrations
+import com.clinicsystem.pharmacy.PharmacyStockService
 import com.clinicsystem.pharmacy.PharmacySupplierService
 import com.clinicsystem.pharmacy.PharmacyTransactionService
 import com.clinicsystem.patients.ExposedPatientFileRepository
@@ -158,8 +167,10 @@ private val REFRESH_TOKEN_CLEANUP_INTERVAL: Duration = Duration.ofHours(24)
 class ServerHandle internal constructor(
     private val engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>,
     private val dataSource: DataSource,
+    private val localHttps: HttpsService? = null,
 ) {
     fun stop() {
+        localHttps?.stop()
         engine.stop(1000, 2000)
         // A clean connection close lets SQLite checkpoint the -wal file back into the main
         // database file instead of leaving that for next boot.
@@ -217,7 +228,11 @@ fun startServer(config: AppConfig, smsSender: SmsSender = NoOpSmsSender): Server
     }
     engine.start(wait = false)
     logger.info("SERVER_STARTED")
-    return ServerHandle(engine, dataSource)
+    // HTTPS (DuckDNS + Let's Encrypt, or the offline local CA), when configured; never allowed to stop the plain server from running.
+    val localHttps = runCatching { LocalHttps.startIfConfigured(config) }
+        .onFailure { logger.warn("HTTPS could not start: {}", it.message) }
+        .getOrNull()
+    return ServerHandle(engine, dataSource, localHttps)
 }
 
 /** Fails fast rather than serving traffic with defaults nobody meant to keep. */
@@ -277,6 +292,11 @@ fun Application.module(
     val pharmacySupplierService = PharmacySupplierService(ExposedPharmacySupplierRepository(database))
     val pharmacyCategoryService = PharmacyCategoryService(ExposedPharmacyCategoryRepository(database))
     val pharmacyBoxService = PharmacyBoxService(ExposedPharmacyBoxRepository(database))
+    val pharmacyStockService = PharmacyStockService(database)
+    val pharmacyCustomerService = com.clinicsystem.pharmacy.PharmacyCustomerService(database)
+    val pharmacySupplierAccountService = com.clinicsystem.pharmacy.PharmacySupplierAccountService(database)
+    val pharmacyShiftService = com.clinicsystem.pharmacy.PharmacyShiftService(database)
+    val pharmacySettingsService = com.clinicsystem.pharmacy.PharmacySettingsService(database)
     val medicalConditionService = MedicalConditionService(ExposedMedicalConditionRepository(database))
     val oralConditionService = OralConditionService(ExposedOralConditionRepository(database))
     val noteService = NoteService(ExposedNoteRepository(database))
@@ -326,9 +346,13 @@ fun Application.module(
             pharmacySupplierService,
             pharmacyCategoryService,
             pharmacyBoxService,
+            pharmacyStockService,
             clinicUsers,
             jwtService,
         )
+        pharmacyStockRoutes(pharmacyDrugService, pharmacyStockService, clinicUsers, jwtService)
+        pharmacyCustomerRoutes(pharmacyCustomerService, clinicUsers, jwtService)
+        pharmacyAccountRoutes(pharmacySupplierAccountService, pharmacyShiftService, pharmacySettingsService, clinicUsers, jwtService)
         pharmacyDrugImageRoutes(pharmacyDrugImageService, clinicUsers, jwtService)
         conditionsRoutes(medicalConditionService, oralConditionService, clinicUsers, jwtService)
         notesRoutes(noteService, todoItemService, clinicUsers, jwtService)
@@ -345,5 +369,9 @@ fun Application.module(
         aiRoutes(aiService, clinicUsers, jwtService, patientService)
         smsRoutes(smsSender, clinicUsers, jwtService)
         realtimeRoutes(clinicUsers, jwtService)
+        // One-time device setup for the offline HTTPS mode (404 when it is off).
+        httpsSetupRoutes()
+        // Last and lowest-priority: the browser version of the app at "/", when one is available.
+        resolveWebUiSource(config.webUiPath)?.let { webUiRoutes(it) }
     }
 }

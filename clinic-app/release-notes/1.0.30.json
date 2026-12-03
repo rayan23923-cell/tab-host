@@ -1,0 +1,5 @@
+{
+  "ar": "• تطبيق السيرفر، الوضع المتقدم: صار قائمة مرتبة على طريقة إعدادات تليجرام. في الأعلى حالة السيرفر وزر التشغيل، وتحته مجموعات بأيقونات ملونة (الحالة والعناوين، الهوتسبوت، الاسم الثابت والاتصال الآمن، الوصول من الخارج، النسخ الاحتياطي، الرسائل، المساعد الذكي، الإعدادات، حساب المدير، الطاقة). كل قسم يفتح صفحته الخاصة، وزر الرجوع يعيدك إلى القائمة.",
+  "en": "• Server app, advanced mode: now a Telegram-style settings list. Server status and the start button at the top, then grouped rows with coloured icons (status and addresses, hotspot, fixed name and HTTPS, remote access, backup, SMS, AI assistant, settings, admin account, power). Each opens its own page; Back returns to the list.",
+  "mandatory": false
+}

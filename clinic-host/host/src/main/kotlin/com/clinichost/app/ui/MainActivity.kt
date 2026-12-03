@@ -11,6 +11,29 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings as SettingsIcon
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -39,6 +62,8 @@ import com.clinichost.app.service.DeviceStatus.usedGbText
 import com.clinichost.app.service.HotspotManager
 import com.clinichost.app.service.HotspotState
 import com.clinichost.app.service.PublicTunnelHost
+import com.clinicsystem.api.https.LocalHttps
+import com.clinicsystem.api.https.LocalHttpsStatus
 import com.clinichost.app.service.ServerSettingsStore
 import com.clinichost.app.service.TunnelStatus
 import com.clinichost.app.service.ServerStatus
@@ -69,8 +94,12 @@ class MainActivity : ComponentActivity() {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        val locationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) HotspotManager.start(this, settings.hotspotSsid, settings.hotspotPassword)
+        val hotspotPermissions = buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        }.toTypedArray()
+        val locationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            if (results.values.all { it }) HotspotManager.start(this, settings.hotspotSsid, settings.hotspotPassword)
         }
 
         val smsPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -90,12 +119,14 @@ class MainActivity : ComponentActivity() {
                         settings = settings,
                         onRequestBatteryExemption = ::requestBatteryOptimizationExemption,
                         onStartHotspot = {
-                            if (androidx.core.content.ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                                android.content.pm.PackageManager.PERMISSION_GRANTED
+                            if (hotspotPermissions.all {
+                                    androidx.core.content.ContextCompat.checkSelfPermission(this, it) ==
+                                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                                }
                             ) {
                                 HotspotManager.start(this, settings.hotspotSsid, settings.hotspotPassword)
                             } else {
-                                locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                locationPermissionLauncher.launch(hotspotPermissions)
                             }
                         },
                         onStopHotspot = HotspotManager::stop,
@@ -221,179 +252,221 @@ private fun AdvancedDashboard(
     var port by remember { mutableStateOf(settings.port.toString()) }
     var autoStart by remember { mutableStateOf(settings.autoStartOnBoot) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text("Clinic Host", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text(
-            "Runs the clinic-system server on this device so the Flutter clinic app can connect to it over Wi-Fi.",
-            style = MaterialTheme.typography.bodyMedium,
-        )
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(enabled = page != null) { page = null }
+    val https by LocalHttps.status.collectAsState()
+    val statusSubtitle = when (status) {
+        is ServerStatus.Running -> status.lanAddresses.firstOrNull()?.let { "Running · http://$it:${status.port}" } ?: "Running"
+        is ServerStatus.Starting -> "Starting…"
+        is ServerStatus.Stopped -> "Stopped"
+        is ServerStatus.Failed -> "Failed to start"
+    }
+    val hotspotSubtitle = when (hotspotStatus) {
+        is HotspotState.On -> "On · ${hotspotStatus.ssid}"
+        is HotspotState.Starting -> "Starting…"
+        is HotspotState.Failed -> "Could not start"
+        else -> "Off"
+    }
+    val httpsSubtitle = when (val st = https) {
+        is LocalHttpsStatus.Ready -> st.name
+        is LocalHttpsStatus.Working -> "Preparing…"
+        is LocalHttpsStatus.Problem -> "Problem"
+        LocalHttpsStatus.Off -> "Off"
+    }
 
-        DeviceStatusCard()
-
-        StatusCard(status)
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(
-                onClick = { ClinicHostForegroundService.start(context) },
-                enabled = status is ServerStatus.Stopped || status is ServerStatus.Failed,
-            ) { Text("Start server") }
-            OutlinedButton(
-                onClick = { ClinicHostForegroundService.stop(context) },
-                enabled = status is ServerStatus.Running || status is ServerStatus.Starting,
-            ) { Text("Stop server") }
+    val current = page
+    if (current != null) {
+        val title = when (current) {
+        "status" -> "Status and addresses"
+        "hotspot" -> "Local hotspot"
+        "tailscale" -> "Remote access (Tailscale)"
+        "tunnel" -> "Internet access (secure tunnel)"
+        "https" -> "Fixed name (DNS) and HTTPS"
+        "sms" -> "SMS reminders"
+        "backup" -> "Backup & restore"
+        "settings" -> "Server settings"
+        "ai" -> "AI Assistant"
+        "admin" -> "Admin account"
+        "power" -> "Power settings"
+        else -> ""
         }
-
-        HorizontalDivider()
-
-        Text("Local hotspot", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(
-            "No Wi-Fi network to join? Start a local-only hotspot so other devices can still " +
-                "reach this server directly — it doesn't share this device's internet, only lets " +
-                "devices talk to each other on this one.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        HotspotCredentialsSection(settings = settings, enabled = hotspotStatus is HotspotState.Off || hotspotStatus is HotspotState.Failed)
-        HotspotSection(hotspotStatus = hotspotStatus, onStart = onStartHotspot, onStop = onStopHotspot)
-
-        HorizontalDivider()
-
-        Text("Remote access (Tailscale)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(
-            "Lets a device outside this Wi-Fi network (a doctor's phone, another location) " +
-                "reach this server securely over the internet, using the exact address this " +
-                "device gets assigned below.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        RemoteAccessSection(settings = settings)
-
-        HorizontalDivider()
-
-        Text("Internet access (secure tunnel)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(
-            "Lets devices anywhere reach this server over HTTPS, with no Tailscale and nothing to open on the " +
-                "router: this tablet opens one outgoing connection to the cloud server. Without internet " +
-                "the local network keeps working as usual.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        PublicAccessSection(settings = settings)
-
-        HorizontalDivider()
-
-        Text("SMS reminders", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        if (smsAvailable) {
+        SettingsPage(title = title, onBack = { page = null }) {
+            when (current) {
+            "status" -> {
+                DeviceStatusCard()
+                StatusCard(status)
+                ServerLinksCard(status = status, settings = settings, arabic = false)
+            }
+            "hotspot" -> {
             Text(
-                "This device has cellular hardware. Send a test message to confirm it can " +
-                    "actually reach a SIM before wiring this into real reminders.",
+                "No Wi-Fi network to join? Start a local-only hotspot so other devices can still " +
+                    "reach this server directly — it doesn't share this device's internet, only lets " +
+                    "devices talk to each other on this one.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            SmsTestSection(result = smsResult, onSend = onSendTestSms)
-        } else {
+            HotspotCredentialsSection(settings = settings, enabled = hotspotStatus is HotspotState.Off || hotspotStatus is HotspotState.Failed)
+            HotspotSection(hotspotStatus = hotspotStatus, onStart = onStartHotspot, onStop = onStopHotspot)
+            }
+            "tailscale" -> {
             Text(
-                "This device has no cellular radio (Wi-Fi-only hardware), so it can't send SMS " +
-                    "itself. This needs a SIM-capable device to work at all.",
+                "Lets a device outside this Wi-Fi network (a doctor's phone, another location) " +
+                    "reach this server securely over the internet, using the exact address this " +
+                    "device gets assigned below.",
                 style = MaterialTheme.typography.bodySmall,
             )
-        }
-
-        HorizontalDivider()
-
-        Text("Backup & restore", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(
-            if (status is ServerStatus.Stopped) {
-                "Saves the database and any uploaded patient files into one file you can copy " +
-                    "off this device. Losing this tablet without a backup means losing all clinic data."
-            } else {
-                "Stop the server first — backing up or restoring while it's running could copy a " +
-                    "half-written file."
-            },
-            style = MaterialTheme.typography.bodySmall,
-        )
-        BackupSection(enabled = status is ServerStatus.Stopped)
-
-        var autoBackup by remember { mutableStateOf(settings.autoBackupEnabled) }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Automatic daily backup")
+            RemoteAccessSection(settings = settings)
+            }
+            "tunnel" -> {
+            Text(
+                "Lets devices anywhere reach this server over HTTPS, with no Tailscale and nothing to open on the " +
+                    "router: this tablet opens one outgoing connection to the cloud server. Without internet " +
+                    "the local network keeps working as usual.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            PublicAccessSection(settings = settings)
+            }
+            "https" -> {
+            Text(
+                "Opens the system at https://azo-clinic.local:8443 with no internet at all, also over this tablet's " +
+                    "own hotspot. The server makes its own certificate and follows a new IP by itself; each device " +
+                    "trusts it once from http://<this tablet>:8080/https-setup. Optionally, a DuckDNS name gives a " +
+                    "public certificate instead (needs internet now and then).",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            LocalHttpsSection(settings = settings)
+            }
+            "sms" -> {
+            if (smsAvailable) {
                 Text(
-                    "Briefly stops the server once a day to back up safely, then restarts it. " +
-                        "Keeps the 7 most recent automatic backups.",
+                    "This device has cellular hardware. Send a test message to confirm it can " +
+                        "actually reach a SIM before wiring this into real reminders.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                SmsTestSection(result = smsResult, onSend = onSendTestSms)
+            } else {
+                Text(
+                    "This device has no cellular radio (Wi-Fi-only hardware), so it can't send SMS " +
+                        "itself. This needs a SIM-capable device to work at all.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Switch(
-                checked = autoBackup,
-                onCheckedChange = { checked ->
-                    autoBackup = checked
-                    settings.autoBackupEnabled = checked
-                    if (checked) BackupWorker.schedule(context) else BackupWorker.cancel(context)
+            }
+            "backup" -> {
+            Text(
+                if (status is ServerStatus.Stopped) {
+                    "Saves the database and any uploaded patient files into one file you can copy " +
+                        "off this device. Losing this tablet without a backup means losing all clinic data."
+                } else {
+                    "Stop the server first — backing up or restoring while it's running could copy a " +
+                        "half-written file."
                 },
+                style = MaterialTheme.typography.bodySmall,
             )
+            BackupSection(enabled = status is ServerStatus.Stopped)
+
+            var autoBackup by remember { mutableStateOf(settings.autoBackupEnabled) }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Automatic daily backup")
+                    Text(
+                        "Briefly stops the server once a day to back up safely, then restarts it. " +
+                            "Keeps the 7 most recent automatic backups.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(
+                    checked = autoBackup,
+                    onCheckedChange = { checked ->
+                        autoBackup = checked
+                        settings.autoBackupEnabled = checked
+                        if (checked) BackupWorker.schedule(context) else BackupWorker.cancel(context)
+                    },
+                )
+            }
+            }
+            "settings" -> {
+            Text(
+                "Changes take effect the next time the server starts.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+
+            OutlinedTextField(
+                value = port,
+                onValueChange = { port = it.filter(Char::isDigit).take(5) },
+                label = { Text("Port") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("Start automatically on boot", modifier = Modifier.weight(1f))
+                Switch(checked = autoStart, onCheckedChange = { autoStart = it; settings.autoStartOnBoot = it })
+            }
+
+            Button(
+                onClick = { port.toIntOrNull()?.let { settings.port = it } },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Save settings") }
+            }
+            "ai" -> {
+            Text(
+                "Lets staff extract dental-chart notes from free text and ask the in-app assistant " +
+                    "questions, using Anthropic's Claude. Off by default and needs your own Anthropic " +
+                    "API key (console.anthropic.com) — never shared with anyone else. Changes take " +
+                    "effect the next time the server starts.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            AiAssistantSection(settings = settings)
+            }
+            "admin" -> {
+            Text(
+                "The password below was generated once for this install — never clinic-system's " +
+                    "insecure development default. Renaming or changing it here updates the real " +
+                    "account other devices log in with, not just what's shown on this screen.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            AdminAccountSection(settings = settings, serverPort = (status as? ServerStatus.Running)?.port)
+            }
+            "power" -> {
+            Text(
+                "Checked live from Android — these can be silently reset by a system update, so it's " +
+                    "worth confirming again after one.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            PowerSettingsSection(onRequestBatteryExemption = onRequestBatteryExemption)
+            }
+            }
         }
+        return
+    }
 
-        HorizontalDivider()
-
-        Text("Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(
-            "Changes take effect the next time the server starts.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-
-        OutlinedTextField(
-            value = port,
-            onValueChange = { port = it.filter(Char::isDigit).take(5) },
-            label = { Text("Port") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text("Start automatically on boot", modifier = Modifier.weight(1f))
-            Switch(checked = autoStart, onCheckedChange = { autoStart = it; settings.autoStartOnBoot = it })
-        }
-
-        Button(
-            onClick = { port.toIntOrNull()?.let { settings.port = it } },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Save settings") }
-
-        HorizontalDivider()
-
-        Text("AI Assistant", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(
-            "Lets staff extract dental-chart notes from free text and ask the in-app assistant " +
-                "questions, using Anthropic's Claude. Off by default and needs your own Anthropic " +
-                "API key (console.anthropic.com) — never shared with anyone else. Changes take " +
-                "effect the next time the server starts.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        AiAssistantSection(settings = settings)
-
-        HorizontalDivider()
-
-        Text("Admin account", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(
-            "The password below was generated once for this install — never clinic-system's " +
-                "insecure development default. Renaming or changing it here updates the real " +
-                "account other devices log in with, not just what's shown on this screen.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        AdminAccountSection(settings = settings, serverPort = (status as? ServerStatus.Running)?.port)
-
-        HorizontalDivider()
-
-        Text("Power settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(
-            "Checked live from Android — these can be silently reset by a system update, so it's " +
-                "worth confirming again after one.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        PowerSettingsSection(onRequestBatteryExemption = onRequestBatteryExemption)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        ServerProfileHeader(status = status, subtitle = statusSubtitle)
+            SettingsGroup {
+                SettingsRow(Icons.Filled.Info, Color(0xFF2AABEE), "Status and addresses", statusSubtitle, showDivider = true) { page = "status" }
+                SettingsRow(Icons.Filled.Share, Color(0xFFF5A623), "Local hotspot", hotspotSubtitle, showDivider = true) { page = "hotspot" }
+                SettingsRow(Icons.Filled.Lock, Color(0xFF34C759), "Fixed name (DNS) and HTTPS", httpsSubtitle, showDivider = true) { page = "https" }
+                SettingsRow(Icons.Filled.Place, Color(0xFFAF52DE), "Remote access (Tailscale)", "Reach the server from outside the clinic", showDivider = true) { page = "tailscale" }
+                SettingsRow(Icons.Filled.Send, Color(0xFF32ADE6), "Internet access (secure tunnel)", "Through the cloud server, nothing to open on the router", showDivider = false) { page = "tunnel" }
+            }
+            SettingsGroup {
+                SettingsRow(Icons.Filled.Refresh, Color(0xFF00A99D), "Backup & restore", "Copy the clinic data off this device", showDivider = true) { page = "backup" }
+                SettingsRow(Icons.Filled.Email, Color(0xFFFF2D55), "SMS reminders", if (smsAvailable) "Test sending from this device" else "This device has no SIM", showDivider = true) { page = "sms" }
+                SettingsRow(Icons.Filled.Star, Color(0xFF5856D6), "AI Assistant", if (settings.aiEnabled) "On" else "Off", showDivider = false) { page = "ai" }
+            }
+            SettingsGroup {
+                SettingsRow(Icons.Filled.SettingsIcon, Color(0xFF8E8E93), "Server settings", "Port and start on boot", showDivider = true) { page = "settings" }
+                SettingsRow(Icons.Filled.Person, Color(0xFFFF3B30), "Admin account", settings.adminEmail, showDivider = true) { page = "admin" }
+                SettingsRow(Icons.Filled.Warning, Color(0xFFFF9500), "Power settings", "Keep the server running with the screen off", showDivider = false) { page = "power" }
+            }
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
@@ -472,7 +545,7 @@ private fun AdminAccountSection(settings: ServerSettingsStore, serverPort: Int?)
         ) { Text("Rename account") }
 
         if (showPassword) {
-            Text("Current password: ${settings.adminPassword}", fontWeight = FontWeight.Bold)
+            CopyableValue(settings.adminPassword, label = "Current password")
         }
         TextButton(onClick = { showPassword = !showPassword }) {
             Text(if (showPassword) "Hide current password" else "Show current password")
@@ -528,6 +601,106 @@ private fun AdminAccountSection(settings: ServerSettingsStore, serverPort: Int?)
  * start since [ClinicHostForegroundService] resolves [com.clinicsystem.core.config.AppConfig]
  * once at `onStartCommand`.
  */
+@Composable
+private fun LocalHttpsSection(settings: ServerSettingsStore) {
+    var offline by remember { mutableStateOf(settings.localHttpsEnabled) }
+    var hostName by remember { mutableStateOf(settings.localHostName) }
+    var domain by remember { mutableStateOf(settings.duckDnsDomain ?: "") }
+    var token by remember { mutableStateOf(settings.duckDnsToken ?: "") }
+    var port by remember { mutableStateOf(settings.httpsPort.toString()) }
+    var showToken by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
+    val status by LocalHttps.status.collectAsState()
+    val serverStatus by ClinicHostForegroundService.statusFlow.collectAsState()
+    val plainPort = settings.port
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("HTTPS without internet")
+                Text("Own certificate + name.local, works on this tablet's hotspot", style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = offline, onCheckedChange = { offline = it; saved = false })
+        }
+        OutlinedTextField(
+            value = hostName,
+            onValueChange = { v -> hostName = v.lowercase().filter { it.isLetterOrDigit() || it == '-' }.take(63); saved = false },
+            label = { Text("Name on the network (name.local)") },
+            singleLine = true,
+            enabled = offline,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = port,
+            onValueChange = { port = it.filter(Char::isDigit).take(5); saved = false },
+            label = { Text("HTTPS port") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text("Optional: DuckDNS (public certificate, needs internet sometimes)", style = MaterialTheme.typography.labelLarge)
+        OutlinedTextField(
+            value = domain,
+            onValueChange = { domain = it; saved = false },
+            label = { Text("DuckDNS name (e.g. azoclinic-local)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = token,
+            onValueChange = { token = it; saved = false },
+            label = { Text("DuckDNS token") },
+            singleLine = true,
+            visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        TextButton(onClick = { showToken = !showToken }) { Text(if (showToken) "Hide token" else "Show token") }
+        Button(
+            onClick = {
+                settings.localHttpsEnabled = offline
+                hostName.trim('-').takeIf { it.isNotEmpty() }?.let { settings.localHostName = it }
+                settings.duckDnsDomain = domain
+                settings.duckDnsToken = token
+                port.toIntOrNull()?.takeIf { it in 1024..65535 }?.let { settings.httpsPort = it }
+                saved = true
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Save") }
+        if (saved) {
+            Text(
+                "Saved. Restart the server (Stop then Start above) to apply.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        when (val st = status) {
+            LocalHttpsStatus.Off -> Text("Off.", style = MaterialTheme.typography.bodySmall)
+            is LocalHttpsStatus.Working -> Text(st.step + "…", style = MaterialTheme.typography.bodySmall)
+            is LocalHttpsStatus.Ready -> {
+                Text("Ready", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                CopyableValue(st.name, label = "Fixed name (DNS)")
+                CopyableValue(st.url, label = "By name")
+                st.addressUrl?.let { CopyableValue(it, label = "By number") }
+                if (st.needsCaInstall) {
+                    val lan = (serverStatus as? ServerStatus.Running)?.lanAddresses.orEmpty()
+                    val setupHosts = (listOfNotNull(st.address) + lan).distinct()
+                    Text("First time on a device, open this and install the clinic certificate (once per device):", style = MaterialTheme.typography.bodySmall)
+                    setupHosts.forEach { CopyableValue("http://$it:$plainPort/https-setup") }
+                }
+                Text(
+                    "Current address ${st.address ?: "?"} · certificate valid until ${st.expires.toString().substringBefore('T')}" +
+                        if (st.needsCaInstall) " (renewed automatically)" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            is LocalHttpsStatus.Problem -> Text(
+                "Problem: ${st.message}" + (st.retryAt?.let { " · retrying at ${it.toString().substringAfter('T').take(5)} UTC" } ?: ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
 @Composable
 private fun AiAssistantSection(settings: ServerSettingsStore) {
     var enabled by remember { mutableStateOf(settings.aiEnabled) }
@@ -716,6 +889,8 @@ private fun SimpleDashboard(
             }
         }
 
+        ServerLinksCard(status = status, settings = settings, arabic = true)
+
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             SimpleMetricCard(
                 modifier = Modifier.weight(1f),
@@ -899,7 +1074,7 @@ private fun HotspotCredentialsSection(settings: ServerSettingsStore, enabled: Bo
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "Optional — leave blank to let Android generate a name/password automatically.",
+            "Optional — leave blank to let Android generate a name/password automatically. Some phones don't let apps choose them; then Android's own name/password are used and shown below.",
             style = MaterialTheme.typography.bodySmall,
         )
         OutlinedTextField(
@@ -945,8 +1120,11 @@ private fun HotspotSection(hotspotStatus: HotspotState, onStart: () -> Unit, onS
         when (hotspotStatus) {
             is HotspotState.Starting -> Text("Starting…", style = MaterialTheme.typography.bodyMedium)
             is HotspotState.On -> {
-                Text("Network: ${hotspotStatus.ssid}", fontWeight = FontWeight.Bold)
-                Text("Password: ${hotspotStatus.password}", fontWeight = FontWeight.Bold)
+                CopyableValue(hotspotStatus.ssid, label = "Network")
+                CopyableValue(hotspotStatus.password, label = "Password")
+                hotspotStatus.note?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                }
                 Text(
                     "Scan with any camera to join this Wi-Fi network directly:",
                     style = MaterialTheme.typography.bodySmall,
@@ -1022,7 +1200,7 @@ private fun RemoteAccessSection(settings: ServerSettingsStore) {
                         "manually\" and type:",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Text("http://$address:${settings.port}", fontWeight = FontWeight.Bold)
+                CopyableValue("http://$address:${settings.port}")
             }
         }
 
@@ -1122,7 +1300,7 @@ private fun PublicAccessSection(settings: ServerSettingsStore) {
                     Text("✓ Connected", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     settings.tunnelPublicUrl?.let {
                         Text("On the internet, type this address in clinic-app:", style = MaterialTheme.typography.bodySmall)
-                        Text(it, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        CopyableValue(it, style = MaterialTheme.typography.titleMedium)
                     }
                 }
                 is TunnelStatus.Waiting -> {
@@ -1180,6 +1358,32 @@ private fun BackupSection(enabled: Boolean) {
 
     fun refresh() { backups = BackupManager.listBackups(context) }
 
+    var pickedUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val pickBackup = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> pickedUri = uri }
+
+    pickedUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pickedUri = null },
+            title = { Text("Replace current data?") },
+            text = { Text("Restoring this file overwrites the current database and uploaded files. This can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickedUri = null
+                    isBusy = true
+                    message = null
+                    BackupManager.restoreFromUri(context, uri).fold(
+                        onSuccess = { message = "Restored. Start the server to use it. / تمت الاستعادة، شغّل السيرفر." },
+                        onFailure = { e -> message = "Restore failed: ${e.message}" },
+                    )
+                    isBusy = false
+                }) { Text("Restore") }
+            },
+            dismissButton = { TextButton(onClick = { pickedUri = null }) { Text("Cancel") } },
+        )
+    }
+
     confirmingRestore?.let { file ->
         AlertDialog(
             onDismissRequest = { confirmingRestore = null },
@@ -1215,6 +1419,16 @@ private fun BackupSection(enabled: Boolean) {
                 isBusy = false
             },
         ) { Text("Backup now") }
+
+        OutlinedButton(
+            enabled = enabled && !isBusy,
+            onClick = { pickBackup.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+        ) { Text("Restore from file… / استعادة من ملف") }
+        Text(
+            "Each backup is also copied to Documents/AzoClinic on this phone, which survives reinstalling the app. " +
+                "كل نسخة احتياطية تُنسخ أيضاً إلى مجلد Documents/AzoClinic ولا تُحذف عند إعادة تثبيت التطبيق.",
+            style = MaterialTheme.typography.bodySmall,
+        )
 
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
@@ -1294,10 +1508,6 @@ private fun StatusCard(status: ServerStatus) {
                         Text("Connect to Wi-Fi to make this reachable from other devices.")
                     } else {
                         val primaryUrl = "http://${status.lanAddresses.first()}:${status.port}"
-                        status.lanAddresses.forEach { address ->
-                            Text("http://$address:${status.port}", fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             "Scan in the clinic-app settings screen to connect instantly:",
                             style = MaterialTheme.typography.bodySmall,
@@ -1311,5 +1521,123 @@ private fun StatusCard(status: ServerStatus) {
                 }
             }
         }
+    }
+}
+
+/** Telegram-style header: the server's avatar, name, state and the start/stop button. */
+@Composable
+private fun ServerProfileHeader(status: ServerStatus, subtitle: String) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val running = status is ServerStatus.Running || status is ServerStatus.Starting
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(84.dp)
+                .clip(CircleShape)
+                .background(if (running) Color(0xFF0F6E5C) else MaterialTheme.colorScheme.outline),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Favorite, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
+        }
+        Text("Clinic Host", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(
+            subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (status is ServerStatus.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (running) {
+            OutlinedButton(onClick = { ClinicHostForegroundService.stop(context) }) { Text("Stop server") }
+        } else {
+            Button(onClick = { ClinicHostForegroundService.start(context) }) { Text("Start server") }
+        }
+    }
+}
+
+/** A rounded white block of rows, like one group in Telegram's settings. */
+@Composable
+private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+    ) {
+        Column(content = content)
+    }
+}
+
+/** One row: a coloured rounded icon, a title with a short state line, and a chevron. */
+@Composable
+private fun SettingsRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    color: Color,
+    title: String,
+    subtitle: String?,
+    showDivider: Boolean,
+    onClick: () -> Unit,
+) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(color),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (showDivider) HorizontalDivider(modifier = Modifier.padding(start = 60.dp), thickness = 0.5.dp)
+    }
+}
+
+/** A section opened from the list: a top bar with a back arrow, then the section's own controls. */
+@Composable
+private fun SettingsPage(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+        HorizontalDivider()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            content = content,
+        )
     }
 }

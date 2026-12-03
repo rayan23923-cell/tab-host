@@ -1,0 +1,232 @@
+# Builds Azo Clinic Host for Windows: the clinic server (clinic-system through desktop-host, with
+# the browser version of the app and a trimmed Java runtime) plus its Arabic control panel
+# (clinic-host-windows/panel). Starts it on the Windows runner and checks it before packaging an
+# installer and a portable zip.
+#
+# On the release branch the files go onto the app-v<version> release (the version of
+# clinic-app/pubspec.yaml); on any other branch they are only kept as the run's artifacts.
+name: Clinic host Windows
+
+on:
+  push:
+    paths:
+      - clinic-app/pubspec.yaml
+      - clinic-system/**
+      - clinic-host-windows/**
+      - .github/workflows/clinic-host-windows.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: clinic-host-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RELEASE_BRANCH: claude/project-thread-qswh89
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Read version
+        id: v
+        run: |
+          line=$(grep '^version:' clinic-app/pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          echo "name=${line%%+*}" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.9
+          channel: stable
+          cache: true
+
+      # The browser version of the app, served by the server at its own address.
+      - name: Build web UI
+        run: bash clinic-app/tool/build_web_ui.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Build server
+        working-directory: clinic-system
+        shell: cmd
+        run: gradlew.bat --no-daemon :desktop-host:installDist
+
+      - name: Compile the control panel
+        shell: pwsh
+        working-directory: clinic-host-windows/panel
+        run: |
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /codepage:65001 /optimize+ `
+            /out:AzoClinicHost.exe /win32icon:icon.ico /win32manifest:app.manifest `
+            /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll `
+            /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll AzoClinicHost.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Compile failed.' }
+
+      - name: Assemble the package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = 'pkg\AzoClinicHost'
+          New-Item -ItemType Directory -Force "$out\server" | Out-Null
+          Copy-Item clinic-system\desktop-host\build\install\desktop-host\lib "$out\server\lib" -Recurse
+          if (-not (Get-ChildItem "$out\server\lib\api*.jar" | Where-Object { (& jar tf $_.FullName) -match '^webui/index.html' })) {
+            throw 'The server has no web UI.'
+          }
+          # A Java runtime with only what the server uses (about a third of a full JDK).
+          $modules = 'java.base,java.compiler,java.datatransfer,java.desktop,java.instrument,java.logging,java.management,' +
+            'java.naming,java.net.http,java.prefs,java.scripting,java.security.jgss,java.security.sasl,java.sql,' +
+            'java.transaction.xa,java.xml,java.xml.crypto,jdk.charsets,jdk.crypto.cryptoki,jdk.crypto.ec,jdk.httpserver,' +
+            'jdk.localedata,jdk.management,jdk.naming.dns,jdk.unsupported,jdk.zipfs'
+          & "$env:JAVA_HOME\bin\jlink.exe" --add-modules $modules --strip-debug --no-man-pages --no-header-files --compress=2 --output "$out\jre"
+          if ($LASTEXITCODE -ne 0) { throw 'jlink failed.' }
+          Copy-Item clinic-host-windows\panel\AzoClinicHost.exe $out
+          Copy-Item clinic-host-windows\README.md "$out\README.md"
+          Set-Content "$out\version.txt" '${{ steps.v.outputs.name }}' -NoNewline
+          $size = (Get-ChildItem $out -Recurse | Measure-Object Length -Sum).Sum / 1MB
+          Write-Host ("Package: {0:N0} MB" -f $size)
+
+      # Pictures of every page of the panel, to check the look and that nothing is cut off.
+      - name: Pictures of the panel
+        shell: pwsh
+        run: |
+          $env:AZO_CLINIC_HOST_DATA = "$env:RUNNER_TEMP\azo-shots-data"
+          $p = Start-Process -FilePath pkg\AzoClinicHost\AzoClinicHost.exe -ArgumentList '--screenshots','shots' -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'The screenshots did not finish.' }
+          Get-ChildItem shots | Format-Table Name,Length | Out-String | Write-Host
+          if (Test-Path shots\errors.txt) { Get-Content shots\errors.txt; throw 'Some pages failed to draw.' }
+          if ((Get-ChildItem shots\*.png).Count -lt 4) { throw 'Pictures are missing.' }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-screens
+          path: shots
+          retention-days: 7
+          if-no-files-found: ignore
+
+      # Start the server through the panel exactly as a clinic PC would, and check it.
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = (Resolve-Path pkg\AzoClinicHost).Path
+          $data = "$env:RUNNER_TEMP\azo-data"
+          $env:AZO_CLINIC_HOST_DATA = $data
+          Start-Process -FilePath "$root\AzoClinicHost.exe" -ArgumentList '--headless' -WorkingDirectory $root
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 5
+            $ok = (curl.exe -s -o NUL -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/health) -eq '200'
+          }
+          Write-Host '== panel.log'; Get-Content "$data\logs\panel.log" -Encoding UTF8 -ErrorAction SilentlyContinue
+          if (-not $ok) {
+            Write-Host '== server-console.log'; Get-Content "$data\logs\server-console.log" -Tail 80 -ErrorAction SilentlyContinue
+            throw 'The server did not answer /health.'
+          }
+
+          # Only the panel shows a window: no console (java, cmd, conhost) may be visible.
+          $visible = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -match '^(java|javaw|cmd|conhost)$' -and $_.StartTime -gt (Get-Date).AddMinutes(-10) }
+          if ($visible) { $visible | Format-Table Name,Id,MainWindowTitle | Out-String | Write-Host; throw 'A console window is visible.' }
+
+          $web = curl.exe -s --max-time 30 http://127.0.0.1:8080/
+          if (($web -join '') -notmatch 'flutter') { throw 'The web app is not served at /.' }
+          $setup = curl.exe -s -o NUL -w '%{http_code}' --max-time 30 http://127.0.0.1:8080/https-setup
+          if ($setup -ne '200') { throw "/https-setup answered $setup" }
+          $https = '000'
+          for ($i = 0; $i -lt 12 -and $https -ne '200'; $i++) {
+            $https = curl.exe -sk -o NUL -w '%{http_code}' --max-time 10 https://127.0.0.1:8443/health
+            if ($https -ne '200') { Start-Sleep -Seconds 5 }
+          }
+          if ($https -ne '200') { throw "HTTPS /health answered $https" }
+
+          $props = Get-Content "$data\config.properties"
+          $email = (($props | Where-Object { $_ -like 'admin_email=*' }) -replace '^admin_email=', '') -replace '\\:', ':'
+          if (-not $email) { $email = 'admin@clinic.local' }
+          $password = ($props | Where-Object { $_ -like 'admin_password=*' }) -replace '^admin_password=', ''
+          if (-not $password) { throw 'No admin password was generated.' }
+          $body = @{ email = $email; password = $password } | ConvertTo-Json -Compress
+          Set-Content login.json $body -NoNewline
+          $login = curl.exe -s --max-time 30 -H 'Content-Type: application/json' --data-binary '@login.json' http://127.0.0.1:8080/api/v1/auth/login
+          if (($login -join '') -notmatch 'accessToken|token') { Write-Host $login; throw 'Admin login failed.' }
+          Write-Host 'Admin login OK'
+
+          Write-Host 'Backup while the server runs'
+          $p = Start-Process -FilePath "$root\AzoClinicHost.exe" -ArgumentList '--backup' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$data\logs\panel.log" -Encoding UTF8 -Tail 10; throw 'Backup failed.' }
+          $zip = Get-ChildItem "$([Environment]::GetFolderPath('MyDocuments'))\AzoClinicBackups\*.zip" | Select-Object -First 1
+          if (-not $zip) { throw 'No backup zip.' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $entries = [IO.Compression.ZipFile]::OpenRead($zip.FullName).Entries.FullName
+          if ($entries -notcontains 'clinicsystem.db') { throw 'The backup has no database.' }
+          Write-Host "Backup OK: $($zip.Name) ($($zip.Length) bytes)"
+
+          Write-Host 'Self-healing: kill the server, the panel must start it again'
+          $pid0 = [int](Get-Content "$data\server.pid")
+          Stop-Process -Id $pid0 -Force
+          $back = $false
+          for ($i = 0; $i -lt 40 -and -not $back; $i++) {
+            Start-Sleep -Seconds 5
+            $back = (curl.exe -s -o NUL -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/health) -eq '200'
+          }
+          if (-not $back) { Get-Content "$data\logs\panel.log" -Encoding UTF8 -Tail 20; throw 'The server was not restarted.' }
+
+          Write-Host 'Stop'
+          $pid1 = [int](Get-Content "$data\server.pid")
+          Start-Process -FilePath "$root\AzoClinicHost.exe" -ArgumentList '--stop' -Wait
+          Start-Sleep -Seconds 3
+          if (Get-Process -Id $pid1 -ErrorAction SilentlyContinue) { throw 'The server was still running after --stop.' }
+          if (-not (Test-Path "$data\clinicsystem.db")) { throw 'No database file.' }
+          Get-Process AzoClinicHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          Write-Host 'Smoke test passed'
+
+      - name: Installer and zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = '${{ steps.v.outputs.name }}'
+          New-Item -ItemType Directory -Force out | Out-Null
+          Compress-Archive -Path pkg\AzoClinicHost -DestinationPath "out\azo-clinic-host-windows-$name.zip" -Force
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $inno = 'C:\Program Files (x86)\Inno Setup 6'
+            if (-not (Test-Path "$inno\ISCC.exe")) { choco install innosetup -y --no-progress | Out-Null }
+            $env:PATH = "$inno;$env:PATH"
+          }
+          iscc /Qp "/DAppVersion=$name" "/DSourceDir=$((Resolve-Path pkg\AzoClinicHost).Path)" "/DOutDir=$((Resolve-Path out).Path)" "/DOutName=azo-clinic-host-windows-$name-setup" clinic-host-windows\installer.iss
+          Get-ChildItem out | Format-Table Name,Length | Out-String | Write-Host
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: azo-clinic-host-windows-${{ steps.v.outputs.name }}
+          path: out/*
+          retention-days: 14
+
+      # The APK workflow creates the release for this version; wait for it, then add these files.
+      - name: Attach to release
+        if: github.ref_name == env.RELEASE_BRANCH
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="app-v${{ steps.v.outputs.name }}"
+          for i in $(seq 1 60); do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null | grep -q false; then
+              gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
+              echo "Attached to $TAG"
+              exit 0
+            fi
+            echo "Waiting for $TAG to be published ($i/60)"
+            sleep 60
+          done
+          echo "::error::$TAG was never published"
+          exit 1

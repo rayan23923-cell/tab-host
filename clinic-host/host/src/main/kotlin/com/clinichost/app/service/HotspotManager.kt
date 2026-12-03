@@ -14,7 +14,9 @@ import kotlinx.coroutines.flow.asStateFlow
 sealed class HotspotState {
     object Off : HotspotState()
     object Starting : HotspotState()
-    data class On(val ssid: String, val password: String) : HotspotState()
+    /** [note] is set when the saved custom name/password couldn't be applied and Android's own
+     * generated ones are in use instead (most phones don't let normal apps pick them). */
+    data class On(val ssid: String, val password: String, val note: String? = null) : HotspotState()
     data class Failed(val reason: String) : HotspotState()
 }
 
@@ -80,58 +82,107 @@ object HotspotManager {
         }
 
         val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        val callback = object : WifiManager.LocalOnlyHotspotCallback() {
-            override fun onStarted(res: WifiManager.LocalOnlyHotspotReservation) {
-                reservation = res
-                @Suppress("DEPRECATION")
-                val config = res.wifiConfiguration
-                val ssid = config?.SSID ?: res.softApConfiguration?.ssid ?: "(unknown)"
-                @Suppress("DEPRECATION")
-                val password = config?.preSharedKey ?: res.softApConfiguration?.passphrase ?: "(unknown)"
-                status.value = HotspotState.On(ssid = ssid.trim('"'), password = password)
-            }
+        val wantsCustom = trimmedSsid != null || trimmedPassword != null
 
-            override fun onStopped() {
-                reservation = null
-                status.value = HotspotState.Off
+        if (wantsCustom && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val customCallback = makeCallback(note = null, onFailedOverride = { reason ->
+                // The platform accepted the call but refused the custom config: retry with
+                // Android's own name/password rather than leaving the hotspot off.
+                startPlain(wifiManager, fallbackNote(reason))
+            })
+            val error = try {
+                startWithCustomCredentials(context, wifiManager, customCallback, trimmedSsid, trimmedPassword)
+                null
+            } catch (e: Throwable) {
+                unwrap(e)
             }
-
-            override fun onFailed(reason: Int) {
-                reservation = null
-                status.value = HotspotState.Failed(
-                    when (reason) {
-                        WifiManager.LocalOnlyHotspotCallback.ERROR_NO_CHANNEL -> "No Wi-Fi channel available"
-                        WifiManager.LocalOnlyHotspotCallback.ERROR_GENERIC -> "Generic failure"
-                        WifiManager.LocalOnlyHotspotCallback.ERROR_INCOMPATIBLE_MODE ->
-                            "Wi-Fi is in a mode that can't host a hotspot right now"
-                        WifiManager.LocalOnlyHotspotCallback.ERROR_TETHERING_DISALLOWED ->
-                            "Tethering is disallowed on this device (MDM/admin policy)"
-                        else -> "Failed (code $reason)"
-                    },
-                )
-            }
-        }
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (trimmedSsid != null || trimmedPassword != null)) {
-                startWithCustomCredentials(context, wifiManager, callback, trimmedSsid, trimmedPassword)
-            } else {
-                wifiManager.startLocalOnlyHotspot(callback, Handler(Looper.getMainLooper()))
-            }
-        } catch (e: Exception) {
-            reservation = null
-            status.value = HotspotState.Failed(e.message ?: e.toString())
+            if (error != null) startPlain(wifiManager, fallbackNote(describe(error)))
+        } else {
+            startPlain(
+                wifiManager,
+                if (wantsCustom) "Android ${Build.VERSION.RELEASE} doesn't support a custom hotspot name; Android chose these." else null,
+            )
         }
     }
 
+    private fun fallbackNote(reason: String): String =
+        "This phone doesn't let apps set the hotspot name/password ($reason), so Android chose " +
+            "the name and password above. Devices should join using these."
+
+    private fun startPlain(wifiManager: WifiManager, note: String?) {
+        try {
+            wifiManager.startLocalOnlyHotspot(makeCallback(note, onFailedOverride = null), Handler(Looper.getMainLooper()))
+        } catch (e: Throwable) {
+            reservation = null
+            status.value = HotspotState.Failed(describe(unwrap(e)))
+        }
+    }
+
+    private fun makeCallback(
+        note: String?,
+        onFailedOverride: ((String) -> Unit)?,
+    ) = object : WifiManager.LocalOnlyHotspotCallback() {
+        override fun onStarted(res: WifiManager.LocalOnlyHotspotReservation) {
+            reservation = res
+            var ssid: String? = null
+            var password: String? = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching {
+                    val soft = res.softApConfiguration
+                    ssid = soft.ssid
+                    password = soft.passphrase
+                }
+            }
+            if (ssid == null || password == null) {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    val config = res.wifiConfiguration
+                    if (ssid == null) ssid = config?.SSID
+                    if (password == null) password = config?.preSharedKey
+                }
+            }
+            status.value = HotspotState.On(
+                ssid = (ssid ?: "(unknown)").trim('"'),
+                password = password ?: "(unknown)",
+                note = note,
+            )
+        }
+
+        override fun onStopped() {
+            reservation = null
+            status.value = HotspotState.Off
+        }
+
+        override fun onFailed(reason: Int) {
+            reservation = null
+            val text = when (reason) {
+                ERROR_NO_CHANNEL -> "No Wi-Fi channel available"
+                ERROR_GENERIC -> "Generic failure"
+                ERROR_INCOMPATIBLE_MODE -> "Wi-Fi is in a mode that can't host a hotspot right now (turn off the normal hotspot/tethering first)"
+                ERROR_TETHERING_DISALLOWED -> "Tethering is disallowed on this device (MDM/admin policy)"
+                else -> "Failed (code $reason)"
+            }
+            if (onFailedOverride != null) onFailedOverride(text) else status.value = HotspotState.Failed(text)
+        }
+    }
+
+    private fun unwrap(e: Throwable): Throwable =
+        if (e is java.lang.reflect.InvocationTargetException && e.targetException != null) e.targetException else e
+
+    private fun describe(e: Throwable): String = when (e) {
+        is NoSuchMethodException -> "not supported by this Android version"
+        is SecurityException -> "permission denied by Android"
+        else -> e.message ?: e.javaClass.simpleName
+    }
+
     /**
-     * [SoftApConfiguration.Builder.setSsid]/[SoftApConfiguration.Builder.setPassphrase] and
-     * [WifiManager]'s 3-arg `startLocalOnlyHotspot(SoftApConfiguration, Executor, Callback)`
-     * overload aren't resolvable against this project's local SDK stub jars (every locally
-     * installed platform here — 30 through 35 — ships a `SoftApConfiguration.Builder` missing
-     * both setters, and even android-36's names the 3-arg overload differently) even though real
-     * API 30+ devices have all of it. Reflection sidesteps the broken stub at compile time and
-     * resolves against whatever the real device actually exposes at runtime.
+     * Builds a [SoftApConfiguration] with the saved name/password and hands it to the
+     * config-taking `startLocalOnlyHotspot` overload, all through reflection: the builder's
+     * setters and that overload are system/hidden API before Android 16, and their names and
+     * signatures differ between versions (`setSsid(String)` on 11-12, `setWifiSsid(WifiSsid)`
+     * from 13, `startLocalOnlyHotspotWithConfiguration` on 16). Every candidate is tried; if the
+     * device exposes none of them (most phones block hidden API for normal apps), this throws and
+     * [start] falls back to Android's own generated name/password instead of failing.
      */
     private fun startWithCustomCredentials(
         context: Context,
@@ -142,23 +193,38 @@ object HotspotManager {
     ) {
         val builder = SoftApConfiguration.Builder()
         val builderClass = builder.javaClass
-        if (ssid != null) {
-            builderClass.getMethod("setSsid", CharSequence::class.java).invoke(builder, ssid)
-        }
+        if (ssid != null) setSsid(builderClass, builder, ssid)
         if (password != null) {
             builderClass
-                .getMethod("setPassphrase", CharSequence::class.java, Int::class.javaPrimitiveType)
+                .getMethod("setPassphrase", String::class.java, Int::class.javaPrimitiveType)
                 .invoke(builder, password, SoftApConfiguration.SECURITY_TYPE_WPA2_PSK)
         }
         val config = builder.build()
 
-        val method = WifiManager::class.java.methods.firstOrNull { m ->
-            m.parameterTypes.size == 3 &&
+        val candidates = WifiManager::class.java.methods.filter { m ->
+            (m.name == "startLocalOnlyHotspotWithConfiguration" || m.name == "startLocalOnlyHotspot") &&
+                m.parameterTypes.size == 3 &&
                 m.parameterTypes[0] == SoftApConfiguration::class.java &&
                 m.parameterTypes[1] == java.util.concurrent.Executor::class.java &&
                 WifiManager.LocalOnlyHotspotCallback::class.java.isAssignableFrom(m.parameterTypes[2])
-        } ?: throw NoSuchMethodException("No 3-arg SoftApConfiguration startLocalOnlyHotspot overload on this device")
-        method.invoke(wifiManager, config, context.mainExecutor, callback)
+        }.sortedBy { if (it.name == "startLocalOnlyHotspotWithConfiguration") 0 else 1 }
+        if (candidates.isEmpty()) throw NoSuchMethodException("startLocalOnlyHotspot(SoftApConfiguration, Executor, Callback)")
+        candidates.first().invoke(wifiManager, config, context.mainExecutor, callback)
+    }
+
+    private fun setSsid(builderClass: Class<*>, builder: Any, ssid: String) {
+        // Android 13+: setWifiSsid(WifiSsid.fromBytes(utf8)).
+        if (Build.VERSION.SDK_INT >= 33) {
+            val ok = runCatching {
+                val wifiSsidClass = Class.forName("android.net.wifi.WifiSsid")
+                val wifiSsid = wifiSsidClass.getMethod("fromBytes", ByteArray::class.java)
+                    .invoke(null, ssid.toByteArray(Charsets.UTF_8))
+                builderClass.getMethod("setWifiSsid", wifiSsidClass).invoke(builder, wifiSsid)
+            }.isSuccess
+            if (ok) return
+        }
+        // Android 11-12 (and some later builds): setSsid(String).
+        builderClass.getMethod("setSsid", String::class.java).invoke(builder, ssid)
     }
 
     fun stop() {

@@ -36,6 +36,9 @@ import kotlinx.coroutines.launch
 class ClinicHostForegroundService : Service() {
 
     private var handle: ServerHandle? = null
+
+    /** Android drops multicast on Wi-Fi without this, so `<name>.local` (mDNS) would never answer. */
+    private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -88,6 +91,12 @@ class ClinicHostForegroundService : Service() {
                 "AI_ENABLED" -> settings.aiEnabled.toString()
                 "ANTHROPIC_API_KEY" -> settings.anthropicApiKey
                 "AI_MOCK_MODE" -> settings.aiMockMode.toString()
+                "DUCKDNS_DOMAIN" -> settings.duckDnsDomain
+                "DUCKDNS_TOKEN" -> settings.duckDnsToken
+                "HTTPS_PORT" -> settings.httpsPort.toString()
+                "TLS_DIR" -> File(applicationContext.filesDir, "tls").absolutePath
+                "LOCAL_HTTPS" -> settings.localHttpsEnabled.toString()
+                "LOCAL_HOSTNAME" -> settings.localHostName
                 else -> null
             }
         }
@@ -113,6 +122,12 @@ class ClinicHostForegroundService : Service() {
             val addresses = NetworkUtils.currentLanAddresses()
             status.value = ServerStatus.Running(port = config.serverPort, lanAddresses = addresses, startedAt = java.time.Instant.now())
             DiscoveryResponder.start(applicationContext, config.serverPort)
+            if (config.localHttpsEnabled && multicastLock == null) {
+                multicastLock = runCatching {
+                    (applicationContext.getSystemService(WIFI_SERVICE) as android.net.wifi.WifiManager)
+                        .createMulticastLock("clinic-mdns").apply { setReferenceCounted(false); acquire() }
+                }.getOrNull()
+            }
             // Optional internet access through the cloud server: the tablet dials out, so it needs nothing
             // opened on the router and simply stays down while there is no internet.
             PublicTunnelHost.sync(applicationContext)
@@ -180,6 +195,8 @@ class ClinicHostForegroundService : Service() {
 
     override fun onDestroy() {
         DiscoveryResponder.stop()
+        runCatching { multicastLock?.release() }
+        multicastLock = null
         PublicTunnelHost.stop()
         handle?.stop()
         handle = null

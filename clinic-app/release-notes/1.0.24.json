@@ -1,0 +1,5 @@
+{
+  "ar": "• إصلاح: بيع فاتورة فيها مادة غير مسجلة في الكتالوج كان يفشل على السيرفر («Internal server error») ويبقى معلّقاً. حدّث جهاز السيرفر وستُرسل الفاتورة المعلّقة تلقائياً.",
+  "en": "• Fix: a sale with an item that isn't in the catalog failed on the server (\"Internal server error\") and stayed pending. Update the server device and the pending sale is sent on its own.",
+  "mandatory": false
+}

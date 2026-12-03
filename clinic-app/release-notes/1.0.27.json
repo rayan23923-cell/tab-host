@@ -1,0 +1,5 @@
+{
+  "ar": "• لوحة السيرفر (الوضع البسيط والمتقدم): بطاقة «عناوين الدخول» تعرض الاسم الثابت (DNS) والرابط الآمن بالاسم وبالرقم، ورابطاً بدون شهادة (HTTP)، وصفحة تثبيت الشهادة.\n• زر نسخ بجانب كل رابط وحقل (الروابط، اسم وكلمة مرور الهوتسبوت، كلمة مرور المدير، العناوين).\n• أيقونة جديدة للعيادة (قلب مع نبض) بدل الصليب، في أيقونة التطبيق وأيقونة السيرفر.",
+  "en": "• Server dashboard (simple and advanced): an \"Addresses\" card with the fixed name (DNS), the secure links by name and by number, a link without certificate (HTTP) and the certificate setup page.\n• A copy button beside every link and field (links, hotspot name and password, admin password, addresses).\n• New clinic icon (a heart with a pulse) instead of the cross, for the app and the server.",
+  "mandatory": false
+}

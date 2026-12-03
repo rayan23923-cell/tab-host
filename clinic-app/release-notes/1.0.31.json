@@ -1,0 +1,5 @@
+{
+  "ar": "• تطبيق السيرفر، الهوتسبوت المحلي: إصلاح خطأ «Could not start hotspot: ...setSsid» عند حفظ اسم وكلمة سر مخصصة. يحاول التطبيق الآن الطريقة المناسبة لإصدار أندرويد في الجهاز، وإذا كان الهاتف لا يسمح للتطبيقات باختيار الاسم وكلمة السر يشغّل الهوتسبوت بالاسم وكلمة السر التي يختارها أندرويد ويعرضهما مع رمز QR بدل أن يفشل.\n• طلب إذن «الأجهزة القريبة» على أندرويد 13 وما بعده، وهو مطلوب لتشغيل الهوتسبوت.",
+  "en": "• Server app, local hotspot: fixed \"Could not start hotspot: ...setSsid\" when a custom name/password is saved. The app now tries the right method for the device's Android version; if the phone doesn't let apps choose the name/password, it starts the hotspot with Android's own name and password and shows them (with the QR code) instead of failing.\n• Asks for the \"Nearby devices\" permission on Android 13+, which the hotspot needs.",
+  "mandatory": false
+}

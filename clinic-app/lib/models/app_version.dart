@@ -21,6 +21,18 @@ class AppVersion {
     required this.checksum,
   });
 
+  AppVersion copyWith({String? releaseNotes, bool? isMandatory}) => AppVersion(
+        version: version,
+        buildNumber: buildNumber,
+        downloadUrl: downloadUrl,
+        releaseNotes: releaseNotes ?? this.releaseNotes,
+        releaseDate: releaseDate,
+        fileSizeBytes: fileSizeBytes,
+        platform: platform,
+        isMandatory: isMandatory ?? this.isMandatory,
+        checksum: checksum,
+      );
+
   // Convert to JSON for Firebase
   Map<String, dynamic> toJson() => {
     'version': version,
