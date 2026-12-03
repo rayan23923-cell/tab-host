@@ -1,11 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart' as esc_pos;
-import 'package:flutter_thermal_printer/flutter_thermal_printer.dart' hide Printer, PaperSize;
 import 'package:flutter_thermal_printer/utils/printer.dart' show Printer;
 import '../services/printer_service.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'dart:io';
+import 'dart:io' hide Platform;
+import '../platform/platform.dart';
 import 'dart:typed_data'; 
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart' show PaperSize;
 

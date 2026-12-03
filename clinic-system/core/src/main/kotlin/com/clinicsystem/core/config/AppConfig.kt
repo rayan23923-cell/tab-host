@@ -76,6 +76,14 @@ data class AppConfig(
      * are set, since flipping this on is an explicit "use fake data" choice.
      */
     val aiMockMode: Boolean,
+    /**
+     * Folder holding a `flutter build web` output of clinic-app to serve at `/`, so any browser
+     * on the clinic network can open the system at this server's address. Null (the default)
+     * still serves a web build bundled inside the server itself (classpath `webui/`), if one was
+     * packaged in; see `:api`'s WebUi.kt. Setting this lets a deployment swap the web build
+     * without rebuilding the server.
+     */
+    val webUiPath: String? = null,
 ) {
     val isProduction: Boolean get() = environment != "development"
 
@@ -134,6 +142,7 @@ data class AppConfig(
                 anthropicApiKey = env("ANTHROPIC_API_KEY")?.takeIf { it.isNotBlank() },
                 aiModel = env("AI_MODEL") ?: DEFAULT_AI_MODEL,
                 aiMockMode = env("AI_MOCK_MODE")?.toBooleanStrictOrNull() ?: false,
+                webUiPath = env("WEB_UI_PATH")?.takeIf { it.isNotBlank() },
             )
         }
 

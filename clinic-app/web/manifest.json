@@ -1,11 +1,11 @@
 {
-    "name": "mikrotik_manager",
-    "short_name": "mikrotik_manager",
+    "name": "A-ZO Clinic",
+    "short_name": "A-ZO",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "A-ZO Clinic Manager",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

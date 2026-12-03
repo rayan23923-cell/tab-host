@@ -36,6 +36,8 @@ import com.clinicsystem.api.routes.pharmacyRoutes
 import com.clinicsystem.api.routes.queueRoutes
 import com.clinicsystem.api.routes.queueWindowRoutes
 import com.clinicsystem.api.routes.xrayRoutes
+import com.clinicsystem.api.routes.resolveWebUiSource
+import com.clinicsystem.api.routes.webUiRoutes
 import com.clinicsystem.core.config.AppConfig
 import com.clinicsystem.core.sms.NoOpSmsSender
 import com.clinicsystem.core.sms.SmsSender
@@ -345,5 +347,7 @@ fun Application.module(
         aiRoutes(aiService, clinicUsers, jwtService, patientService)
         smsRoutes(smsSender, clinicUsers, jwtService)
         realtimeRoutes(clinicUsers, jwtService)
+        // Last and lowest-priority: the browser version of the app at "/", when one is available.
+        resolveWebUiSource(config.webUiPath)?.let { webUiRoutes(it) }
     }
 }

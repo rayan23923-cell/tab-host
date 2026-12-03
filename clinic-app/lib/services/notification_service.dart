@@ -4,7 +4,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:flutter/foundation.dart';
 import 'dart:async';
-import 'dart:io' show Platform;
+import '../platform/platform.dart';
 import '../models/follow_up.dart';
 
 class NotificationService {
