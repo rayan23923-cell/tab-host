@@ -111,7 +111,9 @@ jobs:
         if: always()
         with:
           name: panel-screens
-          path: shots
+          path: |
+            shots
+            shots-running
           retention-days: 7
           if-no-files-found: ignore
 
@@ -160,6 +162,12 @@ jobs:
           $login = curl.exe -s --max-time 30 -H 'Content-Type: application/json' --data-binary '@login.json' http://127.0.0.1:8080/api/v1/auth/login
           if (($login -join '') -notmatch 'accessToken|token') { Write-Host $login; throw 'Admin login failed.' }
           Write-Host 'Admin login OK'
+
+          # Pictures of the panel while the server runs (status, addresses, admin login), printed
+          # into the log too so they can be read without downloading the artifact.
+          $p = Start-Process -FilePath "$root\AzoClinicHost.exe" -ArgumentList '--screenshots','shots-running' -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'The screenshots did not finish.' }
+          Get-ChildItem shots-running\*.png | ForEach-Object { Write-Host ("PNG64 " + $_.Name + " " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))) }
 
           Write-Host 'Backup while the server runs'
           $p = Start-Process -FilePath "$root\AzoClinicHost.exe" -ArgumentList '--backup' -Wait -PassThru

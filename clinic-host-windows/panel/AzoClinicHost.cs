@@ -69,6 +69,8 @@ namespace AzoClinicHost
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                // Pictures of the panel with a server that is already running show it as running.
+                engine.AdoptRunning();
                 var form = new MainForm(engine, false);
                 form.ScreenshotDir = Path.GetFullPath(args[shots + 1]);
                 Application.Run(form);
@@ -251,6 +253,11 @@ namespace AzoClinicHost
             catch { }
             var h = Logged;
             if (h != null) h(line);
+        }
+
+        public void AdoptRunning()
+        {
+            if (Healthy()) SetState(State.Running);
         }
 
         void SetState(State s)
