@@ -1363,7 +1363,28 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     if (results == null || results.isEmpty || !context.mounted) return;
 
     final provider = context.read<PatientProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.read<L10nProvider>();
+    var failed = 0;
     for (final result in results) {
+      if (kIsWeb) {
+        // The browser has no device storage for a local copy: send the photo's bytes straight
+        // to the server (uploadImage below needs a real file path).
+        try {
+          await provider.addPatientFileFromBytes(
+            widget.patientId,
+            kind: 'photo',
+            bytes: await result.photo.readAsBytes(),
+            filename: result.photo.name.isNotEmpty ? result.photo.name : 'guided_${DateTime.now().millisecondsSinceEpoch}.jpg',
+            templateTag: result.templateLabel,
+            caseTag: caseLabel.isEmpty ? null : caseLabel,
+          );
+        } catch (e) {
+          debugPrint('Guided capture upload failed: $e');
+          failed++;
+        }
+        continue;
+      }
       await provider.uploadImage(
         widget.patientId,
         result.file,
@@ -1371,11 +1392,13 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         caseTag: caseLabel.isEmpty ? null : caseLabel,
       );
     }
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.read<L10nProvider>().translate('guided_session_saved'))),
-      );
-    }
+    if (mounted) setState(() {});
+    messenger.showSnackBar(SnackBar(
+      backgroundColor: failed > 0 ? Colors.red.shade700 : null,
+      content: Text(failed > 0
+          ? (l10n.isArabic ? 'تعذر رفع $failed من ${results.length} صور' : 'Could not upload $failed of ${results.length} photos')
+          : l10n.translate('guided_session_saved')),
+    ));
   }
 
   void _compareFolioSelection(BuildContext context) {
@@ -1515,7 +1538,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                                   MaterialPageRoute(builder: (context) => ImageMarkupScreen(imagePath: path)),
                                 );
                                 if (result == true) {
-                                  await FileImage(File(path)).evict();
+                                  if (!kIsWeb) await FileImage(File(path)).evict();
                                   setState(() {});
                                 }
                               } else if (val == 'crop') {
@@ -1532,7 +1555,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                                 );
                                 if (croppedFile != null) {
                                   await File(croppedFile.path).copy(path);
-                                  await FileImage(File(path)).evict();
+                                  if (!kIsWeb) await FileImage(File(path)).evict();
                                   setState(() {});
                                 }
                               } else if (val == 'share') {
@@ -1653,7 +1676,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                                   MaterialPageRoute(builder: (context) => ImageMarkupScreen(imagePath: path))
                                 );
                                 if (result == true) {
-                                  await FileImage(File(path)).evict();
+                                  if (!kIsWeb) await FileImage(File(path)).evict();
                                   setState(() {});
                                 }
                               } else if (val == 'share') {
@@ -1672,7 +1695,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                                 );
                                 if (croppedFile != null) {
                                   await File(croppedFile.path).copy(path);
-                                  await FileImage(File(path)).evict();
+                                  if (!kIsWeb) await FileImage(File(path)).evict();
                                   setState(() {});
                                 }
                               } else if (val == 'tag') {

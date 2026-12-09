@@ -95,17 +95,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 8),
           
-          _buildSettingsGroup(context, l10n.translate('general'), [
-            // Available to every role regardless of permissions — merged in from the old
-            // MainDrawer, which was the only other place these lived.
-            _buildSettingItem(
-              context,
-              l10n.translate('language'),
-              Icons.language,
-              null,
-              color: Colors.teal,
-              onTap: () => showDialog(context: context, builder: (context) => const LanguageSettingsDialog()),
-            ),
+          // Language, theme, notifications and the account are in the quick row above, so they
+          // aren't repeated here. Each item appears once, grouped by what it is about.
+          _buildSettingsGroup(context, l10n.isArabic ? 'العيادة' : 'Clinic', [
             if (userProvider.canAccess('clinic_info'))
             _buildSettingItem(
               context,
@@ -113,30 +105,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Icons.business_center_outlined,
               '/clinic_info',
               color: Colors.blueGrey.shade700,
-            ),
-            if (userProvider.canAccess('printers'))
-            _buildSettingItem(
-              context,
-              l10n.translate('printers'),
-              Icons.print_outlined,
-              '/printer',
-              color: Colors.blue,
-            ),
-            if (userProvider.canAccess('designer'))
-            _buildSettingItem(
-              context,
-              l10n.translate('designer'),
-              Icons.design_services_outlined,
-              '/ticket_designer',
-              color: Colors.indigo,
-            ),
-            if (userProvider.canAccess('templates'))
-            _buildSettingItem(
-              context,
-              l10n.translate('templates'),
-              Icons.list_alt_outlined,
-              '/templates',
-              color: Colors.deepPurple,
             ),
             if (userProvider.canAccess('system_users'))
             _buildSettingItem(
@@ -146,28 +114,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               '/system_users',
               color: Colors.brown,
             ),
-            if (userProvider.canAccess('archived_patients'))
+            if (userProvider.canAccess('services'))
             _buildSettingItem(
               context,
-              l10n.translate('archived_patients'),
-              Icons.archive_outlined,
-              '/archived_patients',
-              color: Colors.orange.shade700,
+              l10n.translate('services'),
+              Icons.price_change_outlined,
+              '/services',
+              color: Colors.teal.shade800,
             ),
-          ]),
-
-          _buildSettingsGroup(context, l10n.translate('connectivity'), [
-            _buildSettingItem(
-              context,
-              l10n.translate('keyboard'),
-              Icons.keyboard_outlined,
-              null,
-              color: Colors.blueGrey.shade800,
-              onTap: () => _showKeyboardOptions(context),
-            ),
-          ]),
-
-          _buildSettingsGroup(context, l10n.translate('management'), [
             if (userProvider.canAccess('catalog_settings'))
             _buildSettingItem(
               context,
@@ -184,24 +138,65 @@ class _SettingsScreenState extends State<SettingsScreen> {
               '/medical_conditions',
               color: Colors.redAccent,
             ),
-            if (userProvider.canAccess('services'))
+            if (userProvider.canAccess('archived_patients'))
             _buildSettingItem(
               context,
-              l10n.translate('services'),
-              Icons.price_change_outlined,
-              '/services',
-              color: Colors.teal.shade800,
+              l10n.translate('archived_patients'),
+              Icons.archive_outlined,
+              '/archived_patients',
+              color: Colors.orange.shade700,
+            ),
+            if (userProvider.canAccess('subscription'))
+            _buildSettingItem(context, l10n.translate('subscription'), Icons.subscriptions, null),
+          ]),
+
+          _buildSettingsGroup(context, l10n.isArabic ? 'الطباعة' : 'Printing', [
+            if (userProvider.canAccess('printers'))
+            _buildSettingItem(
+              context,
+              l10n.translate('printers'),
+              Icons.print_outlined,
+              '/printer',
+              color: Colors.blue,
+            ),
+            if (userProvider.canAccess('printing_settings'))
+            _buildSettingItem(context, l10n.translate('printing_settings'), Icons.print_rounded, '/printing_settings'),
+            if (userProvider.canAccess('designer'))
+            _buildSettingItem(
+              context,
+              l10n.translate('designer'),
+              Icons.design_services_outlined,
+              '/ticket_designer',
+              color: Colors.indigo,
+            ),
+            if (userProvider.canAccess('templates'))
+            _buildSettingItem(
+              context,
+              l10n.translate('templates'),
+              Icons.list_alt_outlined,
+              '/templates',
+              color: Colors.deepPurple,
             ),
           ]),
 
-          _buildSettingsGroup(context, l10n.translate('subscription_and_printing'), [
-            if (userProvider.canAccess('subscription'))
-            _buildSettingItem(context, l10n.translate('subscription'), Icons.subscriptions, null),
-            if (userProvider.canAccess('printing_settings'))
-            _buildSettingItem(context, l10n.translate('printing_settings'), Icons.print_rounded, '/printing_settings'),
-          ]),
-
-          _buildSettingsGroup(context, l10n.translate('system_audio'), [
+          _buildSettingsGroup(context, l10n.isArabic ? 'الشاشة والإدخال' : 'Screen & input', [
+            _buildSettingItem(
+              context,
+              context.watch<L10nProvider>().isArabic ? 'اختيار الأقسام المعروضة' : 'Choose the sections shown',
+              Icons.dashboard_customize_outlined,
+              null,
+              color: Colors.teal,
+              subtitle: context.watch<L10nProvider>().isArabic ? 'أخفِ الأقسام التي لا تستخدمها' : "Hide the sections you don't use",
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MenuSetupScreen())),
+            ),
+            _buildSettingItem(
+              context,
+              l10n.translate('keyboard'),
+              Icons.keyboard_outlined,
+              null,
+              color: Colors.blueGrey.shade800,
+              onTap: () => _showKeyboardOptions(context),
+            ),
              if (userProvider.canAccess('tv_setup'))
              _buildSettingItem(
               context,
@@ -210,13 +205,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               '/tv_setup',
               color: Colors.blue.shade800,
             ),
-            if (userProvider.canAccess('logs'))
+          ]),
+
+          _buildSettingsGroup(context, l10n.isArabic ? 'النظام' : 'System', [
+            if (userProvider.canAccess('system_settings'))
             _buildSettingItem(
               context,
-              l10n.translate('logs'),
-              Icons.history_edu_outlined,
-              '/logs',
+              l10n.translate('system_settings'),
+              Icons.settings_applications_outlined,
+              null,
               color: Colors.blueGrey,
+              onTap: () => _showSystemSettingsDialog(context, l10n),
             ),
             if (userProvider.canAccess('backup'))
             _buildSettingItem(
@@ -227,45 +226,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               color: Colors.blueGrey.shade600,
               onTap: () => _showBackupDialog(context, l10n),
             ),
+            if (userProvider.canAccess('logs'))
             _buildSettingItem(
               context,
-              l10n.translate('theme'),
-              Icons.palette_outlined,
-              null,
-              color: Colors.purple,
-              onTap: () => _showThemeDialog(context, l10n),
-            ),
-            _buildSettingItem(
-              context,
-              l10n.translate('notification_settings'),
-              Icons.notifications_active_outlined,
-              null,
-              color: Colors.orange.shade800,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (context) => const NotificationSettingsScreen()),
-              ),
-            ),
-            if (userProvider.canAccess('system_settings'))
-            _buildSettingItem(
-              context,
-              l10n.translate('system_settings'),
-              Icons.settings_applications_outlined,
-              null,
+              l10n.translate('logs'),
+              Icons.history_edu_outlined,
+              '/logs',
               color: Colors.blueGrey,
-              onTap: () => _showSystemSettingsDialog(context, l10n),
-            ),
-          ]),
-          
-          _buildSettingsGroup(context, context.watch<L10nProvider>().isArabic ? 'الشاشة الرئيسية' : 'Home screen', [
-            _buildSettingItem(
-              context,
-              context.watch<L10nProvider>().isArabic ? 'اختيار الأقسام المعروضة' : 'Choose the sections shown',
-              Icons.dashboard_customize_outlined,
-              null,
-              color: Colors.teal,
-              subtitle: context.watch<L10nProvider>().isArabic ? 'أخفِ الأقسام التي لا تستخدمها' : "Hide the sections you don't use",
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MenuSetupScreen())),
             ),
           ]),
 

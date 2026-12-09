@@ -952,6 +952,8 @@ class PatientProvider with ChangeNotifier {
     required String kind,
     required Uint8List bytes,
     required String filename,
+    String? templateTag,
+    String? caseTag,
   }) async {
     final index = _patients.indexWhere((pp) => pp.id == patientId);
     if (index == -1) return;
@@ -969,7 +971,17 @@ class PatientProvider with ChangeNotifier {
     final patient = _patients[_patients.indexWhere((pp) => pp.id == patientId)];
     final updated = kind == 'radiograph'
         ? patient.copyWith(radiographPaths: [...patient.radiographPaths, remoteUrl])
-        : patient.copyWith(imagePaths: [...patient.imagePaths, remoteUrl]);
+        : patient.copyWith(
+            imagePaths: [...patient.imagePaths, remoteUrl],
+            photoTemplateTags: {
+              ...patient.photoTemplateTags,
+              if (templateTag != null) remoteUrl: templateTag,
+            },
+            photoCaseTags: {
+              ...patient.photoCaseTags,
+              if (caseTag != null && caseTag.isNotEmpty) remoteUrl: caseTag,
+            },
+          );
     await _persistAndSync(_patients.indexOf(patient), updated);
   }
 
