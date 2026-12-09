@@ -100,13 +100,23 @@ class PatientProvider with ChangeNotifier {
   Future<void> _persistAndSync(int index, Patient updatedPatient) async {
     final unsyncedPatient = updatedPatient.copyWith(isSynced: false);
     _patients[index] = unsyncedPatient;
-    await _localDb.savePatient(unsyncedPatient.toJson(), isSynced: false);
+    // The local database is only a cache: in the browser there is none (sqflite has no web
+    // backend), and a failure there must not stop the change from reaching the server.
+    try {
+      await _localDb.savePatient(unsyncedPatient.toJson(), isSynced: false);
+    } catch (e) {
+      debugPrint('PatientProvider: local save skipped: $e');
+    }
     notifyListeners();
 
     final success = await _syncPatientToApi(unsyncedPatient);
     if (success) {
       _patients[index] = unsyncedPatient.copyWith(isSynced: true);
-      await _localDb.updatePatientSyncStatus(unsyncedPatient.id, true);
+      try {
+        await _localDb.updatePatientSyncStatus(unsyncedPatient.id, true);
+      } catch (e) {
+        debugPrint('PatientProvider: local sync flag skipped: $e');
+      }
     }
     notifyListeners();
   }
@@ -931,6 +941,36 @@ class PatientProvider with ChangeNotifier {
         await _promoteToRemoteFile(patientId, kind: 'photo', localPath: newPath, remoteUrl: remoteUrl);
       }
     }
+  }
+
+  /// Adds a picked photo or radiograph from its bytes. This is what the browser version uses: it
+  /// has no device storage to keep a local copy in, so the file goes straight to clinic-system
+  /// and the record stores the server's reference. Throws when the upload fails, so the screen can
+  /// say so instead of the picture silently not appearing.
+  Future<void> addPatientFileFromBytes(
+    String patientId, {
+    required String kind,
+    required Uint8List bytes,
+    required String filename,
+  }) async {
+    final index = _patients.indexWhere((pp) => pp.id == patientId);
+    if (index == -1) return;
+    final clinicId = _currentUser?.clinicId;
+    if (clinicId == null) throw StateError('No clinic selected');
+    final response = await _api.uploadPatientFileBytes(
+      clinicId: clinicId,
+      patientId: patientId,
+      kind: kind,
+      bytes: bytes,
+      filename: filename,
+    );
+    final remoteUrl = response['url'] as String?;
+    if (remoteUrl == null) throw StateError('The server did not return the file');
+    final patient = _patients[_patients.indexWhere((pp) => pp.id == patientId)];
+    final updated = kind == 'radiograph'
+        ? patient.copyWith(radiographPaths: [...patient.radiographPaths, remoteUrl])
+        : patient.copyWith(imagePaths: [...patient.imagePaths, remoteUrl]);
+    await _persistAndSync(_patients.indexOf(patient), updated);
   }
 
   Future<void> addRadiograph(String patientId, String sourcePath, {List<String>? tags}) async {

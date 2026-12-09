@@ -7,6 +7,7 @@ import 'package:azo_clinic/widgets/dicom_thumbnail_widget.dart';
 import '../widgets/pdf_zoom_viewer_widget.dart';
 import 'package:uuid/uuid.dart';
 import 'package:provider/provider.dart';
+import '../utils/widget_capture.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -63,6 +64,7 @@ import '../widgets/cosmetic/cosmetic_session_card.dart';
 import '../widgets/cosmetic/cosmetic_session_sheet.dart';
 import '../models/cosmetic_service.dart';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:ui' as ui;
 import '../models/oral_condition.dart';
 import '../models/medical_condition.dart';
@@ -103,6 +105,18 @@ Widget _patientFileImage(
       height: height,
       headers: api.fileAuthHeaders,
       errorBuilder: errorBuilder,
+    );
+  }
+  if (kIsWeb) {
+    // A path on another device's storage (a picture that hasn't reached the server yet) can't
+    // be opened from the browser.
+    return SizedBox(
+      width: width,
+      height: height,
+      child: const ColoredBox(
+        color: Color(0xFFECEFF1),
+        child: Center(child: Icon(Icons.cloud_off, color: Colors.black38)),
+      ),
     );
   }
   return Image.file(File(path), fit: fit, width: width, height: height, errorBuilder: errorBuilder);
@@ -694,9 +708,44 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
 
     final XFile? image = await _picker.pickImage(source: source);
     if (image != null) {
-      if (context.mounted) {
+      if (!context.mounted) return;
+      if (kIsWeb) {
+        await _uploadPickedBytes(context, kind: 'photo', filename: image.name, read: image.readAsBytes);
+      } else {
         await context.read<PatientProvider>().uploadImage(widget.patientId, File(image.path));
       }
+    }
+  }
+
+  /// Browser upload: the picked file only exists as bytes, so it goes straight to the server.
+  /// Shows progress and the result, since a failed upload would otherwise just look like nothing.
+  Future<void> _uploadPickedBytes(
+    BuildContext context, {
+    required String kind,
+    required String filename,
+    required Future<Uint8List> Function() read,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final isArabic = context.read<L10nProvider>().isArabic;
+    final provider = context.read<PatientProvider>();
+    messenger.showSnackBar(SnackBar(
+      content: Text(isArabic ? 'جارٍ رفع الصورة...' : 'Uploading...'),
+      duration: const Duration(seconds: 30),
+    ));
+    try {
+      final bytes = await read();
+      await provider.addPatientFileFromBytes(widget.patientId, kind: kind, bytes: bytes, filename: filename);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(isArabic ? 'تم رفع الصورة' : 'Uploaded')));
+      if (mounted) setState(() {});
+    } catch (e) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          backgroundColor: Colors.red.shade700,
+          content: Text(isArabic ? 'تعذر رفع الصورة: $e' : 'Upload failed: $e'),
+        ));
     }
   }
 
@@ -706,8 +755,15 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
       final FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['jpg', 'jpeg', 'png', 'dcm'],
+        withData: kIsWeb,
       );
 
+      if (kIsWeb && result != null && result.files.single.bytes != null) {
+        final picked = result.files.single;
+        if (!mounted) return;
+        await _uploadPickedBytes(context, kind: 'radiograph', filename: picked.name, read: () async => picked.bytes!);
+        return;
+      }
       if (result != null && result.files.single.path != null) {
         final file = File(result.files.single.path!);
         await context.read<PatientProvider>().uploadRadiograph(widget.patientId, file);
@@ -4493,28 +4549,14 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
       };
     });
 
-    // Wait for the ticket UI to build
-    await Future.delayed(const Duration(milliseconds: 600));
-    final RenderRepaintBoundary? boundary = _printKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
-    
-    if (boundary == null) return;
-
-    int retries = 0;
-    while (boundary.debugNeedsPaint && retries < 15) {
-      await Future.delayed(const Duration(milliseconds: 100));
-      retries++;
-    }
-
     try {
-      final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-      final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      
-      if (byteData != null) {
-        final Uint8List pngBytes = byteData.buffer.asUint8List();
-        await printerProvider.printReceiptImage(pngBytes);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sent to thermal printer!')));
-        }
+      final pngBytes = await captureBoundaryPng(_printKey, settle: const Duration(milliseconds: 400));
+      if (pngBytes == null) return;
+      final ok = await printerProvider.printReceiptImage(pngBytes);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(ok ? 'Sent to thermal printer!' : 'Could not reach the printer'),
+        ));
       }
     } catch (e) {
       debugPrint('Error printing treatment plan: $e');
