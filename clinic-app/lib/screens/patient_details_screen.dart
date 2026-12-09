@@ -7,6 +7,7 @@ import 'package:azo_clinic/widgets/dicom_thumbnail_widget.dart';
 import '../widgets/pdf_zoom_viewer_widget.dart';
 import 'package:uuid/uuid.dart';
 import 'package:provider/provider.dart';
+import '../utils/widget_capture.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -4493,28 +4494,14 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
       };
     });
 
-    // Wait for the ticket UI to build
-    await Future.delayed(const Duration(milliseconds: 600));
-    final RenderRepaintBoundary? boundary = _printKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
-    
-    if (boundary == null) return;
-
-    int retries = 0;
-    while (boundary.debugNeedsPaint && retries < 15) {
-      await Future.delayed(const Duration(milliseconds: 100));
-      retries++;
-    }
-
     try {
-      final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-      final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      
-      if (byteData != null) {
-        final Uint8List pngBytes = byteData.buffer.asUint8List();
-        await printerProvider.printReceiptImage(pngBytes);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sent to thermal printer!')));
-        }
+      final pngBytes = await captureBoundaryPng(_printKey, settle: const Duration(milliseconds: 400));
+      if (pngBytes == null) return;
+      final ok = await printerProvider.printReceiptImage(pngBytes);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(ok ? 'Sent to thermal printer!' : 'Could not reach the printer'),
+        ));
       }
     } catch (e) {
       debugPrint('Error printing treatment plan: $e');

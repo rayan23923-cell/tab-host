@@ -1,7 +1,3 @@
-import 'dart:io';
-import 'package:http/http.dart' as http;
-import 'package:intl/intl.dart';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -13,10 +9,6 @@ import '../providers/prescription_history_provider.dart';
 import '../providers/ticket_provider.dart';
 import '../providers/printer_provider.dart';
 import '../providers/l10n_provider.dart';
-import '../widgets/ticket_renderer.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
-import 'package:printing/printing.dart';
 import '../providers/patient_provider.dart';
 import '../models/ticket_template.dart';
 import '../providers/clinic_provider.dart';
@@ -26,8 +18,7 @@ import '../models/patient.dart';
 import '../providers/pharmacy_provider.dart';
 import '../data/pharmacy_data.dart';
 
-import '../services/google_drive_service.dart';
-import '../utils/pdf_utils.dart';
+import '../services/prescription_printer.dart';
 
 class PrescriptionScreen extends StatefulWidget {
   final String? patientName;
@@ -48,9 +39,6 @@ class PrescriptionScreen extends StatefulWidget {
 }
 
 class _PrescriptionScreenState extends State<PrescriptionScreen> {
-  final GlobalKey _printKey = GlobalKey();
-  final GoogleDriveService _driveService = GoogleDriveService();
-  Map<String, String>? _currentPrintData;
   bool _isPrinting = false;
   ui.TextDirection _inputDirection = ui.TextDirection.ltr; // Default LTR
   // Internal controller for Autocomplete to allow clearing it
@@ -481,31 +469,6 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
             ),
           ),
 
-          // Hidden Renderer for Printing
-          if (_currentPrintData != null)
-            Positioned(
-              left: -1000,
-              top: 0,
-              child: Opacity(
-                opacity: 0.01,
-                child: RepaintBoundary(
-                  key: _printKey,
-                  child: Material(
-                    color: Colors.white,
-                    child: TicketRenderer(
-                      template: (prescriptionProvider.selectedTemplateId != null 
-                        ? ticketProvider.templates[prescriptionProvider.selectedTemplateId] 
-                        : ticketProvider.getEffectiveTemplate(TicketTemplateType.prescription)) ?? ticketProvider.getEffectiveTemplate(TicketTemplateType.prescription)!,
-                      data: _currentPrintData!,
-                      headerImageId: context.read<PermissionProvider>().currentUser?.preferences['presc_header_image'],
-                      footerImageId: context.read<PermissionProvider>().currentUser?.preferences['presc_footer_image'],
-                      headerText: context.read<PermissionProvider>().currentUser?.preferences['presc_header_text'],
-                      footerText: context.read<PermissionProvider>().currentUser?.preferences['presc_footer_text'],
-                    ),
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
       ),
@@ -983,479 +946,57 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
     );
   }
 
+  /// The prescription saved by the last "Print & Save", so printing the same prescription again
+  /// (say, after turning the printer on) doesn't put a second copy in the history.
+  String? _savedSignature;
+  String? _savedId;
+
   Future<void> _printPrescription() async {
-    final ticketProvider = context.read<TicketProvider>();
     final prescriptionProvider = context.read<PrescriptionProvider>();
     final historyProvider = context.read<PrescriptionHistoryProvider>();
-    final printerProvider = context.read<PrinterProvider>();
-    final clinicProvider = context.read<ClinicProvider>();
-    
-    // Validate data
-    if (prescriptionProvider.patientName.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please enter patient name')));
+    final isArabic = context.read<L10nProvider>().isArabic;
+
+    if (prescriptionProvider.patientName.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(isArabic ? 'اكتب اسم المريض أولاً' : 'Please enter the patient name')),
+      );
       return;
     }
 
-    final paperType = prescriptionProvider.overridePaperType ?? clinicProvider.prescriptionPaperType;
-
-    if (paperType == 'Thermal') {
-      if (ticketProvider.elements.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please design a ticket first in the Designer!')),
-        );
-        return;
-      }
-      if (!printerProvider.isConnected) {
-        final connect = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Printer Disconnected'),
-            content: const Text('A thermal printer is required but not connected. Would you like to connect one now?'),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-              TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Go to Settings')),
-            ],
-          ),
-        );
-        if (connect == true) {
-          if (mounted) Navigator.pushNamed(context, '/printer');
-        }
-        return;
-      }
-    }
-
     setState(() => _isPrinting = true);
-
     try {
-      final String generatedId = DateTime.now().millisecondsSinceEpoch.toString();
-      if (paperType == 'Thermal') {
-        await _printThermal(prescriptionProvider, ticketProvider, historyProvider, printerProvider, generatedId);
-      } else {
-        await _printPdf(prescriptionProvider, historyProvider, clinicProvider, paperType, generatedId);
+      final signature = [
+        prescriptionProvider.patientName,
+        prescriptionProvider.age,
+        prescriptionProvider.sex,
+        prescriptionProvider.notes,
+        ...prescriptionProvider.selectedDrugs.map((d) => '${d.id}|${d.instructions}'),
+      ].join('\u0001');
+      if (signature != _savedSignature || _savedId == null) {
+        _savedId = DateTime.now().millisecondsSinceEpoch.toString();
+        _saveToHistory(prescriptionProvider, historyProvider, _savedId!);
+        _savedSignature = signature;
       }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
-    } finally {
-      setState(() {
-        _isPrinting = false;
-        _currentPrintData = null;
-      });
-    }
-  }
 
-  Future<void> _printThermal(
-    PrescriptionProvider prescriptionProvider,
-    TicketProvider ticketProvider,
-    PrescriptionHistoryProvider historyProvider,
-    PrinterProvider printerProvider,
-    String prescriptionId,
-  ) async {
-    setState(() {
-      final printData = prescriptionProvider.getPrintData();
-      _currentPrintData = {
-        ...printData,
-        'id': prescriptionId,
-        'prefix': prescriptionProvider.prefix,
-        'patient': '${prescriptionProvider.prefix} ${prescriptionProvider.patientName} ${prescriptionProvider.suffix}'.trim(),
-        'suffix': prescriptionProvider.suffix,
-        'age_sex': '${prescriptionProvider.age} / ${prescriptionProvider.sex}',
-        'medications_list': prescriptionProvider.selectedDrugs.map((d) => '• ${d.name}\n  (${d.instructions})').join('\n\n'),
-        'notes': prescriptionProvider.notes,
-        'date': DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now()),
-      };
-    });
-
-    await Future.delayed(const Duration(milliseconds: 600));
-    final RenderRepaintBoundary boundary = _printKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-    
-    int retries = 0;
-    while (boundary.debugNeedsPaint && retries < 15) {
-      await Future.delayed(const Duration(milliseconds: 100));
-      retries++;
-    }
-
-    final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-    final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-    
-    if (byteData != null) {
-      final Uint8List pngBytes = byteData.buffer.asUint8List();
-      _saveToHistory(prescriptionProvider, historyProvider, prescriptionId);
-      await printerProvider.printReceiptImage(pngBytes);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sent to thermal printer!')));
-    }
-  }
-
-
-
-  Future<void> _printPdf(
-    PrescriptionProvider prescriptionProvider,
-    PrescriptionHistoryProvider historyProvider,
-    ClinicProvider clinic,
-    String paperType,
-    String prescriptionId,
-  ) async {
-    final l10n = context.read<L10nProvider>();
-    final isArabic = l10n.locale.languageCode == 'ar';
-    
-    final pdf = pw.Document();
-    final theme = await PdfUtils.getPdfTheme();
-    final format = paperType == 'A4' ? PdfPageFormat.a4 : PdfPageFormat.a5;
-    
-    final logoImage = clinic.logoPath != null && File(clinic.logoPath!).existsSync()
-        ? pw.MemoryImage(File(clinic.logoPath!).readAsBytesSync())
-        : null;
-
-    final headerLogo = clinic.headerLogoPath != null && File(clinic.headerLogoPath!).existsSync()
-        ? pw.MemoryImage(File(clinic.headerLogoPath!).readAsBytesSync())
-        : null;
-
-    final footerLogo = clinic.footerLogoPath != null && File(clinic.footerLogoPath!).existsSync()
-        ? pw.MemoryImage(File(clinic.footerLogoPath!).readAsBytesSync())
-        : null;
-
-    final user = context.read<PermissionProvider>().currentUser;
-    final doctorHeaderImageId = user?.preferences['presc_header_image'];
-    final doctorFooterImageId = user?.preferences['presc_footer_image'];
-
-    pw.MemoryImage? doctorHeaderImage;
-    if (doctorHeaderImageId != null) {
-      try {
-        final bytes = await _driveService.downloadFileBytes(doctorHeaderImageId);
-        if (bytes != null) doctorHeaderImage = pw.MemoryImage(bytes);
-      } catch (e) {
-        debugPrint('Error downloading doctor header image: $e');
-      }
-    }
-
-    pw.MemoryImage? doctorFooterImage;
-    if (doctorFooterImageId != null) {
-      try {
-        final bytes = await _driveService.downloadFileBytes(doctorFooterImageId);
-        if (bytes != null) doctorFooterImage = pw.MemoryImage(bytes);
-      } catch (e) {
-        debugPrint('Error downloading doctor footer image: $e');
-      }
-    }
-
-    String _substitute(
-    String text, {
-    required PrescriptionProvider prescriptionProvider,
-    required ClinicProvider clinic,
-    required String doctor,
-  }) {
-    if (text.isEmpty) return '';
-    
-    final date = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    
-    return text
-        .replaceAll('{\$doctor_name}', doctor)
-        .replaceAll('{\$patient_name}', prescriptionProvider.patientName)
-        .replaceAll('{\$clinic_name}', clinic.name)
-        .replaceAll('{\$date}', date);
-  }
-
-    pdf.addPage(
-      pw.MultiPage( // Changed to MultiPage for better content handling
-        pageFormat: format,
-        margin: const pw.EdgeInsets.all(20), // Standard margin for content
-        theme: theme,
-        // Always ltr: PdfUtils.reshape() already reverses Arabic runs itself for an ltr
-        // container (see its doc comment) — pairing that with an rtl page direction here
-        // double-reverses the text, which is what made Arabic PDFs render backwards.
-        textDirection: pw.TextDirection.ltr,
-        header: (pw.Context context) => PdfUtils.buildHeader(
-          clinicName: clinic.name,
-          clinicAddress: clinic.address,
-          clinicPhone: clinic.phone,
-          logo: doctorHeaderImage ?? headerLogo,
-          isArabic: isArabic,
-          barcodeData: 'AZO:PRESC:$prescriptionId',
-          headerText: _substitute(
-            user?.preferences['presc_header_text'] ?? '',
-            prescriptionProvider: prescriptionProvider,
-            clinic: clinic,
-            doctor: user?.username ?? '',
-          ),
-        ),
-        footer: (pw.Context context) => PdfUtils.buildFooter(
-          pageNumber: context.pageNumber,
-          totalPages: context.pagesCount,
-          isArabic: isArabic,
-          footerImage: doctorFooterImage ?? footerLogo,
-          footerText: _substitute(
-            user?.preferences['presc_footer_text'] ?? '',
-            prescriptionProvider: prescriptionProvider,
-            clinic: clinic,
-            doctor: user?.username ?? '',
-          ),
-        ),
-        build: (pw.Context context) {
-          final userPrefStyle = user?.preferences['presc_style'] ?? clinic.prescriptionTemplate;
-
-          List<pw.Widget> mainContent;
-          switch (userPrefStyle) {
-            case 'Modern': 
-              mainContent = _buildModernPdfContent(prescriptionProvider, clinic, logoImage, isArabic, paperType, prescriptionId); 
-              break;
-            case 'Minimal': 
-              mainContent = _buildMinimalPdfContent(prescriptionProvider, clinic, logoImage, isArabic, paperType, prescriptionId); 
-              break;
-            default: 
-              mainContent = _buildStandardPdfContent(prescriptionProvider, clinic, logoImage, isArabic, paperType, prescriptionId); 
-              break;
-          }
-
-          return mainContent;
-        },
-      ),
-    );
-
-    try {
-      _saveToHistory(prescriptionProvider, historyProvider, prescriptionId);
-      await Printing.layoutPdf(
-        onLayout: (PdfPageFormat format) async => pdf.save(),
-        name: 'Prescription_${DateTime.now().millisecondsSinceEpoch}',
+      final info = PrescriptionPrinter.buildInfo(
+        context,
+        id: _savedId!,
+        patientName: '${prescriptionProvider.prefix} ${prescriptionProvider.patientName} ${prescriptionProvider.suffix}'.trim(),
+        age: prescriptionProvider.age,
+        sex: prescriptionProvider.sex,
+        notes: prescriptionProvider.notes,
+        date: DateTime.now(),
+        drugs: List.of(prescriptionProvider.selectedDrugs),
       );
-    } catch (e) {
-      debugPrint('Error printing PDF: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error printing PDF: $e')),
-        );
-      }
+      await PrescriptionPrinter.printPrescription(
+        context,
+        info,
+        paperType: prescriptionProvider.overridePaperType,
+        templateId: prescriptionProvider.selectedTemplateId,
+      );
+    } finally {
+      if (mounted) setState(() => _isPrinting = false);
     }
-  }
-
-  List<pw.Widget> _buildStandardPdfContent(PrescriptionProvider p, ClinicProvider c, pw.MemoryImage? logo, bool isArabic, String paperType, String id) {
-    return [
-      _buildPrescriptionBanner(p, isArabic, id),
-      pw.SizedBox(height: 20),
-      _buildMedicationsTable(p, isArabic, paperType),
-      if (p.notes.isNotEmpty) ...[
-          pw.SizedBox(height: 20),
-          pw.Text(isArabic ? PdfUtils.reshape('ملاحظات:') : 'Notes:', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.blue900)),
-          pw.Text(PdfUtils.reshape(p.notes, reverse: isArabic), style: pw.TextStyle(fontSize: 10, fontStyle: pw.FontStyle.italic)),
-      ],
-      pw.Spacer(),
-      pw.Align(
-        alignment: isArabic ? pw.Alignment.centerLeft : pw.Alignment.centerRight,
-        child: pw.Text(isArabic ? PdfUtils.reshape('توقيع الطبيب: ________________') : 'Doctor Signature: ________________', style: const pw.TextStyle(fontSize: 10)),
-      ),
-    ];
-  }
-
-  List<pw.Widget> _buildModernPdfContent(PrescriptionProvider p, ClinicProvider c, pw.MemoryImage? logo, bool isArabic, String paperType, String id) {
-    return [
-      _buildPrescriptionBanner(p, isArabic, id),
-      pw.SizedBox(height: 20),
-      _buildMedicationsTable(p, isArabic, paperType),
-      if (p.notes.isNotEmpty) ...[
-          pw.SizedBox(height: 20),
-          pw.Text(isArabic ? PdfUtils.reshape('ملاحظات:') : 'Notes:', style: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.blue900)),
-          pw.Text(PdfUtils.reshape(p.notes, reverse: isArabic), style: pw.TextStyle(fontSize: 10, fontStyle: pw.FontStyle.italic)),
-      ],
-      pw.Spacer(),
-      pw.Align(
-        alignment: isArabic ? pw.Alignment.centerLeft : pw.Alignment.centerRight,
-        child: pw.Text(isArabic ? PdfUtils.reshape('توقيع الطبيب: ________________') : 'Doctor Signature: ________________', style: const pw.TextStyle(fontSize: 10)),
-      ),
-    ];
-  }
-
-  pw.Widget _buildPrescriptionBanner(PrescriptionProvider p, bool isArabic, String id) {
-    final accentColor = PdfColors.blue900;
-    return pw.Container(
-      color: accentColor,
-      padding: const pw.EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: pw.Row(
-        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-        children: [
-          pw.Column(
-            crossAxisAlignment: isArabic ? pw.CrossAxisAlignment.end : pw.CrossAxisAlignment.start,
-            children: [
-              pw.Text(
-                PdfUtils.reshape(isArabic ? 'وصفة طبية' : 'PRESCRIPTION', reverse: isArabic), 
-                style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: PdfColors.white)
-              ),
-              pw.Text(
-                PdfUtils.reshape('ID: ${PdfUtils.safeGetEnd(id, 8)}', reverse: isArabic), 
-                style: const pw.TextStyle(fontSize: 8, color: PdfColors.blue100)
-              ),
-            ]
-          ),
-          pw.Column(
-            crossAxisAlignment: isArabic ? pw.CrossAxisAlignment.start : pw.CrossAxisAlignment.end,
-            children: [
-              pw.Text(
-                PdfUtils.reshape(isArabic ? 'المريض: ${p.patientName.toUpperCase()}' : 'PATIENT: ${p.patientName.toUpperCase()}', reverse: isArabic), 
-                style: pw.TextStyle(fontWeight: pw.FontWeight.bold, color: PdfColors.white, fontSize: 13)
-              ),
-              pw.Text(
-                '${p.age} / ${p.sex} | ${DateFormat('dd MMM yyyy').format(DateTime.now()).toUpperCase()}', 
-                style: const pw.TextStyle(color: PdfColors.blue100, fontSize: 10)
-              ),
-            ]
-          ),
-        ],
-      ),
-    );
-  }
-
-  pw.Widget _buildMedicationsTable(PrescriptionProvider p, bool isArabic, String paperType) {
-    final accentColor = PdfColors.blue900;
-    return pw.Table(
-      border: pw.TableBorder.all(color: PdfColors.blue100, width: 0.5),
-      columnWidths: {
-        0: const pw.FixedColumnWidth(30),
-        1: const pw.FlexColumnWidth(),
-      },
-      children: [
-        // Header
-        pw.TableRow(
-          decoration: const pw.BoxDecoration(color: PdfColors.blue50),
-          children: [
-            _pCell('#', isHeader: true, isArabic: isArabic),
-            _pCell(isArabic ? 'الدواء والإرشادات' : 'Medication & Instructions', isHeader: true, isArabic: isArabic),
-          ]
-        ),
-        // Rows
-        ...p.selectedDrugs.asMap().entries.map((entry) {
-          final idx = entry.key;
-          final d = entry.value;
-          return pw.TableRow(
-            decoration: pw.BoxDecoration(
-              color: idx % 2 == 0 ? PdfColors.white : PdfColors.blue50,
-            ),
-            children: [
-              _pCell('${idx + 1}', isArabic: isArabic),
-              pw.Padding(
-                padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                child: pw.Column(
-                  crossAxisAlignment: isArabic ? pw.CrossAxisAlignment.end : pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Text(PdfUtils.reshape(d.name, reverse: isArabic), style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
-                    pw.Text(PdfUtils.reshape(d.instructions, reverse: isArabic), style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey800)),
-                  ],
-                ),
-              ),
-            ]
-          );
-        }).toList()
-      ]
-    );
-  }
-
-  pw.Widget _pCell(String text, {bool isHeader = false, bool isBold = false, bool isArabic = false}) {
-    final accentColor = PdfColors.blue900;
-    return pw.Padding(
-      padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-      child: pw.Text(
-        text,
-        style: pw.TextStyle(
-          fontWeight: (isHeader || isBold) ? pw.FontWeight.bold : pw.FontWeight.normal,
-          fontSize: isHeader ? 11 : 10,
-          color: isHeader ? accentColor : (isBold ? PdfColors.black : PdfColors.grey900),
-        ),
-        textAlign: isArabic ? pw.TextAlign.right : pw.TextAlign.left,
-      ),
-    );
-  }
-
-  List<pw.Widget> _buildMinimalPdfContent(PrescriptionProvider p, ClinicProvider c, pw.MemoryImage? logo, bool isArabic, String paperType, String id) {
-    return [
-        pw.Row(
-          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-          children: [
-            pw.Text(PdfUtils.reshape(c.name, reverse: isArabic), style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
-            pw.Text('ID: $id', style: const pw.TextStyle(fontSize: 7, color: PdfColors.grey700)),
-          ],
-        ),
-        pw.Text(DateFormat('yyyy-MM-dd').format(DateTime.now()), style: const pw.TextStyle(fontSize: 9)),
-        pw.SizedBox(height: 15),
-        pw.Text(PdfUtils.reshape(isArabic ? 'إلى: ${p.patientName} (${p.age} / ${p.sex})' : 'To: ${p.patientName} (${p.age} / ${p.sex})', reverse: isArabic), style: const pw.TextStyle(fontSize: 11)),
-        pw.SizedBox(height: 15),
-        pw.Divider(),
-        pw.Container(
-          decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey300)),
-          padding: const pw.EdgeInsets.all(5),
-          child: pw.Column(
-            children: p.selectedDrugs.map((d) => pw.Padding(
-              padding: const pw.EdgeInsets.symmetric(vertical: 3),
-              child: pw.Column(
-                crossAxisAlignment: isArabic ? pw.CrossAxisAlignment.end : pw.CrossAxisAlignment.start,
-                children: [
-                  pw.Row(
-                    children: [
-                      pw.Bullet(),
-                      pw.SizedBox(width: 5),
-                      pw.Text(PdfUtils.reshape(d.name, reverse: isArabic), style: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 11)),
-                    ],
-                  ),
-                  pw.Padding(
-                    padding: const pw.EdgeInsets.only(left: 15),
-                    child: pw.Text(PdfUtils.reshape(d.instructions, reverse: isArabic), style: const pw.TextStyle(fontSize: 9)),
-                  ),
-                ],
-              ),
-            )).toList(),
-          ),
-        ),
-        pw.Divider(),
-        if (p.notes.isNotEmpty) ...[
-          pw.SizedBox(height: 10),
-          pw.Text(PdfUtils.reshape(p.notes, reverse: isArabic), style: const pw.TextStyle(fontSize: 9)),
-        ],
-    ];
-  }
-
-  pw.Widget _buildPdfHeader(ClinicProvider clinic, pw.MemoryImage? logo, bool isArabic) {
-    return pw.Column(
-      crossAxisAlignment: pw.CrossAxisAlignment.center,
-      children: [
-        if (logo != null) pw.Padding(padding: const pw.EdgeInsets.only(bottom: 10), child: pw.Image(logo, width: 70, height: 70)),
-        pw.Text(PdfUtils.reshape(clinic.name, reverse: isArabic), style: pw.TextStyle(fontSize: 24, fontWeight: pw.FontWeight.bold, color: PdfColors.blue900)),
-        pw.Text(PdfUtils.reshape(clinic.address, reverse: isArabic), style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey800)),
-        pw.Text(PdfUtils.reshape('Phone: ${clinic.phone}  |  Email: ${clinic.email}', reverse: isArabic), style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey800)),
-        pw.SizedBox(height: 5),
-        pw.Divider(thickness: 1.5, color: PdfColors.blue900),
-        pw.SizedBox(height: 10),
-      ],
-    );
-  }
-
-  pw.Widget _buildPdfFooter(ClinicProvider clinic, pw.MemoryImage? footer, bool isArabic, String paperType, pw.Context context) {
-    return pw.Column(
-      children: [
-        pw.Divider(thickness: 0.5, color: PdfColors.grey400),
-        if (footer != null)
-           pw.Container(
-             height: 50,
-             width: double.infinity,
-             alignment: pw.Alignment.center,
-             child: pw.Image(footer, fit: pw.BoxFit.contain),
-           ),
-        pw.Row(
-          mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-          children: [
-             pw.Row(
-              children: [
-                if (clinic.facebook.isNotEmpty) _socialIcon(clinic.facebook, isArabic),
-                if (clinic.instagram.isNotEmpty) _socialIcon(clinic.instagram, isArabic),
-              ]
-            ),
-            pw.Text('Page ${context.pageNumber} of ${context.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600)),
-            pw.Text(DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now()), style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600)),
-          ],
-        )
-      ],
-    );
-  }
-
-  pw.Widget _socialIcon(String data, bool isArabic) {
-    return pw.Padding(
-      padding: const pw.EdgeInsets.symmetric(horizontal: 10),
-      child: pw.Text(data, style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
-    );
   }
 
   void _saveToHistory(PrescriptionProvider p, PrescriptionHistoryProvider h, String id) {

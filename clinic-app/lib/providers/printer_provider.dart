@@ -253,13 +253,23 @@ class PrinterProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> printReceiptImage(Uint8List bytes) async {
+  /// Prints [bytes] (a PNG). Returns false when no printer is connected or sending failed, so
+  /// callers can tell the user instead of claiming the page went out.
+  Future<bool> printReceiptImage(Uint8List bytes) async {
     if (!_service.isConnected) {
       _connectionStatus = 'Not connected';
       notifyListeners();
-      return;
+      return false;
     }
-    await _service.printReceiptImage(bytes, _paperSize, _printSpeed, _isSinglePacket);
+    return _service.printReceiptImage(bytes, _paperSize, _printSpeed, _isSinglePacket);
+  }
+
+  /// Connects to the saved printer if it isn't connected yet. Returns whether one is connected.
+  Future<bool> ensureConnected() async {
+    if (isConnected) return true;
+    if (_lastPrinterAddress == null && _lastPrinterName == null) return false;
+    await autoConnect();
+    return isConnected;
   }
 
   Future<void> printText(List<String> lines) async {

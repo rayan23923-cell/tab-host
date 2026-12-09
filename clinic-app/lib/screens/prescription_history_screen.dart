@@ -1,18 +1,13 @@
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../providers/prescription_history_provider.dart';
 import '../providers/permission_provider.dart';
-import '../providers/ticket_provider.dart';
-import '../providers/printer_provider.dart';
-import '../widgets/ticket_renderer.dart';
 import '../models/prescription.dart';
 import '../providers/l10n_provider.dart';
 import '../widgets/qr_scanner_dialog.dart';
-import '../models/ticket_template.dart';
+import '../services/prescription_printer.dart';
 
 class PrescriptionHistoryScreen extends StatefulWidget {
   const PrescriptionHistoryScreen({super.key});
@@ -157,25 +152,6 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
             },
           ),
           
-          // Hidden Renderer for Reprinting
-          if (_currentPrintData != null)
-            Positioned(
-              left: -1000,
-              top: 0,
-              child: Opacity(
-                opacity: 0.01,
-                child: RepaintBoundary(
-                  key: _printKey,
-                  child: Material(
-                    color: Colors.white,
-                    child: TicketRenderer(
-                      template: context.read<TicketProvider>().getEffectiveTemplate(TicketTemplateType.prescription)!,
-                      data: _currentPrintData!,
-                    ),
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -270,63 +246,18 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
   }
 
   Future<void> _reprint(BuildContext context, Prescription p) async {
-    // We need TicketRenderer and capture logic. 
-    // For simplicity, we can navigate back to Prescription screen with this data
-    // or just trigger print if we had a hidden renderer here.
-    // Let's add a hidden renderer to History screen too.
-    setState(() {
-      String medsInfo = '';
-      for (int i = 0; i < p.drugs.length; i++) {
-        medsInfo += '${i + 1}. ${p.drugs[i].name}\n   ${p.drugs[i].instructions}\n';
-      }
-      
-      
-      _currentPrintData = {
-        'id': p.id,
-        'prefix': p.prefix,
-        'patient': '${p.prefix} ${p.patientName} ${p.suffix}'.trim(),
-        'suffix': p.suffix,
-        'age': p.age,
-        'sex': p.sex,
-        'age_sex': '${p.age} / ${p.sex}',
-        'notes': p.notes,
-        'medications': medsInfo.isEmpty ? 'No medications selected' : medsInfo,
-        'medications_list': p.drugs.map((d) => '• ${d.name}\n  (${d.instructions})').join('\n\n'),
-        'date': DateFormat('dd/MM/yyyy HH:mm').format(p.date),
-      };
-    });
-    
-    // Logic similar to _printPrescription in PrescriptionScreen
-    await Future.delayed(const Duration(milliseconds: 500));
-    _executePrint(context);
-    Navigator.pop(context); // Close details
-  }
-
-  Map<String, String>? _currentPrintData;
-  final GlobalKey _printKey = GlobalKey();
-
-  Future<void> _executePrint(BuildContext context) async {
-    if (_currentPrintData == null) return;
-    
-    final printerProvider = context.read<PrinterProvider>();
-    if (!printerProvider.isConnected) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Printer not connected!')));
-      return;
-    }
-
-    try {
-      final RenderRepaintBoundary boundary = _printKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-      final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-      final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      
-      if (byteData != null) {
-        await printerProvider.printReceiptImage(byteData.buffer.asUint8List());
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Reprinting...')));
-      }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Print Error: $e')));
-    } finally {
-      setState(() => _currentPrintData = null);
-    }
+    Navigator.pop(context); // close the details sheet
+    final info = PrescriptionPrinter.buildInfo(
+      this.context,
+      id: p.id,
+      patientName: '${p.prefix} ${p.patientName} ${p.suffix}'.trim(),
+      age: p.age,
+      sex: p.sex,
+      notes: p.notes,
+      date: p.date,
+      drugs: p.drugs,
+      doctorName: p.requestedByDoctorName,
+    );
+    await PrescriptionPrinter.printPrescription(this.context, info);
   }
 }
