@@ -878,6 +878,20 @@ class PatientProvider with ChangeNotifier {
     return bytes;
   }
 
+  /// Changes which guided-capture pose a photo is filed under (a wrong pose picked at capture).
+  Future<void> setPhotoTemplateTag(String patientId, String path, String? templateTag) async {
+    final index = _patients.indexWhere((p) => p.id == patientId);
+    if (index == -1) return;
+    final patient = _patients[index];
+    final tags = Map<String, String>.from(patient.photoTemplateTags);
+    if (templateTag == null || templateTag.isEmpty) {
+      tags.remove(path);
+    } else {
+      tags[path] = templateTag;
+    }
+    await _persistAndSync(index, patient.copyWith(photoTemplateTags: tags));
+  }
+
   Future<void> deleteImage(String patientId, String path) async {
     final index = _patients.indexWhere((p) => p.id == patientId);
     if (index != -1) {
