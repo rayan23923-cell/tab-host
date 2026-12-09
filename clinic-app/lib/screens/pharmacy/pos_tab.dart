@@ -12,6 +12,7 @@ import '../pharmacy_screen.dart' show PendingRequestsTab;
 import 'drug_detail_screen.dart';
 import 'drug_picker.dart';
 import 'adhoc_item_sheet.dart';
+import 'customers_screen.dart' show nameInvoiceDialog;
 import 'pharmacy_scanner.dart';
 import 'ph_strings.dart';
 import 'stock_browser_sheet.dart';
@@ -412,19 +413,13 @@ class _PosTabState extends State<PosTab> with AutomaticKeepAliveClientMixin {
 
   Future<void> _renameSession(PharmacyProvider pharmacy) async {
     final s = pharmacy.currentSession;
-    final c = TextEditingController(text: s.patientName == 'Walk-in Patient' ? '' : s.patientName);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(ph(ctx, 'rename_invoice')),
-        content: TextField(controller: c, autofocus: true, decoration: InputDecoration(labelText: ph(ctx, 'customer_name'))),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(ph(ctx, 'cancel'))),
-          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: Text(ph(ctx, 'save'))),
-        ],
-      ),
+    final picked = await nameInvoiceDialog(
+      context,
+      initialName: s.patientName == 'Walk-in Patient' ? '' : s.patientName,
+      initialCustomerId: s.customerId,
     );
-    if (name != null) pharmacy.renameCurrentSession(name.isEmpty ? 'Walk-in Patient' : name);
+    if (picked == null) return;
+    pharmacy.renameCurrentSession(picked.name.isEmpty ? 'Walk-in Patient' : picked.name, customerId: picked.customerId);
   }
 
   String _sessionLabel(BuildContext context, PharmacyProvider pharmacy, int index) {

@@ -1027,8 +1027,10 @@ class PharmacyProvider with ChangeNotifier {
     return ((value / _roundTo).floor() * _roundTo).toDouble();
   }
 
-  void renameCurrentSession(String name) {
-    _activeSessions[_currentSessionIndex] = currentSession.copyWith(patientName: name);
+  /// Names the open invoice. [customerId] links it to a saved customer (or unlinks it when null).
+  void renameCurrentSession(String name, {String? customerId}) {
+    _activeSessions[_currentSessionIndex] =
+        currentSession.copyWith(patientName: name, customerId: customerId, clearCustomer: customerId == null);
     notifyListeners();
   }
 
