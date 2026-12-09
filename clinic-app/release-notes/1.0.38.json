@@ -1,0 +1,5 @@
+{
+  "ar": "• الصيدلية – تسمية الفاتورة: يمكن الآن البحث عن الزبائن المسجلين واختيارهم مباشرة من نافذة التسمية، مع عرض المبلغ المديون والحد المسموح والمتبقي لكل زبون، وتنبيه بالأحمر لمن تجاوز الحد. تظهر قائمة المدينين أولاً ويمكن عرض الكل.\n• الفاتورة المسماة باسم زبون مسجل تختاره تلقائياً عند الدفع (مفيد للبيع بالآجل).\n• ما زال بالإمكان كتابة أي اسم حر للفاتورة.",
+  "en": "• Pharmacy – naming an invoice: search and pick saved customers right in the dialog, with each one's owed amount, credit limit and what's left; over-limit customers are shown in red. Debtors are listed first, with an All filter.\n• An invoice named after a saved customer has that customer chosen at checkout (handy for credit sales).\n• Any free-text name still works.",
+  "mandatory": false
+}

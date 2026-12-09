@@ -59,7 +59,16 @@ class _CheckoutSheetState extends State<_CheckoutSheet> {
   void initState() {
     super.initState();
     final pharmacy = context.read<PharmacyProvider>();
-    if (pharmacy.customers.isEmpty) pharmacy.fetchCustomers().catchError((_) => <PharmacyCustomer>[]);
+    // An invoice named after a saved customer starts with that customer chosen.
+    final linkedId = widget.session.customerId;
+    _customer = linkedId == null ? null : pharmacy.customers.where((c) => c.id == linkedId).firstOrNull;
+    if (pharmacy.customers.isEmpty || (linkedId != null && _customer == null)) {
+      pharmacy.fetchCustomers().then((list) {
+        if (!mounted || _customer != null || linkedId == null) return;
+        final c = list.where((c) => c.id == linkedId).firstOrNull;
+        if (c != null) setState(() => _customer = c);
+      }).catchError((_) {});
+    }
     pharmacy.fetchSettings().catchError((_) => <String, String>{});
   }
 

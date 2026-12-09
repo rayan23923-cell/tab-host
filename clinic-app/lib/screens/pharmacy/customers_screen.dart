@@ -488,3 +488,206 @@ class _CustomerPickerState extends State<_CustomerPicker> {
     );
   }
 }
+
+/// The "name this invoice" dialog at the point of sale: type any name, or search the saved
+/// customers (debtors first) and pick one, seeing what each owes and their credit limit.
+/// Returns null on cancel; an empty name means "walk-in".
+Future<({String name, String? customerId})?> nameInvoiceDialog(BuildContext context,
+    {String initialName = '', String? initialCustomerId}) {
+  return showDialog<({String name, String? customerId})>(
+    context: context,
+    builder: (_) => _NameInvoiceDialog(initialName: initialName, initialCustomerId: initialCustomerId),
+  );
+}
+
+class _NameInvoiceDialog extends StatefulWidget {
+  final String initialName;
+  final String? initialCustomerId;
+  const _NameInvoiceDialog({required this.initialName, this.initialCustomerId});
+
+  @override
+  State<_NameInvoiceDialog> createState() => _NameInvoiceDialogState();
+}
+
+class _NameInvoiceDialogState extends State<_NameInvoiceDialog> {
+  late final TextEditingController _name = TextEditingController(text: widget.initialName);
+  late final String? _customerId = widget.initialCustomerId;
+  bool _debtorsOnly = true;
+
+  @override
+  void initState() {
+    super.initState();
+    context.read<PharmacyProvider>().fetchCustomers().catchError((_) => <PharmacyCustomer>[]);
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _pick(PharmacyCustomer c) => Navigator.pop(context, (name: c.name, customerId: c.id));
+
+  void _save(List<PharmacyCustomer> all) {
+    final text = _name.text.trim();
+    // Keep the link only while the name still matches the linked customer; otherwise an
+    // exact name match links to that customer, and anything else is a free-text name.
+    final linked = all.where((c) => c.id == _customerId).firstOrNull;
+    String? id;
+    if (linked != null && linked.name.trim() == text) {
+      id = linked.id;
+    } else {
+      final exact = all.where((c) => c.name.trim() == text).toList();
+      if (text.isNotEmpty && exact.length == 1) id = exact.first.id;
+    }
+    Navigator.pop(context, (name: text, customerId: id));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pharmacy = context.watch<PharmacyProvider>();
+    final all = pharmacy.customers;
+    final q = _name.text.trim().toLowerCase();
+    final list = all
+        .where((c) => !_debtorsOnly || c.balance > 0.001 || c.id == _customerId)
+        .where((c) => q.isEmpty || c.name.toLowerCase().contains(q) || (c.phone?.contains(q) ?? false))
+        .toList()
+      ..sort((a, b) {
+        final byBalance = b.balance.compareTo(a.balance);
+        return byBalance != 0 ? byBalance : a.name.compareTo(b.name);
+      });
+    final exactExists = all.any((c) => c.name.trim().toLowerCase() == q);
+    final size = MediaQuery.of(context).size;
+
+    return AlertDialog(
+      title: Text(ph(context, 'rename_invoice')),
+      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      content: SizedBox(
+        width: 460,
+        height: size.height * 0.6,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(
+            controller: _name,
+            autofocus: true,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _save(all),
+            decoration: InputDecoration(
+              labelText: ph(context, 'customer_name'),
+              hintText: ph(context, 'name_or_search_customer'),
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _name.text.isEmpty
+                  ? null
+                  : IconButton(icon: const Icon(Icons.clear), onPressed: () => setState(_name.clear)),
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: Text(ph(context, 'saved_customers'),
+                  style: TextStyle(fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.primary)),
+            ),
+            ChoiceChip(
+              label: Text(ph(context, 'debtors_only')),
+              selected: _debtorsOnly,
+              visualDensity: VisualDensity.compact,
+              onSelected: (_) => setState(() => _debtorsOnly = true),
+            ),
+            const SizedBox(width: 6),
+            ChoiceChip(
+              label: Text(ph(context, 'all_customers')),
+              selected: !_debtorsOnly,
+              visualDensity: VisualDensity.compact,
+              onSelected: (_) => setState(() => _debtorsOnly = false),
+            ),
+          ]),
+          const Divider(height: 12),
+          Expanded(
+            child: ListView(children: [
+              if (q.isNotEmpty && !exactExists)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.person_add, color: Colors.teal),
+                  title: Text(ph(context, 'new_customer')),
+                  subtitle: Text(_name.text.trim()),
+                  onTap: () async {
+                    final created = await editCustomer(context, name: _name.text.trim());
+                    if (created != null && context.mounted) _pick(created);
+                  },
+                ),
+              if (list.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    ph(context, q.isEmpty ? 'no_customers' : 'no_match_customers'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Theme.of(context).hintColor),
+                  ),
+                ),
+              for (final c in list) _customerTile(context, c),
+            ]),
+          ),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(ph(context, 'cancel'))),
+        FilledButton(onPressed: () => _save(all), child: Text(ph(context, 'save'))),
+      ],
+    );
+  }
+
+  Widget _customerTile(BuildContext context, PharmacyCustomer c) {
+    final owes = c.balance > 0.001;
+    final limit = c.creditLimit;
+    final over = c.overLimit;
+    final selected = c.id == _customerId;
+    final infoStyle = TextStyle(fontSize: 12, color: Theme.of(context).hintColor);
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: selected ? Theme.of(context).colorScheme.primary : Colors.transparent, width: 1.5),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => _pick(c),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(children: [
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: (over ? Colors.red : owes ? Colors.orange : Colors.green).withValues(alpha: 0.15),
+              child: Icon(selected ? Icons.check : Icons.person, size: 18,
+                  color: over ? Colors.red.shade700 : owes ? Colors.orange.shade800 : Colors.green.shade700),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(c.name, style: const TextStyle(fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis),
+                Wrap(spacing: 10, children: [
+                  if (c.phone != null && c.phone!.isNotEmpty) Text(c.phone!, style: infoStyle),
+                  Text(limit == null ? ph(context, 'no_limit') : ph(context, 'limit_x', args: {'v': phMoney(context, limit)}),
+                      style: infoStyle),
+                  if (limit != null && !over)
+                    Text(ph(context, 'left_x', args: {'v': phMoney(context, limit - c.balance)}),
+                        style: infoStyle.copyWith(color: Colors.teal.shade700)),
+                ]),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text(owes ? ph(context, 'owes_x', args: {'v': phMoney(context, c.balance)}) : ph(context, 'settled'),
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: over ? Colors.red.shade700 : owes ? Colors.orange.shade900 : Colors.green.shade700,
+                  )),
+              if (over)
+                Text(ph(context, 'over_limit'), style: TextStyle(fontSize: 11, color: Colors.red.shade700)),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+}
