@@ -149,6 +149,22 @@ class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStat
           preferredSize: const Size.fromHeight(48),
           child: Row(
             children: [
+              // The app bar is collapsed to just the tabs, which also hid the usual back arrow.
+              // If the pharmacy was opened directly (a browser refresh on its address), there is
+              // nothing to go back to, so return to the home screen instead.
+              IconButton(
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                icon: const BackButtonIcon(),
+                color: Colors.white,
+                onPressed: () {
+                  final nav = Navigator.of(context);
+                  if (nav.canPop()) {
+                    nav.pop();
+                  } else {
+                    nav.pushReplacementNamed('/');
+                  }
+                },
+              ),
               Expanded(
                 child: TabBar(
                   controller: _tabController,

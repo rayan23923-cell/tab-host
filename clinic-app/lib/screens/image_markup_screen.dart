@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/rendering.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:azo_clinic/models/image_markup_data.dart';
@@ -69,15 +71,36 @@ class _ImageMarkupScreenState extends State<ImageMarkupScreen> {
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
-    final safeName = widget.imagePath.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    return File('${dir.path}/$safeName.json');
+    return File('${dir.path}/$_markupKey.json');
+  }
+
+  String get _markupKey => widget.imagePath.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+
+  /// The browser has no app documents folder (path_provider has no web implementation, which is
+  /// what made saving fail with MissingPluginException), so there the markup is kept in the
+  /// browser's own storage instead.
+  Future<String?> _readMarkupJson() async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString('image_markup:$_markupKey');
+    }
+    final f = await _markupSidecarFile();
+    return await f.exists() ? f.readAsString() : null;
+  }
+
+  Future<void> _writeMarkupJson(String json) async {
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('image_markup:$_markupKey', json);
+      return;
+    }
+    await (await _markupSidecarFile()).writeAsString(json);
   }
 
   Future<void> _loadMarkup() async {
     try {
-      final markupFile = await _markupSidecarFile();
-      if (await markupFile.exists()) {
-        final content = await markupFile.readAsString();
+      final content = await _readMarkupJson();
+      if (content != null) {
         final data = ImageMarkupData.fromJson(jsonDecode(content));
         
         setState(() {
@@ -445,8 +468,7 @@ class _ImageMarkupScreenState extends State<ImageMarkupScreen> {
         rotationQuarter: _rotationQuarter,
       );
 
-      final markupFile = await _markupSidecarFile();
-      await markupFile.writeAsString(jsonEncode(data.toJson()));
+      await _writeMarkupJson(jsonEncode(data.toJson()));
 
       if (mounted) Navigator.pop(context, true);
     } catch (e) {

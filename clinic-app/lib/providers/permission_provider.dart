@@ -319,7 +319,9 @@ class PermissionProvider with ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('last_user_id', u.id);
     await prefs.setString('last_clinic_id', u.clinicId);
-    if (u.language.isNotEmpty) await prefs.setString('language_code', u.language);
+    // The app language is chosen on this device (login screen / settings) and kept there. The
+    // account's own `language` is 'en' unless someone set it, and copying it here switched every
+    // login back to English on the next start, whatever language had been picked.
     await _loadClinicStatus(u.clinicId);
     syncUserGlobally(u);
     await saveUserSession(u);

@@ -1,0 +1,5 @@
+{
+  "ar": "• التصوير الموجّه: زر «الوضعيات» بجانب «ابدأ جلسة تصوير موجّهة» لتغيير الوضعيات المختارة في أي وقت (كانت لا تظهر مرة أخرى بعد إيقاف «إظهار كل مرة»).\n• التصوير الموجّه: اضغط مطولاً على أي صورة لإعادة التقاط نفس الوضعية، أو نقلها إلى وضعية أخرى، أو حذفها.",
+  "en": "• Guided capture: a \"Poses\" button next to \"Start guided session\" changes the chosen poses at any time (the picker never came back once \"show every time\" was off).\n• Guided capture: long-press a photo to retake that pose, file it under another pose, or delete it.",
+  "mandatory": false
+}
