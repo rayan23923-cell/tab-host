@@ -24,6 +24,7 @@ import '../services/apk_update_feed.dart';
 import '../services/app_edition.dart';
 import '../widgets/update_banner.dart';
 import 'menu_setup_screen.dart';
+import 'server_printers_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -160,6 +161,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Icons.print_outlined,
               '/printer',
               color: Colors.blue,
+            ),
+            if (userProvider.canAccess('printers'))
+            _buildSettingItem(
+              context,
+              l10n.isArabic ? 'طابعات السيرفر' : 'Server printers',
+              Icons.dns_outlined,
+              null,
+              color: Colors.blue.shade800,
+              subtitle: l10n.isArabic ? 'الطباعة من الويب على طابعة جهاز السيرفر' : "Print from the web on the server's printer",
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ServerPrintersScreen())),
             ),
             if (userProvider.canAccess('printing_settings'))
             _buildSettingItem(context, l10n.translate('printing_settings'), Icons.print_rounded, '/printing_settings'),

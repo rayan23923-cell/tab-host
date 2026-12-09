@@ -12,6 +12,7 @@ import '../providers/permission_provider.dart';
 import '../models/expense.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/pdf_utils.dart';
+import '../utils/app_printing.dart';
 
 class ExpensesScreen extends StatefulWidget {
   const ExpensesScreen({super.key});
@@ -576,7 +577,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       ),
     );
 
-    await Printing.layoutPdf(onLayout: (PdfPageFormat format) async => pdf.save(), name: 'Expense_Report_${DateFormat('yyyyMMdd').format(DateTime.now())}');
+    await AppPrinting.layoutPdf(onLayout: (PdfPageFormat format) async => pdf.save(), name: 'Expense_Report_${DateFormat('yyyyMMdd').format(DateTime.now())}');
   }
 
   pw.Widget _socialItem(String text, bool isArabic) {

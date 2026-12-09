@@ -8,6 +8,8 @@ import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart' as esc_pos;
 import '../providers/printer_provider.dart';
 import '../services/printer_service.dart';
 import '../providers/l10n_provider.dart';
+import 'server_printers_screen.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 class PrinterScreen extends StatefulWidget {
   const PrinterScreen({super.key});
@@ -72,6 +74,19 @@ class _PrinterScreenState extends State<PrinterScreen> {
             builder: (context, provider, child) {
               return Column(
                 children: [
+                  if (kIsWeb || provider.viaServer)
+                    Material(
+                      color: Colors.blue.shade50,
+                      child: ListTile(
+                        leading: Icon(Icons.dns_outlined, color: Colors.blue.shade800),
+                        title: Text(l10n.isArabic ? 'الطباعة عبر طابعة السيرفر' : "Printing on the server's printer"),
+                        subtitle: Text(provider.viaServer
+                            ? (l10n.isArabic ? 'الإيصالات تُطبع على: ${provider.connectionStatus.replaceFirst('Server: ', '')}' : 'Receipts print on: ${provider.connectionStatus.replaceFirst('Server: ', '')}')
+                            : (l10n.isArabic ? 'المتصفح لا يتصل بالطابعة مباشرة. أضف طابعة على السيرفر من هنا.' : "The browser can't reach a printer itself. Add one on the server here.")),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ServerPrintersScreen())),
+                      ),
+                    ),
                   // Connection Status and Controls
                   Container(
                     padding: const EdgeInsets.all(16.0),

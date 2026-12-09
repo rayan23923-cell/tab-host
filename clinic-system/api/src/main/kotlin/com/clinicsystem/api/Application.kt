@@ -11,6 +11,10 @@ import com.clinicsystem.api.plugins.configureSerialization
 import com.clinicsystem.api.plugins.configureWebSockets
 import com.clinicsystem.api.routes.aiRoutes
 import com.clinicsystem.api.routes.smsRoutes
+import com.clinicsystem.api.routes.printRoutes
+import com.clinicsystem.api.printing.PrintCenter
+import com.clinicsystem.api.printing.PrintService
+import com.clinicsystem.core.printing.PrinterTransport
 import com.clinicsystem.api.routes.apiV1Routes
 import com.clinicsystem.api.routes.messagingRoutes
 import com.clinicsystem.api.routes.realtimeRoutes
@@ -203,8 +207,14 @@ fun main() {
 
 /** Builds the database, runs pending migrations, and starts the Ktor engine (non-blocking).
  * [smsSender] defaults to [NoOpSmsSender] — only a host that actually has SMS-capable hardware
- * (clinic-host, on a device with a SIM) passes a real implementation in. */
-fun startServer(config: AppConfig, smsSender: SmsSender = NoOpSmsSender): ServerHandle {
+ * (clinic-host, on a device with a SIM) passes a real implementation in.
+ * [printerTransports] are the ways this machine reaches printers beyond the network (Windows
+ * printers/COM ports, Android Bluetooth/USB); network printing is always available. */
+fun startServer(
+    config: AppConfig,
+    smsSender: SmsSender = NoOpSmsSender,
+    printerTransports: List<PrinterTransport> = emptyList(),
+): ServerHandle {
     logger.info("Starting {} on {}:{}", config.serverName, config.serverHost, config.serverPort)
     validateProductionSafety(config)
 
@@ -223,8 +233,12 @@ fun startServer(config: AppConfig, smsSender: SmsSender = NoOpSmsSender): Server
     val clinicUsers = ExposedClinicUserRepository(database)
     runBlocking { AdminBootstrap.ensureAdminExists(clinics, clinicUsers, config.adminBootstrapEmail, config.adminBootstrapPassword) }
 
+    val dataDir = java.io.File(config.databasePath).absoluteFile.parentFile ?: java.io.File(".")
+    val printService = PrintService(dataDir, printerTransports)
+    PrintCenter.service = printService
+
     val engine = embeddedServer(CIO, host = config.serverHost, port = config.serverPort) {
-        module(dataSource, database, config, clinics, clinicUsers, smsSender)
+        module(dataSource, database, config, clinics, clinicUsers, smsSender, printService)
     }
     engine.start(wait = false)
     logger.info("SERVER_STARTED")
@@ -256,6 +270,10 @@ fun Application.module(
     clinics: ClinicRepository,
     clinicUsers: ClinicUserRepository,
     smsSender: SmsSender = NoOpSmsSender,
+    printService: PrintService = PrintService(
+        java.io.File(config.databasePath).absoluteFile.parentFile ?: java.io.File("."),
+        emptyList(),
+    ),
 ) {
     val refreshTokens = ExposedRefreshTokenRepository(database)
     val jwtService = JwtService(config.jwtSecret)
@@ -368,6 +386,7 @@ fun Application.module(
         messagingRoutes(messageService, clinicUsers, jwtService)
         aiRoutes(aiService, clinicUsers, jwtService, patientService)
         smsRoutes(smsSender, clinicUsers, jwtService)
+        printRoutes(printService, clinicUsers, jwtService)
         realtimeRoutes(clinicUsers, jwtService)
         // One-time device setup for the offline HTTPS mode (404 when it is off).
         httpsSetupRoutes()

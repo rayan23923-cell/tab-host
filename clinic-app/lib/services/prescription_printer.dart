@@ -22,6 +22,8 @@ import '../utils/widget_capture.dart';
 import '../widgets/prescription_ticket.dart';
 import '../widgets/ticket_renderer.dart';
 import 'google_drive_service.dart';
+import 'server_print_service.dart';
+import 'clinic_system_api_service.dart' show ClinicSystemApiException;
 
 /// One place that prints a prescription, used by "Print & Save" and by reprint from history.
 ///
@@ -30,7 +32,9 @@ import 'google_drive_service.dart';
 ///   sends it. If no printer can be reached it offers to print a PDF instead of just failing.
 /// * A4 / A5: builds the PDF first with [PrescriptionPdf] (so a layout problem shows its real
 ///   message) and hands the finished bytes to the system print dialog.
-/// * Browser: there is no receipt printer, so thermal falls back to an A5 PDF.
+/// * Printing through the clinic server (the browser version by default): receipts go to the
+///   server's receipt printer and A4/A5 PDFs to its document printer. With no receipt printer on
+///   the server, thermal falls back to an A5 PDF (on the server's document printer if it has one).
 class PrescriptionPrinter {
   PrescriptionPrinter._();
 
@@ -85,10 +89,24 @@ class PrescriptionPrinter {
     final images = await _doctorImages(context);
     if (!context.mounted) return false;
 
+    final server = ServerPrintService.instance;
+    await server.load();
+    if (server.enabled) await server.refresh();
+    if (!context.mounted) return false;
+
     if (paper == 'Thermal') {
-      if (kIsWeb) {
+      if (server.handlesReceipts) {
+        // The server's receipt printer: handled by PrinterProvider, nothing to connect here.
+      } else if (kIsWeb) {
         paper = 'A5';
-        say('الطابعة الحرارية غير متاحة في المتصفح، سيتم الطباعة كـ PDF', 'Receipt printers are not available in the browser, printing a PDF');
+        say(
+          server.handlesDocuments
+              ? 'لا توجد طابعة إيصالات على السيرفر، ستُطبع الوصفة A5 على طابعة السيرفر'
+              : 'لا توجد طابعة إيصالات على السيرفر، سيتم الطباعة كـ PDF. أضف طابعة من الإعدادات ← الطباعة ← طابعات السيرفر',
+          server.handlesDocuments
+              ? 'The server has no receipt printer, printing A5 on the server printer'
+              : 'The server has no receipt printer, printing a PDF. Add one in Settings > Printing > Server printers',
+        );
       } else {
         final printer = context.read<PrinterProvider>();
         if (!await printer.ensureConnected()) {
@@ -104,13 +122,19 @@ class PrescriptionPrinter {
       }
     }
 
+    final printerProvider = context.read<PrinterProvider>();
     try {
       if (paper == 'Thermal') {
         final ok = await _printThermal(context, info, templateId, images);
         if (ok) {
           say('تم إرسال الوصفة إلى الطابعة', 'Sent to the printer');
         } else {
-          say('تعذر الإرسال إلى الطابعة، تأكد من تشغيلها واتصالها', 'Could not reach the printer. Check that it is on and connected', error: true);
+          final reason = printerProvider.viaServer ? printerProvider.lastServerError : null;
+          say(
+            reason != null ? 'تعذرت الطباعة عبر السيرفر: $reason' : 'تعذر الإرسال إلى الطابعة، تأكد من تشغيلها واتصالها',
+            reason != null ? 'Printing through the server failed: $reason' : 'Could not reach the printer. Check that it is on and connected',
+            error: true,
+          );
         }
         return ok;
       }
@@ -238,6 +262,24 @@ class PrescriptionPrinter {
       logo: _readLocal(clinic.logoPath),
       signature: _readLocal(clinic.signaturePath),
     );
+
+    final server = ServerPrintService.instance;
+    if (server.handlesDocuments) {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      try {
+        await server.printPdf(bytes, paper: paper == 'A4' ? 'A4' : 'A5', title: 'Prescription ${info.shortId}');
+        messenger?.showSnackBar(SnackBar(
+          content: Text(info.tr('تم إرسال الوصفة إلى طابعة السيرفر (${server.documentPrinter?.name ?? ''})', 'Sent to the server printer (${server.documentPrinter?.name ?? ''})')),
+        ));
+        return true;
+      } catch (e) {
+        final reason = e is ClinicSystemApiException ? e.message : '$e';
+        messenger?.showSnackBar(SnackBar(
+          content: Text(info.tr('تعذرت الطباعة عبر السيرفر ($reason)، سيُفتح مربع الطباعة', 'The server could not print ($reason); opening the print dialog')),
+          backgroundColor: Colors.orange.shade800,
+        ));
+      }
+    }
 
     return Printing.layoutPdf(
       onLayout: (_) async => bytes,
