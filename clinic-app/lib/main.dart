@@ -481,7 +481,10 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
       builder: (context, child) => ConnectionBannerHost(child: child ?? const SizedBox.shrink()),
       title: l10n.clinicName,
       debugShowCheckedModeBanner: false,
-      theme: themeProvider.currentTheme,
+      theme: themeProvider.lightTheme,
+      darkTheme: themeProvider.darkTheme,
+      themeMode: themeProvider.mode,
+      themeAnimationDuration: const Duration(milliseconds: 250),
       locale: l10n.locale,
       supportedLocales: const [
         Locale('en'),

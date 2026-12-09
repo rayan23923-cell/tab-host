@@ -135,8 +135,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
+    Theme.of(context); // rebuild the home screen's own colours when the appearance changes
     return Scaffold(
-      backgroundColor: const Color(0xFFF3FAF8),
+      backgroundColor: DashTheme.background,
       body: SafeArea(
         child: RefreshIndicator(
           color: DashTheme.primary,
@@ -299,7 +300,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 // MainShell/ShellMenuScope) — profile/photo, language and clinic info all live
                 // there now instead of a separate drawer, so this row stays to just the essentials.
                 IconButton(
-                  icon: const Icon(Icons.menu, color: DashTheme.textDark),
+                  icon: Icon(Icons.menu, color: DashTheme.textDark),
                   onPressed: ShellMenuScope.maybeOf(context),
                 ),
                 Expanded(
@@ -308,18 +309,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     children: [
                       Text(
                         _greeting(l10n.isArabic),
-                        style: const TextStyle(color: DashTheme.textMuted, fontSize: 13),
+                        style: TextStyle(color: DashTheme.textMuted, fontSize: 13),
                       ),
                       Text(
                         user?.username ?? 'Guest',
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: DashTheme.textDark, fontSize: 22, fontWeight: FontWeight.bold),
+                        style: TextStyle(color: DashTheme.textDark, fontSize: 22, fontWeight: FontWeight.bold),
                       ),
                     ],
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.search, color: DashTheme.textDark),
+                  icon: Icon(Icons.search, color: DashTheme.textDark),
                   onPressed: _expandSearch,
                 ),
                 _buildNotificationBell(context),
@@ -352,7 +353,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               height: 44,
               padding: const EdgeInsets.symmetric(horizontal: 4),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: DashTheme.card,
                 borderRadius: BorderRadius.circular(14),
                 boxShadow: [
                   BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10, offset: const Offset(0, 4)),
@@ -361,7 +362,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               child: Row(
                 children: [
                   IconButton(
-                    icon: const Icon(Icons.arrow_back, color: DashTheme.textDark),
+                    icon: Icon(Icons.arrow_back, color: DashTheme.textDark),
                     onPressed: _collapseSearch,
                   ),
                   Expanded(
@@ -378,7 +379,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.qr_code_scanner, color: DashTheme.primary),
+                    icon: Icon(Icons.qr_code_scanner, color: DashTheme.primary),
                     onPressed: () => _showBarcodeScanner(context),
                   ),
                 ],
@@ -399,7 +400,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       color: DashTheme.primary.withOpacity(0.1),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(Icons.exit_to_app, color: DashTheme.primary, size: 14),
@@ -460,9 +461,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       padding: const EdgeInsets.only(bottom: 12),
       child: Row(
         children: [
-          const Icon(Icons.calendar_today_rounded, size: 14, color: DashTheme.textMuted),
+          Icon(Icons.calendar_today_rounded, size: 14, color: DashTheme.textMuted),
           const SizedBox(width: 6),
-          Text(date, style: const TextStyle(color: DashTheme.textMuted, fontSize: 12.5, fontWeight: FontWeight.w500)),
+          Text(date, style: TextStyle(color: DashTheme.textMuted, fontSize: 12.5, fontWeight: FontWeight.w500)),
         ],
       ),
     );
@@ -546,7 +547,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             children: [
               Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: color)),
               const SizedBox(height: 2),
-              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: DashTheme.textMuted)),
             ],
           ),
         );
@@ -568,9 +569,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: DashTheme.card,
           borderRadius: BorderRadius.circular(DashTheme.cardRadius),
           boxShadow: DashTheme.cardShadow(),
+          border: DashTheme.cardBorder,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -585,7 +587,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(ar ? 'الصيدلية اليوم' : 'Pharmacy today',
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: DashTheme.textDark)),
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: DashTheme.textDark)),
                 ),
                 if (canSell)
                   FilledButton.icon(
@@ -663,7 +665,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             children: [
               Icon(Icons.search_off, size: 48, color: Colors.grey.shade400),
               const SizedBox(height: 8),
-              Text(ar ? 'لا توجد نتائج لـ «$_query»' : 'Nothing matches "$_query"', style: TextStyle(color: Colors.grey.shade600)),
+              Text(ar ? 'لا توجد نتائج لـ «$_query»' : 'Nothing matches "$_query"', style: TextStyle(color: DashTheme.textMuted)),
             ],
           ),
         ),
@@ -681,9 +683,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           DashboardSectionHeader(title: l10n.translate('patients'), icon: Icons.people_outline),
           Container(
             decoration: BoxDecoration(
-              color: Colors.white,
+              color: DashTheme.card,
               borderRadius: BorderRadius.circular(DashTheme.cardRadius),
               boxShadow: DashTheme.cardShadow(opacity: 0.04),
+              border: DashTheme.cardBorder,
             ),
             child: Column(
               children: [
@@ -692,7 +695,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     leading: CircleAvatar(
                       backgroundColor: DashTheme.primaryLight,
                       backgroundImage: _patientAvatarProvider(p),
-                      child: _patientAvatarProvider(p) == null ? const Icon(Icons.person, color: DashTheme.primary, size: 18) : null,
+                      child: _patientAvatarProvider(p) == null ? Icon(Icons.person, color: DashTheme.primary, size: 18) : null,
                     ),
                     title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w600)),
                     subtitle: Text([p.age, p.sex, if (p.phone.isNotEmpty) p.phone].join(' • ')),
@@ -726,10 +729,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(l10n.translate('recent_patients'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: DashTheme.textDark)),
+            Text(l10n.translate('recent_patients'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: DashTheme.textDark)),
             GestureDetector(
               onTap: () => Navigator.pushNamed(context, '/patient_list'),
-              child: Text(l10n.translate('see_all'), style: const TextStyle(color: DashTheme.primary, fontWeight: FontWeight.w600, fontSize: 13)),
+              child: Text(l10n.translate('see_all'), style: TextStyle(color: DashTheme.primary, fontWeight: FontWeight.w600, fontSize: 13)),
             ),
           ],
         ),
@@ -758,9 +761,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         width: 160,
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: DashTheme.card,
           borderRadius: BorderRadius.circular(DashTheme.cardRadius),
           boxShadow: DashTheme.cardShadow(opacity: 0.04, blur: 10, dy: 4),
+          border: DashTheme.cardBorder,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -772,7 +776,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   backgroundColor: DashTheme.primaryLight,
                   backgroundImage: _patientAvatarProvider(patient),
                   child: _patientAvatarProvider(patient) == null
-                      ? const Icon(Icons.person, color: DashTheme.primary, size: 16)
+                      ? Icon(Icons.person, color: DashTheme.primary, size: 16)
                       : null,
                 ),
                 const SizedBox(width: 8),
@@ -781,17 +785,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     patient.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: DashTheme.textDark),
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: DashTheme.textDark),
                   ),
                 ),
               ],
             ),
             const Spacer(),
-            Text('${patient.age} • ${patient.sex}', style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600)),
+            Text('${patient.age} • ${patient.sex}', style: TextStyle(fontSize: 10.5, color: DashTheme.textMuted)),
             const SizedBox(height: 6),
             Align(
               alignment: AlignmentDirectional.centerEnd,
-              child: Text(l10n.translate('view'), style: const TextStyle(color: DashTheme.primary, fontWeight: FontWeight.w600, fontSize: 11)),
+              child: Text(l10n.translate('view'), style: TextStyle(color: DashTheme.primary, fontWeight: FontWeight.w600, fontSize: 11)),
             ),
           ],
         ),
@@ -818,7 +822,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       clipBehavior: Clip.none,
       children: [
         IconButton(
-          icon: const Icon(Icons.notifications_none_rounded, color: DashTheme.textDark),
+          icon: Icon(Icons.notifications_none_rounded, color: DashTheme.textDark),
           onPressed: () => Navigator.pushNamed(context, '/messages'),
         ),
         if (unreadCount > 0)
@@ -854,13 +858,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _profileAvatarImage(String? path) {
     if (path == null) {
-      return const Icon(Icons.person, size: 20, color: DashTheme.primary);
+      return Icon(Icons.person, size: 20, color: DashTheme.primary);
     }
     if (!ClinicSystemApiService.isRemoteFileRef(path)) {
       // Local-only accounts (the super-admin) store their picture on-device instead of on the
       // clinic-system server — see PermissionProvider.updateProfileImage.
       final file = File(path);
-      if (!file.existsSync()) return const Icon(Icons.person, size: 20, color: DashTheme.primary);
+      if (!file.existsSync()) return Icon(Icons.person, size: 20, color: DashTheme.primary);
       return Image.file(file, width: 36, height: 36, fit: BoxFit.cover);
     }
     final api = ClinicSystemApiService();
@@ -871,8 +875,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       fit: BoxFit.cover,
       headers: api.fileAuthHeaders,
       loadingBuilder: (context, child, progress) =>
-          progress == null ? child : const CircularProgressIndicator(strokeWidth: 2, color: DashTheme.primary),
-      errorBuilder: (context, error, stackTrace) => const Icon(Icons.person, size: 20, color: DashTheme.primary),
+          progress == null ? child : CircularProgressIndicator(strokeWidth: 2, color: DashTheme.primary),
+      errorBuilder: (context, error, stackTrace) => Icon(Icons.person, size: 20, color: DashTheme.primary),
     );
   }
 

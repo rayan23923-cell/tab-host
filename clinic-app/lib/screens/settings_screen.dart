@@ -5,7 +5,8 @@ import 'package:provider/provider.dart';
 import '../providers/permission_provider.dart';
 import '../providers/l10n_provider.dart';
 import '../providers/clinic_provider.dart';
-import '../providers/theme_provider.dart';
+import '../widgets/appearance_sheet.dart';
+import '../theme/app_theme.dart';
 import '../providers/backup_provider.dart';
 import '../providers/patient_provider.dart';
 import '../providers/queue_provider.dart';
@@ -48,6 +49,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
+    Theme.of(context); // repaint the panel's own colours when the appearance changes
     final userProvider = context.watch<PermissionProvider>();
     final user = userProvider.currentUser;
 
@@ -56,12 +58,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: AppTheme.palette.background,
       appBar: AppBar(
         title: Text(l10n.translate('settings')),
         elevation: 0,
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black,
+        backgroundColor: AppTheme.palette.card,
+        foregroundColor: AppTheme.palette.text,
       ),
       body: ListView(
         children: [
@@ -87,9 +89,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                 isDense: true,
                 filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: Colors.grey.shade300)),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: Colors.grey.shade300)),
+                fillColor: AppTheme.palette.card,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: AppTheme.palette.border)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: AppTheme.palette.border)),
               ),
               onChanged: (v) => setState(() => _q = v.trim()),
             ),
@@ -362,7 +364,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildProfileHeader(BuildContext context, dynamic user, L10nProvider l10n, PermissionProvider userProvider) {
     return Container(
-      color: Colors.white,
+      color: AppTheme.palette.card,
       padding: const EdgeInsets.all(16),
       child: InkWell(
         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const ProfileScreen())),
@@ -384,7 +386,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   Text(
                     userProvider.getRoleName(),
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+                    style: TextStyle(color: AppTheme.palette.textMuted, fontSize: 13),
                   ),
                 ],
               ),
@@ -411,7 +413,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: TextStyle(
               fontSize: 14, // Slightly increased for readability
               fontWeight: FontWeight.bold,
-              color: Colors.grey.shade700, // Darker for better contrast
+              color: AppTheme.palette.textMuted, // Darker for better contrast
             ),
           ),
         ),
@@ -419,13 +421,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           margin: const EdgeInsets.symmetric(horizontal: 12),
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: AppTheme.palette.card,
             borderRadius: BorderRadius.circular(16),
-            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 10, offset: const Offset(0, 3))],
+            boxShadow: [BoxShadow(color: Colors.black.withOpacity(AppTheme.palette.isDark ? 0 : 0.04), blurRadius: 10, offset: const Offset(0, 3))],
           ),
           child: Column(children: [
             for (var i = 0; i < shown.length; i++) ...[
-              if (i > 0) Divider(height: 1, indent: 64, color: Colors.grey.shade200),
+              if (i > 0) Divider(height: 1, indent: 64, color: AppTheme.palette.border),
               shown[i],
             ],
           ]),
@@ -455,7 +457,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
     return Container(
-      color: Colors.white,
+      color: AppTheme.palette.card,
       padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
       child: Row(children: [
         button(Icons.language, l10n.translate('language'), Colors.teal,
@@ -676,7 +678,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 13,
-                                  color: backup.googleAccount != null ? Colors.blue : Colors.grey.shade700,
+                                  color: backup.googleAccount != null ? Colors.blue : AppTheme.palette.textMuted,
                                 ),
                               ),
                               if (backup.googleAccount == null)
@@ -804,39 +806,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showThemeDialog(BuildContext context, L10nProvider l10n) {
-    final themeProvider = context.read<ThemeProvider>();
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.translate('theme')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildThemeOption(ctx, l10n.translate('light_mode'), AppThemeMode.light, themeProvider),
-            _buildThemeOption(ctx, l10n.translate('dark_mode'), AppThemeMode.dark, themeProvider),
-            _buildThemeOption(ctx, l10n.translate('emerald'), AppThemeMode.emerald, themeProvider),
-            _buildThemeOption(ctx, l10n.translate('amethyst'), AppThemeMode.amethyst, themeProvider),
-            _buildThemeOption(ctx, 'Sumerian (Teal)', AppThemeMode.sumerian, themeProvider), // TODO: Translate key
-            _buildThemeOption(ctx, l10n.translate('system_default'), AppThemeMode.system, themeProvider),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildThemeOption(BuildContext context, String label, AppThemeMode mode, ThemeProvider provider) {
-    return RadioListTile<AppThemeMode>(
-      title: Text(label),
-      value: mode,
-      groupValue: provider.themeMode,
-      onChanged: (val) {
-        if (val != null) {
-          provider.setTheme(val);
-          Navigator.pop(context);
-        }
-      },
-    );
+    showAppearanceSheet(context);
   }
 
   void _showSystemSettingsDialog(BuildContext context, L10nProvider l10n) {
@@ -869,7 +839,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                 decoration: BoxDecoration(
-                  border: Border.all(color: Colors.grey.shade300),
+                  border: Border.all(color: AppTheme.palette.border),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: DropdownButtonHideUnderline(
@@ -990,7 +960,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               padding: const EdgeInsets.all(8),
               width: double.maxFinite,
               decoration: BoxDecoration(
-                color: Colors.grey.shade100,
+                color: AppTheme.palette.cardAlt,
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(version.releaseNotes),

@@ -1,0 +1,5 @@
+{
+  "ar": "• المظهر أصبح أبسط: اختيار الوضع (فاتح / داكن / تلقائي) واختيار لون واحد من 4 ألوان (أزرق طبي، فيروزي، بنفسجي، رمادي داكن) بدل 6 ثيمات مختلطة. يُطبَّق فوراً مع معاينة حية.\n• تصميم موحّد واحترافي لكل الأزرار والبطاقات والحقول والنوافذ بخط Cairo.\n• الوضع الداكن يعمل الآن فعلاً، وتتبعه الشاشة الرئيسية وشريط الأسفل ولوحة الإعدادات.\n• اختيارك السابق يُنقل تلقائياً للنظام الجديد.",
+  "en": "• Simpler appearance: pick a mode (light / dark / automatic) and one of 4 accent colours (medical blue, teal, violet, graphite) instead of 6 mixed themes. Applies instantly with a live preview.\n• One consistent, professional look for buttons, cards, fields and dialogs, using the Cairo font.\n• Dark mode now really applies, including the home screen, bottom bar and settings panel.\n• Your previous choice is carried over automatically.",
+  "mandatory": false
+}

@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import '../providers/theme_provider.dart';
-import 'sumerian_loading_widget.dart';
 
+/// The app's one loading spinner, in the current accent colour.
 class ThemedLoadingIndicator extends StatelessWidget {
   final double size;
   final Color? color;
@@ -11,17 +9,12 @@ class ThemedLoadingIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final themeProvider = context.watch<ThemeProvider>();
-    
-    if (themeProvider.themeMode == AppThemeMode.sumerian) {
-      return SumerianLoadingWidget(size: size, color: color);
-    }
-    
     return SizedBox(
       width: size,
       height: size,
       child: CircularProgressIndicator(
         strokeWidth: 3,
+        strokeCap: StrokeCap.round,
         color: color,
       ),
     );

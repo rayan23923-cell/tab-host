@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'dashboard_screen.dart';
+import '../widgets/dashboard_widgets.dart' show DashTheme;
 import 'settings_screen.dart';
 import 'package:provider/provider.dart';
 import '../providers/l10n_provider.dart';
@@ -79,7 +80,7 @@ class _MainShellState extends State<MainShell> {
           body: ShellMenuScope(
             openSettings: _openSettings,
             child: Container(
-              color: const Color(0xFFF3FAF8),
+              color: DashTheme.background,
               child: Column(
                 children: [
                   const ClinicArchiveBanner(),
@@ -128,8 +129,9 @@ class _MainShellState extends State<MainShell> {
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         child: Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: DashTheme.card,
             borderRadius: BorderRadius.circular(28),
+            border: DashTheme.cardBorder,
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withOpacity(0.1),
@@ -162,15 +164,15 @@ class _MainShellState extends State<MainShell> {
                       children: [
                         Icon(
                           item.isActive ? item.activeIcon : item.icon,
-                          color: item.isActive ? Colors.white : Colors.grey,
+                          color: item.isActive ? Theme.of(context).colorScheme.onPrimary : DashTheme.textMuted,
                           size: 24,
                         ),
                         if (item.isActive) ...[
                           const SizedBox(width: 8),
                           Text(
                             item.label,
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.onPrimary,
                               fontWeight: FontWeight.bold,
                               fontSize: 12,
                             ),
