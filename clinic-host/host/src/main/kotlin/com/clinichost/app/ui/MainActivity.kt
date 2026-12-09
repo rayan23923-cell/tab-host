@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
@@ -288,6 +289,7 @@ private fun AdvancedDashboard(
         "ai" -> "AI Assistant"
         "admin" -> "Admin account"
         "power" -> "Power settings"
+        "printers" -> "Printers"
         else -> ""
         }
         SettingsPage(title = title, onBack = { page = null }) {
@@ -427,6 +429,9 @@ private fun AdvancedDashboard(
             )
             AdminAccountSection(settings = settings, serverPort = (status as? ServerStatus.Running)?.port)
             }
+            "printers" -> {
+                PrintersSection(arabic = false)
+            }
             "power" -> {
             Text(
                 "Checked live from Android — these can be silently reset by a system update, so it's " +
@@ -459,7 +464,8 @@ private fun AdvancedDashboard(
             SettingsGroup {
                 SettingsRow(Icons.Filled.Refresh, Color(0xFF00A99D), "Backup & restore", "Copy the clinic data off this device", showDivider = true) { page = "backup" }
                 SettingsRow(Icons.Filled.Email, Color(0xFFFF2D55), "SMS reminders", if (smsAvailable) "Test sending from this device" else "This device has no SIM", showDivider = true) { page = "sms" }
-                SettingsRow(Icons.Filled.Star, Color(0xFF5856D6), "AI Assistant", if (settings.aiEnabled) "On" else "Off", showDivider = false) { page = "ai" }
+                SettingsRow(Icons.Filled.Star, Color(0xFF5856D6), "AI Assistant", if (settings.aiEnabled) "On" else "Off", showDivider = true) { page = "ai" }
+                SettingsRow(Icons.Filled.List, Color(0xFF007AFF), "Printers", "Print from the web version on this device's printers", showDivider = false) { page = "printers" }
             }
             SettingsGroup {
                 SettingsRow(Icons.Filled.SettingsIcon, Color(0xFF8E8E93), "Server settings", "Port and start on boot", showDivider = true) { page = "settings" }
@@ -890,6 +896,13 @@ private fun SimpleDashboard(
         }
 
         ServerLinksCard(status = status, settings = settings, arabic = true)
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("الطابعات", fontWeight = FontWeight.Bold)
+                PrintersSection(arabic = true)
+            }
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             SimpleMetricCard(

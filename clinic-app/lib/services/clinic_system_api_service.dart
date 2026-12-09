@@ -2352,4 +2352,79 @@ class ClinicSystemApiService {
       return body['answer'] as String? ?? '';
     });
   }
+
+  // ---------------------------------------------------------------------------------------------
+  // Printing on the server machine's printers (clinic-system /api/v1/print). Used by the browser
+  // version, which can't reach a USB/Bluetooth printer itself, and by any device that chooses it.
+
+  Future<Map<String, dynamic>> getServerPrinters() {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/print/printers'), headers: _authHeaders).timeout(const Duration(seconds: 15));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> discoverServerPrinters({String? kind}) {
+    return _authorized(() async {
+      final q = kind == null ? '' : '?kind=${Uri.encodeQueryComponent(kind)}';
+      final response = await http.get(_uri('/api/v1/print/discover$q'), headers: _authHeaders).timeout(const Duration(seconds: 90));
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
+
+  Future<Map<String, dynamic>> saveServerPrinter(Map<String, dynamic> printer) {
+    return _authorized(() async {
+      final response = await http.post(_uri('/api/v1/print/printers'), headers: _authHeaders, body: jsonEncode(printer));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> deleteServerPrinter(String id) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/print/printers/${Uri.encodeComponent(id)}'), headers: _authHeaders);
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> setServerDefaultPrinter({required String role, required String? printerId}) {
+    return _authorized(() async {
+      final response = await http.put(_uri('/api/v1/print/defaults'), headers: _authHeaders, body: jsonEncode({'role': role, 'printerId': printerId}));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> testServerPrinter(String id) {
+    return _authorized(() async {
+      final response = await http.post(_uri('/api/v1/print/printers/${Uri.encodeComponent(id)}/test'), headers: _authHeaders).timeout(const Duration(seconds: 90));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  /// Sends one print job. [format] is `escpos` (receipt printers) or `pdf` (A4/A5 documents).
+  Future<Map<String, dynamic>> submitServerPrintJob({
+    required String role,
+    required String format,
+    required Uint8List bytes,
+    String? printerId,
+    String paper = 'A4',
+    int copies = 1,
+    String title = '',
+  }) {
+    return _authorized(() async {
+      final request = http.MultipartRequest('POST', _uri('/api/v1/print/jobs'));
+      request.headers.addAll(fileAuthHeaders);
+      request.fields.addAll({
+        'role': role,
+        'format': format,
+        'paper': paper,
+        'copies': '$copies',
+        'title': title,
+        if (printerId != null) 'printerId': printerId,
+      });
+      request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: format == 'pdf' ? 'job.pdf' : 'job.bin'));
+      final streamed = await request.send().timeout(const Duration(seconds: 120));
+      final response = await http.Response.fromStream(streamed);
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
 }

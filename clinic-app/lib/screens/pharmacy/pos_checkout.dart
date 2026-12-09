@@ -15,6 +15,7 @@ import '../../services/clinic_system_api_service.dart';
 import '../../utils/pdf_utils.dart';
 import 'customers_screen.dart';
 import 'ph_strings.dart';
+import '../../utils/app_printing.dart';
 
 /// What a finished checkout hands back to the sales screen.
 class CheckoutResult {
@@ -393,5 +394,5 @@ Future<void> printSaleReceipt(BuildContext context, PharmacyTransaction tx, {Map
     details: tx.items.map((i) => {'name': i.drugName, 'qty': 'x${i.quantity}'}).toList(),
     isA4: format == 'A4',
   );
-  await Printing.layoutPdf(onLayout: (PdfPageFormat f) async => pdf.save());
+  await AppPrinting.layoutPdf(onLayout: (PdfPageFormat f) async => pdf.save());
 }
