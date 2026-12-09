@@ -1204,6 +1204,9 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                     final path = tagged[index];
                     final isSelected = _folioSelected.contains(path);
                     return GestureDetector(
+                      onLongPress: _folioSelectionMode || !context.read<PermissionProvider>().canModifyData
+                          ? null
+                          : () => _showGuidedPhotoActions(context, patient, path),
                       onTap: () {
                         if (_folioSelectionMode) {
                           setState(() {
@@ -1290,15 +1293,35 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                     ),
                   ],
                 )
-              : ElevatedButton.icon(
-                  onPressed: context.read<PermissionProvider>().canModifyData ? () => _startGuidedCaptureSession(context) : null,
-                  icon: const Icon(Icons.camera_alt, color: Colors.white),
-                  label: Text(l10n.translate('start_guided_session'), style: const TextStyle(color: Colors.white)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.black87,
-                    minimumSize: const Size.fromHeight(50),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
+              : Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: context.read<PermissionProvider>().canModifyData ? () => _startGuidedCaptureSession(context) : null,
+                        icon: const Icon(Icons.camera_alt, color: Colors.white),
+                        label: Text(l10n.translate('start_guided_session'), style: const TextStyle(color: Colors.white)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.black87,
+                          minimumSize: const Size.fromHeight(50),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    // Once "show this every time" was turned off, the pose picker never came back,
+                    // so the chosen poses could not be changed. This opens it on demand.
+                    SizedBox(
+                      height: 50,
+                      child: OutlinedButton.icon(
+                        onPressed: () => PhotoTemplateSettingsSheet.show(context),
+                        icon: const Icon(Icons.tune),
+                        label: Text(l10n.isArabic ? 'الوضعيات' : 'Poses'),
+                        style: OutlinedButton.styleFrom(
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
         ),
       ],
@@ -1338,6 +1361,121 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         ],
       ),
     );
+  }
+
+  /// Long-press menu on a guided photo: retake that pose, file it under another pose, or delete
+  /// it. Before this a captured pose could not be changed afterwards.
+  Future<void> _showGuidedPhotoActions(BuildContext context, Patient patient, String path) async {
+    final ar = context.read<L10nProvider>().isArabic;
+    final currentTag = patient.photoTemplateTags[path];
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            title: Text(currentTag ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Text(ar ? 'صورة التصوير الموجّه' : 'Guided photo'),
+          ),
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.camera_alt_outlined),
+            title: Text(ar ? 'إعادة التقاط هذه الوضعية' : 'Retake this pose'),
+            onTap: () => Navigator.pop(ctx, 'retake'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.swap_horiz),
+            title: Text(ar ? 'تغيير الوضعية' : 'Change pose'),
+            onTap: () => Navigator.pop(ctx, 'retag'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.delete_outline, color: Colors.red),
+            title: Text(ar ? 'حذف الصورة' : 'Delete photo', style: const TextStyle(color: Colors.red)),
+            onTap: () => Navigator.pop(ctx, 'delete'),
+          ),
+        ]),
+      ),
+    );
+    if (action == null || !context.mounted) return;
+    final provider = context.read<PatientProvider>();
+
+    switch (action) {
+      case 'retag':
+        final picked = await showDialog<String>(
+          context: context,
+          builder: (ctx) => SimpleDialog(
+            title: Text(ar ? 'اختر الوضعية' : 'Choose the pose'),
+            children: [
+              for (final t in kPhotoTemplates)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(ctx, t.label),
+                  child: Row(children: [
+                    Icon(t.label == currentTag ? Icons.radio_button_checked : Icons.radio_button_off, size: 20),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(t.label)),
+                  ]),
+                ),
+            ],
+          ),
+        );
+        if (picked != null && picked != currentTag) {
+          await provider.setPhotoTemplateTag(widget.patientId, path, picked);
+          if (mounted) setState(() {});
+        }
+      case 'delete':
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            content: Text(ar ? 'حذف هذه الصورة نهائياً؟' : 'Delete this photo?'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ar ? 'إلغاء' : 'Cancel')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(ar ? 'حذف' : 'Delete'),
+              ),
+            ],
+          ),
+        );
+        if (ok == true) {
+          await provider.deleteImage(widget.patientId, path);
+          if (mounted) setState(() {});
+        }
+      case 'retake':
+        final template = kPhotoTemplates.where((t) => t.label == currentTag).toList();
+        final results = await Navigator.of(context).push<List<GuidedCaptureResult>>(
+          MaterialPageRoute(
+            builder: (_) => GuidedCaptureCameraScreen(templates: template.isEmpty ? [kPhotoTemplates.last] : template),
+            fullscreenDialog: true,
+          ),
+        );
+        if (results == null || results.isEmpty || !context.mounted) return;
+        final result = results.first;
+        final caseTag = patient.photoCaseTags[path];
+        try {
+          if (kIsWeb) {
+            await provider.addPatientFileFromBytes(
+              widget.patientId,
+              kind: 'photo',
+              bytes: await result.photo.readAsBytes(),
+              filename: result.photo.name.isNotEmpty ? result.photo.name : 'guided_${DateTime.now().millisecondsSinceEpoch}.jpg',
+              templateTag: currentTag ?? result.templateLabel,
+              caseTag: caseTag,
+            );
+          } else {
+            await provider.uploadImage(widget.patientId, result.file, templateTag: currentTag ?? result.templateLabel, caseTag: caseTag);
+          }
+          // The new photo is saved; only now remove the one it replaces.
+          await provider.deleteImage(widget.patientId, path);
+          if (mounted) setState(() {});
+        } catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              backgroundColor: Colors.red.shade700,
+              content: Text(ar ? 'تعذر حفظ الصورة الجديدة: $e' : 'Could not save the new photo: $e'),
+            ));
+          }
+        }
+    }
   }
 
   Future<void> _startGuidedCaptureSession(BuildContext context) async {
