@@ -878,6 +878,20 @@ class PatientProvider with ChangeNotifier {
     return bytes;
   }
 
+  /// Changes which guided-capture pose a photo is filed under (a wrong pose picked at capture).
+  Future<void> setPhotoTemplateTag(String patientId, String path, String? templateTag) async {
+    final index = _patients.indexWhere((p) => p.id == patientId);
+    if (index == -1) return;
+    final patient = _patients[index];
+    final tags = Map<String, String>.from(patient.photoTemplateTags);
+    if (templateTag == null || templateTag.isEmpty) {
+      tags.remove(path);
+    } else {
+      tags[path] = templateTag;
+    }
+    await _persistAndSync(index, patient.copyWith(photoTemplateTags: tags));
+  }
+
   Future<void> deleteImage(String patientId, String path) async {
     final index = _patients.indexWhere((p) => p.id == patientId);
     if (index != -1) {
@@ -952,6 +966,8 @@ class PatientProvider with ChangeNotifier {
     required String kind,
     required Uint8List bytes,
     required String filename,
+    String? templateTag,
+    String? caseTag,
   }) async {
     final index = _patients.indexWhere((pp) => pp.id == patientId);
     if (index == -1) return;
@@ -969,7 +985,17 @@ class PatientProvider with ChangeNotifier {
     final patient = _patients[_patients.indexWhere((pp) => pp.id == patientId)];
     final updated = kind == 'radiograph'
         ? patient.copyWith(radiographPaths: [...patient.radiographPaths, remoteUrl])
-        : patient.copyWith(imagePaths: [...patient.imagePaths, remoteUrl]);
+        : patient.copyWith(
+            imagePaths: [...patient.imagePaths, remoteUrl],
+            photoTemplateTags: {
+              ...patient.photoTemplateTags,
+              if (templateTag != null) remoteUrl: templateTag,
+            },
+            photoCaseTags: {
+              ...patient.photoCaseTags,
+              if (caseTag != null && caseTag.isNotEmpty) remoteUrl: caseTag,
+            },
+          );
     await _persistAndSync(_patients.indexOf(patient), updated);
   }
 
