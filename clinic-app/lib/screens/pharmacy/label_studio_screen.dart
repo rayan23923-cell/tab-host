@@ -13,6 +13,7 @@ import '../../providers/pharmacy_provider.dart';
 import '../../utils/pdf_utils.dart';
 import 'drug_picker.dart';
 import 'ph_strings.dart';
+import '../../utils/app_printing.dart';
 
 /// Label sizes: common thermal label rolls, plus a sheet of A4 sticker labels.
 enum LabelSize {
@@ -149,7 +150,7 @@ class _LabelStudioScreenState extends State<LabelStudioScreen> {
         showExpiry: _showExpiry,
         showStrength: _showStrength,
       );
-      await Printing.layoutPdf(name: 'labels', onLayout: (_) async => pdf.save());
+      await AppPrinting.layoutPdf(name: 'labels', onLayout: (_) async => pdf.save());
     } finally {
       if (mounted) setState(() => _busy = false);
     }

@@ -23,6 +23,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart' as esc;
 import '../widgets/dental_chart_widget.dart';
 import '../utils/pdf_utils.dart';
+import '../utils/app_printing.dart';
 
 class PatientReportScreen extends StatefulWidget {
   final String patientId;
@@ -382,7 +383,7 @@ class _PatientReportScreenState extends State<PatientReportScreen> {
       final doc = await _buildPdfDocument(patient);
       Navigator.of(context).pop(); // Close loading dialog
       
-      await Printing.layoutPdf(
+      await AppPrinting.layoutPdf(
         onLayout: (PdfPageFormat format) async => doc.save(),
         name: 'Report_${patient.id.isNotEmpty ? PdfUtils.safeGetEnd(patient.id, 8) : DateTime.now().millisecondsSinceEpoch}',
       );

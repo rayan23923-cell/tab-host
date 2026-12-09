@@ -1411,6 +1411,14 @@ namespace AzoClinicHost
             var copyLan = Ui.Button("نسخ عنوان الخادم", Ui.Kind.Primary);
             copyLan.Click += (s, e) => CopyText(engine.LanUrl);
             apps.Add(Ui.Row(copyLan));
+
+            var printers = page.Add(new Card()).Title("الطباعة من الويب عبر هذا الحاسوب",
+                "عند فتح العيادة من المتصفح تُرسل الوصفات والإيصالات إلى هذا الخادم فيطبعها. تعمل الطابعات المثبتة في ويندوز (USB أو شبكة)، وطابعات البلوتوث المقترنة عبر منفذ COM، وطابعات الشبكة مباشرة. أضف الطابعة من العيادة: الإعدادات ← الطباعة ← طابعات السيرفر.");
+            var openPrinters = Ui.Button("فتح العيادة لإعداد الطابعات", Ui.Kind.Primary);
+            openPrinters.Click += (s, e) => OpenUrl(engine.LocalUrl);
+            var winPrinters = Ui.Button("طابعات ويندوز", Ui.Kind.Secondary);
+            winPrinters.Click += (s, e) => OpenUrl("ms-settings:printers");
+            printers.Add(Ui.Row(openPrinters, winPrinters));
             return page;
         }
 
