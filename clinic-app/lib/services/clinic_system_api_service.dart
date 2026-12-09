@@ -2141,6 +2141,28 @@ class ClinicSystemApiService {
     });
   }
 
+  /// [uploadPatientFile] for bytes rather than a file on disk: the browser version has no file
+  /// paths, only the picked file's bytes and name.
+  Future<Map<String, dynamic>> uploadPatientFileBytes({
+    required String clinicId,
+    required String patientId,
+    required String kind,
+    required Uint8List bytes,
+    required String filename,
+  }) {
+    return _authorized(() async {
+      final request = http.MultipartRequest(
+        'POST',
+        _uri('/api/v1/clinics/$clinicId/patients/$patientId/files?kind=$kind'),
+      );
+      request.headers.addAll(fileAuthHeaders);
+      request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+      final streamedResponse = await request.send();
+      final response = await http.Response.fromStream(streamedResponse);
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
   Future<void> deletePatientFile({required String clinicId, required String fileId}) {
     return _authorized(() async {
       final response = await http.delete(_uri('/api/v1/clinics/$clinicId/files/$fileId'), headers: _authHeaders);
