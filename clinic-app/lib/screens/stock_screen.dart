@@ -71,7 +71,7 @@ class StockScreen extends StatelessWidget {
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: const Text('Stock Settings'),
         content: Column(
           mainAxisSize: MainAxisSize.min,

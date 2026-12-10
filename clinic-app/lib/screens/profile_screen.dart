@@ -243,7 +243,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       barrierDismissible: false,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {
-          return AlertDialog(
+          return AlertDialog(scrollable: true, 
             title: const Text('Edit Profile'),
             content: Column(
               mainAxisSize: MainAxisSize.min,

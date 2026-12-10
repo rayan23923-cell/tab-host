@@ -68,7 +68,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     showDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('forgot_password')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -194,7 +194,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final result = await showDialog<String>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
+        builder: (context, setState) => AlertDialog(scrollable: true, 
           title: Row(
             children: [
               CircleAvatar(

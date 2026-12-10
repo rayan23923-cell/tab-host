@@ -52,7 +52,7 @@ class _FullscreenAnatomyMapState extends State<FullscreenAnatomyMap> {
     final TextEditingController controller = TextEditingController();
     final String? text = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: Text(Provider.of<L10nProvider>(context, listen: false).translate('add_label_title')),
         content: TextField(
           controller: controller,

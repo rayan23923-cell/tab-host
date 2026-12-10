@@ -109,7 +109,7 @@ class _SharedSettingsTilesState extends State<_SharedSettingsTiles> {
     final ctrl = TextEditingController(text: current == null ? '' : current.toStringAsFixed(current % 1 == 0 ? 0 : 2));
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: Text(title),
         content: TextField(
           controller: ctrl,
