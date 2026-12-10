@@ -14,6 +14,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../widgets/health_beauty_loading.dart';
 import '../widgets/server_discovery_dialog.dart';
+import '../services/https_setup.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -647,6 +648,21 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                   ),
+                  if (kIsWeb)
+                    Center(
+                      child: TextButton.icon(
+                        onPressed: () => HttpsSetup.open(),
+                        icon: Icon(
+                          HttpsSetup.webIsInsecure ? Icons.lock_open_rounded : Icons.verified_user_outlined,
+                          size: 18,
+                          color: HttpsSetup.webIsInsecure ? Colors.orange.shade800 : Colors.green.shade700,
+                        ),
+                        label: Text(
+                          l10n.isArabic ? 'تنزيل شهادة الاتصال الآمن' : 'Download the secure connection certificate',
+                          style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
