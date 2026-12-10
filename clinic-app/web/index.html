@@ -85,6 +85,21 @@
       navigator.storage.persist().catch(function () {});
     }
   </script>
+  <!-- Barcode/QR reader for the camera scanner, served by the clinic server itself so it works on
+       a LAN with no internet. The id is the one mobile_scanner looks for: when the tag exists it
+       does not fetch the library from a CDN. Browsers with a built-in BarcodeDetector (Chrome on
+       Android, Safari) don't even use it. -->
+  <script id="mobile-scanner-zxing-wasm" src="scanner/zxing-reader.js"></script>
+  <script>
+    if (window.ZXingWASM && ZXingWASM.setZXingModuleOverrides) {
+      ZXingWASM.setZXingModuleOverrides({
+        locateFile: function (path, prefix) {
+          if (path.endsWith('.wasm')) return new URL('scanner/' + path, document.baseURI).href;
+          return prefix + path;
+        }
+      });
+    }
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
