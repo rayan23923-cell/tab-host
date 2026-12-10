@@ -76,6 +76,7 @@ import 'providers/update_provider.dart';
 import 'providers/menu_prefs_provider.dart';
 import 'services/connection_monitor.dart';
 import 'widgets/connection_banner.dart';
+import 'widgets/in_app_notice_host.dart';
 import 'providers/update_admin_provider.dart';
 import 'screens/laboratory_screen.dart';
 import 'screens/update_upload_screen.dart';
@@ -478,7 +479,9 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
     return MaterialApp(
       navigatorKey: navigatorKey, // Crucial for global navigation
       // Every screen gets the "no server connection" strip on top.
-      builder: (context, child) => ConnectionBannerHost(child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => ConnectionBannerHost(
+        child: InAppNoticeHost(child: child ?? const SizedBox.shrink()),
+      ),
       title: l10n.clinicName,
       debugShowCheckedModeBanner: false,
       theme: themeProvider.lightTheme,

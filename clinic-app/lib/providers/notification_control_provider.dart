@@ -4,6 +4,7 @@ import '../services/notification_service.dart';
 import '../models/clinic_user.dart';
 import '../providers/permission_provider.dart';
 import '../services/firebase_sync_service.dart';
+import '../services/realtime_service.dart';
 import 'dart:async';
 import '../models/lab_request.dart';
 import '../models/xray_request.dart';
@@ -42,7 +43,16 @@ class NotificationControlProvider with ChangeNotifier {
     _loadSettings();
   }
 
+  PermissionProvider? _permissions;
+  StreamSubscription<Map<String, dynamic>>? _serverSub;
+
   void initListeners(PermissionProvider permissionProvider) {
+    _permissions = permissionProvider;
+    // Notifications the clinic server pushes over its realtime socket (see RealtimeEvent.kt):
+    // lab/x-ray/pharmacy requests, "result ready" for the requesting doctor, and anything sent to
+    // POST /notifications. This works offline on the clinic LAN and in the browser version,
+    // unlike the Firestore listeners below.
+    _serverSub ??= RealtimeService().events.listen(_onServerEvent);
     if (_subs.isNotEmpty) return; // Already initialized
 
     _setupListener('lab_requests', (data) {
@@ -192,8 +202,42 @@ class NotificationControlProvider with ChangeNotifier {
     }
   }
 
+  void _onServerEvent(Map<String, dynamic> event) {
+    if (event['type'] != 'notification') return;
+    final permissions = _permissions;
+    final user = permissions?.currentUser;
+    if (permissions == null || user == null) return;
+    final kind = event['kind'] as String?;
+    final title = (event['title'] as String?)?.trim() ?? '';
+    final body = (event['body'] as String?)?.trim() ?? '';
+    if (title.isEmpty) return;
+    final targets = (event['targetUserIds'] as List?)?.map((e) => e.toString()).toList();
+    if (targets != null && targets.isNotEmpty && !targets.contains(user.id)) return;
+
+    const workflowKinds = {'lab_request', 'xray_request', 'pharmacy_request', 'cosmetic_request', 'result_ready', 'patient_assigned'};
+    if (kind != null && workflowKinds.contains(kind)) {
+      triggerNotification(
+        type: kind,
+        title: title,
+        body: body,
+        payload: kind == 'result_ready' ? null : kind,
+        targetDoctorId: user.id, // the server already sent "result ready" only to its doctor
+        permissions: permissions,
+      );
+      return;
+    }
+    // A general notice from the server or an admin: everyone it was sent to sees it.
+    NotificationService.showLocalNotification(
+      id: DateTime.now().millisecondsSinceEpoch & 0x7fffffff,
+      title: title,
+      body: body,
+      kind: kind,
+    );
+  }
+
   @override
   void dispose() {
+    _serverSub?.cancel();
     for (var sub in _subs.values) {
       sub.cancel();
     }
@@ -269,10 +313,11 @@ class NotificationControlProvider with ChangeNotifier {
 
     if (shouldnotify) {
       NotificationService.showLocalNotification(
-        id: DateTime.now().millisecondsSinceEpoch.hashCode,
+        id: DateTime.now().millisecondsSinceEpoch & 0x7fffffff,
         title: title,
         body: body,
         payload: payload,
+        kind: type,
       );
     }
   }

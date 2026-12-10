@@ -1,5 +1,7 @@
 package com.clinicsystem.api.routes
 
+import com.clinicsystem.api.realtime.notifyNewRequest
+import com.clinicsystem.api.realtime.notifyResultReady
 import com.clinicsystem.api.dto.CreateXRayRequestRequest
 import com.clinicsystem.api.dto.UpdateXRayRequestRequest
 import com.clinicsystem.api.dto.XRayRequestResponse
@@ -126,6 +128,7 @@ fun Route.xrayRoutes(
                 requestedByDoctorName = request.requestedByDoctorName,
                 id = request.id,
             )
+            notifyNewRequest(clinicId, "xray_request", "طلب أشعة جديد", created.patientName, caller.id)
             call.respond(HttpStatusCode.Created, created.toResponse())
         }
         put("/{id}") {
@@ -156,6 +159,7 @@ fun Route.xrayRoutes(
                     manualSendNotes = request.manualSendNotes,
                 )
             }
+            notifyResultReady(clinicId, "نتيجة الأشعة جاهزة", updated.patientName, existing.status, updated.status, updated.requestedByDoctorId, caller.id)
             call.respond(updated.toResponse())
         }
         delete("/{id}") {
