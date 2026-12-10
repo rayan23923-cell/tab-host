@@ -45,6 +45,9 @@ class _DrugFormPageState extends State<DrugFormPage> {
   String? _form_;
   String? _box;
   bool _saving = false;
+  /// The drug this form already created, when a step after creating it failed: a second press
+  /// of save updates it instead of creating it again, and the duplicate checks skip it.
+  PharmacyDrug? _created;
 
   @override
   void initState() {
@@ -80,7 +83,7 @@ class _DrugFormPageState extends State<DrugFormPage> {
     if (!_form.currentState!.validate()) return;
     final pharmacy = context.read<PharmacyProvider>();
     final upp = phParseInt(_unitsPerPack.text) ?? 1;
-    final base = widget.drug;
+    final base = widget.drug ?? _created;
     final drug = (base ??
             PharmacyDrug(id: const Uuid().v4(), name: '', category: 'Other', formCategory: 'Other'))
         .copyWith(
@@ -105,6 +108,7 @@ class _DrugFormPageState extends State<DrugFormPage> {
       PharmacyDrug saved;
       if (base == null) {
         saved = await pharmacy.createDrugNow(drug);
+        _created = saved;
       } else {
         await pharmacy.updateDrug(drug);
         saved = drug;
@@ -143,12 +147,12 @@ class _DrugFormPageState extends State<DrugFormPage> {
     String? barcodeCheck(String? v) {
       final code = v?.trim() ?? '';
       if (code.isEmpty) return null;
-      final other = pharmacy.drugs.where((d) => d.id != widget.drug?.id && d.barcode == code).firstOrNull;
+      final other = pharmacy.drugs.where((d) => d.id != widget.drug?.id && d.id != _created?.id && d.barcode == code).firstOrNull;
       return other == null ? null : ph(context, 'barcode_taken', args: {'name': other.name});
     }
     final sameName = _name.text.trim().isEmpty
         ? null
-        : pharmacy.drugs.where((d) => d.id != widget.drug?.id && d.name.trim().toLowerCase() == _name.text.trim().toLowerCase()).firstOrNull;
+        : pharmacy.drugs.where((d) => d.id != widget.drug?.id && d.id != _created?.id && d.name.trim().toLowerCase() == _name.text.trim().toLowerCase()).firstOrNull;
     final purchase = widget.drug?.purchasePrice ?? 0;
     final sell = phParseNum(_sellPack.text) ?? 0;
     final cats = {...pharmacy.drugCategories, if (_category != null) _category!}.toList();
