@@ -98,7 +98,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     final controller = TextEditingController(text: message.body);
     final newBody = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('edit')),
         content: TextField(controller: controller, autofocus: true, minLines: 1, maxLines: 5),
         actions: [

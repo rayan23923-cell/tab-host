@@ -556,7 +556,7 @@ class _CosmeticScreenState extends State<CosmeticScreen> {
     
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('exchange_rate')),
         content: TextField(
           controller: controller,

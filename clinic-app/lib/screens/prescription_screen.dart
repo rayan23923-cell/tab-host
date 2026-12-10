@@ -19,6 +19,7 @@ import '../providers/pharmacy_provider.dart';
 import '../data/pharmacy_data.dart';
 
 import '../services/prescription_printer.dart';
+import '../widgets/full_screen_text_editor.dart';
 
 class PrescriptionScreen extends StatefulWidget {
   final String? patientName;
@@ -244,7 +245,14 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                                 child: Material(
                                   elevation: 4,
                                   child: ConstrainedBox(
-                                    constraints: BoxConstraints(maxHeight: 300, maxWidth: constraints.maxWidth),
+                                    // With the keyboard up only part of the screen is visible; keep the list short
+                                    // enough to fit there instead of running under the keyboard.
+                                    constraints: BoxConstraints(
+                                      maxHeight: MediaQuery.viewInsetsOf(context).bottom > 0
+                                          ? ((MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.4).clamp(120.0, 300.0)
+                                          : 300,
+                                      maxWidth: constraints.maxWidth,
+                                    ),
                                     child: ListView.builder(
                                       padding: EdgeInsets.zero,
                                       shrinkWrap: true,
@@ -299,6 +307,9 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                               return TextField(
                                 controller: controller,
                                 focusNode: focusNode,
+                                // Leave room under the field for the suggestions list, so it isn't
+                                // drawn underneath the keyboard.
+                                scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 300),
                                 decoration: InputDecoration(
                                   hintText: '${l10n.translate('drug_search_hint')}...',
                                   prefixIcon: const Icon(Icons.search),
@@ -449,20 +460,33 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                 
                 const SizedBox(height: 16),
                 
-                // Notes Field
-                TextField(
-                  decoration: InputDecoration(
-                    labelText: l10n.translate('notes_hint'),
-                    alignLabelWithHint: true,
-                    border: const OutlineInputBorder(),
-                  ),
-                  maxLines: 3,
-                  onChanged: (val) => prescriptionProvider.setNotes(val),
-                  controller: TextEditingController(text: prescriptionProvider.notes)
+                // Notes Field. Grows with the text (3 to 8 lines) and keeps a generous margin
+                // above the keyboard; the expand button opens a full-screen editor for long notes.
+                Builder(builder: (context) {
+                  final notesController = TextEditingController(text: prescriptionProvider.notes)
                     ..selection = TextSelection.fromPosition(
                       TextPosition(offset: prescriptionProvider.notes.length),
+                    );
+                  return TextField(
+                    decoration: InputDecoration(
+                      labelText: l10n.translate('notes_hint'),
+                      alignLabelWithHint: true,
+                      border: const OutlineInputBorder(),
+                      suffixIcon: ExpandEditorButton(
+                        controller: notesController,
+                        title: l10n.translate('notes_hint'),
+                        enabled: context.read<PermissionProvider>().canModifyData,
+                        onSaved: prescriptionProvider.setNotes,
+                      ),
                     ),
-                ),
+                    minLines: 3,
+                    maxLines: 8,
+                    keyboardType: TextInputType.multiline,
+                    scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 120),
+                    onChanged: (val) => prescriptionProvider.setNotes(val),
+                    controller: notesController,
+                  );
+                }),
                 
                 const SizedBox(height: 100), // Space for FAB
               ],
@@ -472,7 +496,9 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
         ],
       ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      // While the keyboard is up the print button would float right over the field being typed
+      // in (notes sit at the bottom), so it steps aside until the keyboard closes.
+      floatingActionButton: MediaQuery.viewInsetsOf(context).bottom > 0 ? null : FloatingActionButton.extended(
         onPressed: (prescriptionProvider.selectedDrugs.isEmpty || _isPrinting || !context.read<PermissionProvider>().canModifyData)
             ? null
             : () => _printPrescription(),

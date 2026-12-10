@@ -43,7 +43,7 @@ Future<void> showMessageComposeDialog(
 
   return showDialog(
     context: context,
-    builder: (dialogContext) => AlertDialog(
+    builder: (dialogContext) => AlertDialog(scrollable: true, 
       title: Text(title ?? 'Message to $phoneNumber'),
       content: TextField(
         controller: controller,

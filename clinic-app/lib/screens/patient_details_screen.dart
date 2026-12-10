@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:azo_clinic/widgets/dicom_viewer_widget.dart';
 import 'package:azo_clinic/widgets/dicom_thumbnail_widget.dart';
 import '../widgets/pdf_zoom_viewer_widget.dart';
+import '../widgets/full_screen_text_editor.dart';
 import 'package:uuid/uuid.dart';
 import 'package:provider/provider.dart';
 import '../utils/widget_capture.dart';
@@ -1345,7 +1346,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     final controller = TextEditingController();
     return showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('case_label_optional')),
         content: TextField(
           controller: controller,
@@ -2689,7 +2690,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
           showDialog(
             context: context,
             builder: (ctx) => StatefulBuilder(
-              builder: (ctx, setDialogState) => AlertDialog(
+              builder: (ctx, setDialogState) => AlertDialog(scrollable: true, 
                 title: const Text('Appointment Notes'),
                 content: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -2873,12 +2874,17 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     final controller = TextEditingController(text: initialValue);
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: Text('${l10n.translate('add')} ${l10n.translate(labelKey)}'),
         content: TextFormField(
           controller: controller,
-          maxLines: 5,
-          decoration: InputDecoration(hintText: l10n.translate('add')),
+          minLines: 3,
+          maxLines: 8,
+          keyboardType: TextInputType.multiline,
+          decoration: InputDecoration(
+            hintText: l10n.translate('add'),
+            suffixIcon: ExpandEditorButton(controller: controller, title: l10n.translate(labelKey)),
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.translate('cancel'))),
@@ -4776,7 +4782,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
 
       showDialog(
         context: ctx,
-        builder: (dCtx) => AlertDialog(
+        builder: (dCtx) => AlertDialog(scrollable: true, 
           title: Text('Edit Service Financials: ${service.name}'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -5207,17 +5213,17 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
           ),
           const SizedBox(height: 20),
           const Text('Chief Complaint', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          _buildNoteField(TextEditingController(text: patient.chiefComplaint), (val) {
+          _buildNoteField('Chief Complaint', TextEditingController(text: patient.chiefComplaint), (val) {
              context.read<PatientProvider>().updatePatient(patient.copyWith(chiefComplaint: val));
           }),
           const SizedBox(height: 15),
           const Text('Diagnosis', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          _buildNoteField(TextEditingController(text: patient.diagnosis), (val) {
+          _buildNoteField('Diagnosis', TextEditingController(text: patient.diagnosis), (val) {
              context.read<PatientProvider>().updatePatient(patient.copyWith(diagnosis: val));
           }),
           const SizedBox(height: 15),
           const Text('Additional Notes', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          _buildNoteField(TextEditingController(text: patient.additionalExamNotes), (val) {
+          _buildNoteField('Additional Notes', TextEditingController(text: patient.additionalExamNotes), (val) {
              context.read<PatientProvider>().updatePatient(patient.copyWith(additionalExamNotes: val));
           }),
           const SizedBox(height: 20),
@@ -5267,17 +5273,30 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     return 'healthy';
   }
 
-  Widget _buildNoteField(TextEditingController controller, Function(String) onSave) {
+  Widget _buildNoteField(String title, TextEditingController controller, Function(String) onSave) {
     return StatefulBuilder(
       builder: (context, setState) {
+        final canEdit = context.watch<PermissionProvider>().canModifyData;
         return Row(
           children: [
             Expanded(
               child: TextField(
                 controller: controller,
-                maxLines: null,
-                enabled: context.watch<PermissionProvider>().canModifyData,
-                decoration: const InputDecoration(border: OutlineInputBorder()),
+                minLines: 2,
+                maxLines: 8,
+                keyboardType: TextInputType.multiline,
+                enabled: canEdit,
+                // Scroll the field well clear of the keyboard, not just its last line.
+                scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 120),
+                decoration: InputDecoration(
+                  border: const OutlineInputBorder(),
+                  suffixIcon: ExpandEditorButton(
+                    controller: controller,
+                    title: title,
+                    enabled: canEdit,
+                    onSaved: onSave,
+                  ),
+                ),
                 onChanged: onSave,
               ),
             ),
@@ -5702,6 +5721,8 @@ class _NewXRayRequestSheetState extends State<_NewXRayRequestSheet> {
       maxChildSize: 0.95,
       builder: (context, scrollController) {
         return Container(
+          // Lift the sheet's content above the on-screen keyboard (phones and the web version).
+          padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
           decoration: const BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
@@ -5873,7 +5894,8 @@ class _NewXRayRequestSheetState extends State<_NewXRayRequestSheet> {
   }
 
   Widget _buildManualEntryForm(XRayProvider provider, L10nProvider l10n, Patient patient) {
-  return Padding(
+  // Scrolls so the name field and the Next button stay reachable while the keyboard is up.
+  return SingleChildScrollView(
     padding: const EdgeInsets.all(12.0), // Reduced from 24
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -5906,7 +5928,7 @@ class _NewXRayRequestSheetState extends State<_NewXRayRequestSheet> {
             onChanged: (val) => setState(() => _manualModality = val!),
           ),
         ),
-        const Spacer(),
+        const SizedBox(height: 16),
         ElevatedButton(
           onPressed: context.read<PermissionProvider>().canModifyData ? () {
             if (_manualNameController.text.isEmpty) {
@@ -6316,6 +6338,8 @@ class _NewLabOrderSheetState extends State<_NewLabOrderSheet> {
       maxChildSize: 0.95,
       builder: (context, scrollController) {
         return Container(
+          // Lift the sheet's content above the on-screen keyboard (phones and the web version).
+          padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
           decoration: const BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.vertical(top: Radius.circular(25)),

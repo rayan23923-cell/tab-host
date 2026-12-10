@@ -22,7 +22,7 @@ Future<double?> _askAmount(BuildContext context, {required String title, String?
   final ctrl = TextEditingController(text: initial == null || initial <= 0 ? '' : initial.toStringAsFixed(initial % 1 == 0 ? 0 : 2));
   final ok = await showDialog<bool>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => AlertDialog(scrollable: true, 
       title: Text(title),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(

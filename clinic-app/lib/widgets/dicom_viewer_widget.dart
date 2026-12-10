@@ -875,7 +875,7 @@ class _DicomViewerWidgetState extends State<DicomViewerWidget> {
      String text = '';
      await showDialog(
        context: context,
-       builder: (ctx) => AlertDialog(
+       builder: (ctx) => AlertDialog(scrollable: true, 
          title: const Text('Add Label'),
          content: TextField(onChanged: (v) => text = v, autofocus: true, decoration: const InputDecoration(hintText: 'Enter text...')),
          actions: [

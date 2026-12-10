@@ -67,7 +67,7 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
     final reason = TextEditingController(text: type == 'dispose' ? (batch.isExpired ? ph(context, 'reason_expired') : '') : ph(context, 'reason_count'));
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: Text(ph(ctx, type == 'dispose' ? 'dispose' : 'adjust_count')),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           Text('${ph(ctx, 'batch_no')}: ${batch.batchNumber ?? '-'} · ${ph(ctx, 'expiry')}: ${phDate(batch.expiryDate)}'),
@@ -114,7 +114,7 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
+        builder: (ctx, setLocal) => AlertDialog(scrollable: true, 
           title: Text(ph(ctx, 'edit_batch')),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(controller: number, decoration: InputDecoration(labelText: ph(ctx, 'batch_no'))),
