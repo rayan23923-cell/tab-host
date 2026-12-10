@@ -1946,6 +1946,9 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
           toothDoctors: patient.toothDoctors,
           treatmentPlans: patient.treatmentPlans,
           onToothTap: (toothId, currentStatus) => _showUnifiedToothModal(context, toothId, currentStatus),
+          onStatusChange: permissions.canModifyData
+              ? (toothId, status) => context.read<PatientProvider>().updateDentalChart(widget.patientId, toothId, status)
+              : null,
           onSurfaceTap: (toothId, surface) {
             _showSurfaceStatusModal(context, toothId, surface);
           },
@@ -2278,7 +2281,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
               children: statusOptions.map((status) {
                 final isSelected = currentStatus == status;
                 return ChoiceChip(
-                  label: Text(status == 'healthy' ? 'Present' : status.replaceAll('_', ' ').toUpperCase()),
+                  label: Text(ToothStatusInfo.of(status).label),
                   selected: isSelected,
                   onSelected: (val) {
                     if (val && context.read<PermissionProvider>().canModifyData) {

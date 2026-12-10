@@ -1,6 +1,23 @@
-import 'package:flutter/material.dart';
-import '../models/treatment_plan.dart';
+import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../models/treatment_plan.dart';
+import 'dental_chart/realistic_tooth_painter.dart';
+import 'dental_chart/tooth_gesture_recognizer.dart';
+import 'dental_chart/tooth_status_info.dart';
+
+export 'dental_chart/tooth_status_info.dart';
+
+/// Dental chart (FDI numbering) with anatomically shaped, glassy teeth.
+///
+/// Two ways to record a tooth's condition, so it is easy for everyone:
+/// * tap a tooth -> a big sheet with the tooth and large Arabic buttons;
+/// * draw on a tooth (X = extracted, line along the root = root canal, ...),
+///   either on the chart in "draw" mode or on the big tooth in the sheet.
 class DentalChartWidget extends StatefulWidget {
   final Map<String, String> dentalChart;
   final Map<String, List<String>> dentalSurfaces;
@@ -9,9 +26,15 @@ class DentalChartWidget extends StatefulWidget {
   final List<String> primaryTeeth;
   final Map<String, String> toothDoctors;
   final List<TreatmentPlan> treatmentPlans;
+
+  /// Opens the full tooth details (status, history, treatment plan).
   final Function(String, String) onToothTap;
   final Function(String, String) onSurfaceTap;
   final Function(String) onRadiographTap;
+
+  /// Saves a new status for a tooth. When null (read-only users, reports) the
+  /// chart can't be edited by drawing and a tap opens [onToothTap] directly.
+  final Future<void> Function(String toothId, String status)? onStatusChange;
 
   final bool isStatic;
   final String? forceView; // "permanent" or "primary"
@@ -28,6 +51,7 @@ class DentalChartWidget extends StatefulWidget {
     required this.onToothTap,
     required this.onSurfaceTap,
     required this.onRadiographTap,
+    this.onStatusChange,
     this.isStatic = false,
     this.forceView,
   }) : super(key: key);
@@ -36,426 +60,576 @@ class DentalChartWidget extends StatefulWidget {
   State<DentalChartWidget> createState() => _DentalChartWidgetState();
 }
 
+const _upperRightPermanent = [18, 17, 16, 15, 14, 13, 12, 11];
+const _upperLeftPermanent = [21, 22, 23, 24, 25, 26, 27, 28];
+const _lowerRightPermanent = [48, 47, 46, 45, 44, 43, 42, 41];
+const _lowerLeftPermanent = [31, 32, 33, 34, 35, 36, 37, 38];
+const _upperRightPrimary = [55, 54, 53, 52, 51];
+const _upperLeftPrimary = [61, 62, 63, 64, 65];
+const _lowerRightPrimary = [85, 84, 83, 82, 81];
+const _lowerLeftPrimary = [71, 72, 73, 74, 75];
+
 class _DentalChartWidgetState extends State<DentalChartWidget> {
   bool _isPrimaryView = false;
+  bool? _drawMode; // null = decide from the screen width
+  bool _showHelp = true;
+  String? _flashTooth;
+  Timer? _flashTimer;
+
+  final GlobalKey _chartKey = GlobalKey();
+  final Map<String, GlobalKey> _columnKeys = {};
+  final Map<String, GlobalKey> _surfaceKeys = {};
+
+  // drawing state (chart draw mode)
+  final List<List<Offset>> _pending = [];
+  List<Offset>? _current;
+  Timer? _commitTimer;
+
+  bool get _canEdit => widget.onStatusChange != null && !widget.isStatic;
+
+  // Horizontal scroll of the chart; starts centred on the midline so the front
+  // teeth of both sides are visible on a phone.
+  final ScrollController _hScroll = ScrollController();
+  bool _centred = false;
+
+  void _centreChart() {
+    if (_centred) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_hScroll.hasClients) return;
+      final max = _hScroll.position.maxScrollExtent;
+      if (max > 0) _hScroll.jumpTo(max / 2);
+      _centred = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    _commitTimer?.cancel();
+    _flashTimer?.cancel();
+    _hScroll.dispose();
+    super.dispose();
+  }
+
+  // ---------------------------------------------------------------- build ---
 
   @override
   Widget build(BuildContext context) {
     if (widget.isStatic) {
-       final showPermanent = widget.forceView == null || widget.forceView == 'permanent';
-       final showPrimary = widget.forceView == null || widget.forceView == 'primary';
-       
-       return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (showPermanent) ...[
-              Center(child: _buildSectionHeader('Permanent Teeth')),
-              const SizedBox(height: 8),
-              _buildPermanentTeeth(context),
-            ],
-            if (showPermanent && showPrimary) const SizedBox(height: 24),
-            if (showPrimary) ...[
-              Center(child: _buildSectionHeader('Primary Teeth')),
-              const SizedBox(height: 8),
-              _buildPrimaryTeeth(context),
-            ],
+      final showPermanent = widget.forceView == null || widget.forceView == 'permanent';
+      final showPrimary = widget.forceView == null || widget.forceView == 'primary';
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (showPermanent) ...[
+            Center(child: _sectionHeader(context, 'Permanent Teeth')),
+            const SizedBox(height: 8),
+            _buildChart(context, primary: false, drawMode: false),
           ],
-       );
+          if (showPermanent && showPrimary) const SizedBox(height: 24),
+          if (showPrimary) ...[
+            Center(child: _sectionHeader(context, 'Primary Teeth')),
+            const SizedBox(height: 8),
+            _buildChart(context, primary: true, drawMode: false),
+          ],
+        ],
+      );
     }
-    return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 16.0),
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+
+    return LayoutBuilder(builder: (context, constraints) {
+      final chartWidth = _isPrimaryView ? 520.0 : 800.0;
+      final fits = constraints.maxWidth >= chartWidth + 32;
+      final drawMode = _canEdit && (_drawMode ?? fits);
+      _centreChart();
+      return Directionality(
+        textDirection: TextDirection.rtl,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(0, 14, 0, 96),
           children: [
-            SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('Permanent (32)'), icon: Icon(Icons.shield_outlined)),
-                ButtonSegment(value: true, label: Text('Primary (20)'), icon: Icon(Icons.child_care)),
-              ],
-              selected: {_isPrimaryView},
-              onSelectionChanged: (val) => setState(() => _isPrimaryView = val.first),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Center(child: _buildSectionHeader(_isPrimaryView ? 'Primary Dental Chart' : 'Permanent Dental Chart')),
-        const SizedBox(height: 12),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _isPrimaryView ? _buildPrimaryTeeth(context) : _buildPermanentTeeth(context),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildSectionHeader(String title) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.grey[200],
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        title,
-        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.black87),
-      ),
-    );
-  }
-
-  Widget _buildPermanentTeeth(BuildContext context) {
-    return Stack(
-      children: [
-        // Background Bands
-        Positioned.fill(
-          child: Column(
-            children: [
-              // Upper Root Area (covers full root space)
-              Expanded(
-                flex: 90,
-                child: Container(color: Colors.blue.withOpacity(0.1)),
-              ),
-              // Upper Crown Area
-              Expanded(
-                flex: 30,
-                child: Container(color: Colors.orange.withOpacity(0.1)),
-              ),
-              // Gap between upper and lower
-              Expanded(
-                flex: 140, 
-                child: Container(color: Colors.orange.withOpacity(0.1)),
-              ),
-              // Lower Crown Area
-              Expanded(
-                flex: 30,
-                child: Container(color: Colors.orange.withOpacity(0.1)),
-              ),
-              // Lower Root Area (covers full root space)
-              Expanded(
-                flex: 90,
-                child: Container(color: Colors.blue.withOpacity(0.1)),
-              ),
+            Center(child: _buildViewSwitch(context)),
+            const SizedBox(height: 12),
+            if (_canEdit) Center(child: _buildModeSwitch(context, drawMode)),
+            if (_canEdit && _showHelp) ...[
+              const SizedBox(height: 10),
+              _buildHelpCard(context, drawMode),
             ],
-          ),
-        ),
-        
-        // Chart Content
-        IntrinsicHeight(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // RIGHT SIDE OF PATIENT (Left on screen)
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  _buildQuadrant(context, [18, 17, 16, 15, 14, 13, 12, 11], isUpper: true),
-                  const SizedBox(height: 140), // Decreased spacing slightly
-                  _buildQuadrant(context, [48, 47, 46, 45, 44, 43, 42, 41], isUpper: false),
-                ],
-              ),
-              
-              // Continuous Vertical Separator
-              Container(
-                 width: 20,
-                 alignment: Alignment.center,
-                 child: const VerticalDivider(
-                  color: Colors.black54,
-                  thickness: 2,
-                  width: 2, // Width of the line itself
-                  indent: 0,
-                  endIndent: 0,
+            const SizedBox(height: 12),
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: SingleChildScrollView(
+                controller: _hScroll,
+                scrollDirection: Axis.horizontal,
+                physics: drawMode ? const NeverScrollableScrollPhysics() : null,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: constraints.maxWidth - 24),
+                  child: Center(child: _buildChart(context, primary: _isPrimaryView, drawMode: drawMode)),
                 ),
               ),
-              
-              // LEFT SIDE OF PATIENT (Right on screen)
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+            ),
+            const SizedBox(height: 14),
+            _buildLegend(context),
+          ],
+        ),
+      );
+    });
+  }
+
+  Widget _sectionHeader(BuildContext context, String title) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(color: Colors.grey[200], borderRadius: BorderRadius.circular(20)),
+      child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.black87)),
+    );
+  }
+
+  Widget _buildViewSwitch(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget option(bool primary, String label, IconData icon) {
+      final selected = _isPrimaryView == primary;
+      return Expanded(
+        child: Material(
+          color: selected ? scheme.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => setState(() {
+              _isPrimaryView = primary;
+              _centred = false;
+              _pending.clear();
+              _current = null;
+            }),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                   _buildQuadrant(context, [21, 22, 23, 24, 25, 26, 27, 28], isUpper: true),
-                   const SizedBox(height: 140), // Decreased spacing slightly
-                   _buildQuadrant(context, [31, 32, 33, 34, 35, 36, 37, 38], isUpper: false),
+                  Icon(icon, size: 22, color: selected ? scheme.onPrimary : scheme.onSurfaceVariant),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      label,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
                 ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 460),
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.all(4),
+      decoration: _glass(context, radius: 18),
+      child: Row(children: [
+        option(false, 'أسنان دائمية (32)', Icons.health_and_safety_outlined),
+        const SizedBox(width: 4),
+        option(true, 'أسنان لبنية (20)', Icons.child_care),
+      ]),
+    );
+  }
+
+  Widget _buildModeSwitch(BuildContext context, bool drawMode) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget option(bool draw, String label, IconData icon) {
+      final selected = drawMode == draw;
+      return Expanded(
+        child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 50),
+            backgroundColor: selected ? scheme.primaryContainer : null,
+            foregroundColor: selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+            side: BorderSide(color: selected ? scheme.primary : scheme.outlineVariant, width: selected ? 2 : 1),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+          onPressed: () => setState(() {
+            _drawMode = draw;
+            _pending.clear();
+            _current = null;
+          }),
+          icon: Icon(icon, size: 22),
+          label: Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+        ),
+      );
+    }
+
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 460),
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(children: [
+        option(false, 'وضع الضغط', Icons.touch_app_outlined),
+        const SizedBox(width: 10),
+        option(true, 'وضع الرسم', Icons.draw_outlined),
+      ]),
+    );
+  }
+
+  Widget _buildHelpCard(BuildContext context, bool drawMode) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 12),
+      decoration: _glass(context, radius: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.lightbulb_outline, color: scheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  drawMode
+                      ? 'ارسم بإصبعك فوق السن مباشرة:'
+                      : 'اضغط على أي سن لتغيير حالته، أو اختر «وضع الرسم» وارسم:',
+                  style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+              IconButton(
+                tooltip: 'إخفاء',
+                onPressed: () => setState(() => _showHelp = false),
+                icon: const Icon(Icons.close, size: 20),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: ToothGestureHint.all.map((h) {
+              final info = ToothStatusInfo.of(h.status);
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: info.color.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: info.color.withOpacity(0.45)),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  SizedBox(width: 20, height: 20, child: CustomPaint(painter: GestureGlyphPainter(h.glyph, info.color))),
+                  const SizedBox(width: 6),
+                  Text('${h.shape} = ', style: const TextStyle(fontSize: 13)),
+                  Text(info.label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: info.color)),
+                ]),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLegend(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 12,
+        runSpacing: 6,
+        children: ToothStatusInfo.all.map((s) {
+          return Row(mainAxisSize: MainAxisSize.min, children: [
+            Container(width: 12, height: 12, decoration: BoxDecoration(color: s.color, shape: BoxShape.circle)),
+            const SizedBox(width: 5),
+            Text(s.label, style: const TextStyle(fontSize: 12.5)),
+          ]);
+        }).toList(),
+      ),
+    );
+  }
+
+  BoxDecoration _glass(BuildContext context, {double radius = 24}) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return BoxDecoration(
+      borderRadius: BorderRadius.circular(radius),
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: dark
+            ? [const Color(0x33FFFFFF), const Color(0x14FFFFFF)]
+            : [const Color(0xE6FFFFFF), const Color(0xB3EEF5FA)],
+      ),
+      border: Border.all(color: dark ? const Color(0x33FFFFFF) : const Color(0xCCFFFFFF), width: 1.2),
+      boxShadow: [
+        BoxShadow(color: const Color(0xFF5B7A99).withOpacity(dark ? 0.25 : 0.14), blurRadius: 18, offset: const Offset(0, 6)),
       ],
     );
   }
 
+  // ---------------------------------------------------------------- chart ---
 
-  Widget _buildPrimaryTeeth(BuildContext context) {
-    return Stack(
+  Widget _buildChart(BuildContext context, {required bool primary, required bool drawMode}) {
+    final ur = primary ? _upperRightPrimary : _upperRightPermanent;
+    final ul = primary ? _upperLeftPrimary : _upperLeftPermanent;
+    final lr = primary ? _lowerRightPrimary : _lowerRightPermanent;
+    final ll = primary ? _lowerLeftPrimary : _lowerLeftPermanent;
+    final interactive = !widget.isStatic;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final labelStyle = TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.blueGrey.shade400);
+
+    final teeth = IntrinsicHeight(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _buildQuadrant(context, ur, isUpper: true),
+              _occlusalGap(),
+              _buildQuadrant(context, lr, isUpper: false),
+            ],
+          ),
+          Container(
+            width: 2,
+            margin: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(2),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.blueGrey.withOpacity(0.0), Colors.blueGrey.withOpacity(0.45), Colors.blueGrey.withOpacity(0.0)],
+              ),
+            ),
+          ),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildQuadrant(context, ul, isUpper: true),
+              _occlusalGap(),
+              _buildQuadrant(context, ll, isUpper: false),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    Widget chart = Stack(
+      key: interactive ? _chartKey : null,
       children: [
-        // Background Bands (similar to permanent but maybe adjusted)
-        Positioned.fill(
-          child: Column(
-            children: [
-              Expanded(flex: 90, child: Container(color: Colors.blue.withOpacity(0.05))),
-              Expanded(flex: 30, child: Container(color: Colors.orange.withOpacity(0.05))),
-              Expanded(flex: 140, child: Container(color: Colors.orange.withOpacity(0.05))),
-              Expanded(flex: 30, child: Container(color: Colors.orange.withOpacity(0.05))),
-              Expanded(flex: 90, child: Container(color: Colors.blue.withOpacity(0.05))),
-            ],
+        teeth,
+        if (drawMode)
+          Positioned.fill(
+            child: RawGestureDetector(
+              behavior: HitTestBehavior.opaque,
+              gestures: {
+                EagerGestureRecognizer: GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+                  () => EagerGestureRecognizer(),
+                  (_) {},
+                ),
+              },
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (e) => _strokeStart(e.localPosition),
+                onPointerMove: (e) => _strokeMove(e.localPosition),
+                onPointerUp: (e) => _strokeEnd(),
+                onPointerCancel: (e) => _strokeEnd(),
+                child: CustomPaint(painter: _InkPainter([..._pending, if (_current != null) _current!])),
+              ),
+            ),
           ),
-        ),
-        
-        IntrinsicHeight(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // RIGHT SIDE OF PATIENT
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  _buildQuadrant(context, [55, 54, 53, 52, 51], isUpper: true),
-                  const SizedBox(height: 140),
-                  _buildQuadrant(context, [85, 84, 83, 82, 81], isUpper: false),
-                ],
-              ),
-              
-              Container(
-                 width: 20,
-                 alignment: Alignment.center,
-                 child: const VerticalDivider(color: Colors.black54, thickness: 2),
-              ),
-              
-              // LEFT SIDE OF PATIENT
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                   _buildQuadrant(context, [61, 62, 63, 64, 65], isUpper: true),
-                   const SizedBox(height: 140),
-                   _buildQuadrant(context, [71, 72, 73, 74, 75], isUpper: false),
-                ],
-              ),
-            ],
-          ),
-        ),
       ],
     );
+
+    // Dental charts are always drawn from the dentist's view: the patient's
+    // right side on the left of the screen, whatever the app language.
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 12),
+        decoration: widget.isStatic
+            ? null
+            : BoxDecoration(
+                borderRadius: BorderRadius.circular(26),
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: dark
+                      ? [const Color(0xFF1F2A33), const Color(0xFF26323C), const Color(0xFF1F2A33)]
+                      : [const Color(0xFFEFF6FB), const Color(0xFFFFFFFF), const Color(0xFFEFF6FB)],
+                ),
+                border: Border.all(color: drawMode ? Theme.of(context).colorScheme.primary : const Color(0xFFDCE8F1), width: drawMode ? 2 : 1),
+                boxShadow: [BoxShadow(color: const Color(0xFF5B7A99).withOpacity(0.12), blurRadius: 20, offset: const Offset(0, 8))],
+              ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (interactive)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('يمين المريض', style: labelStyle, textDirection: TextDirection.rtl),
+                    SizedBox(width: primary ? 160 : 360),
+                    Text('يسار المريض', style: labelStyle, textDirection: TextDirection.rtl),
+                  ],
+                ),
+              ),
+            if (interactive) Text('الفك العلوي', style: labelStyle),
+            chart,
+            if (interactive) Text('الفك السفلي', style: labelStyle),
+          ],
+        ),
+      ),
+    );
   }
+
+  Widget _occlusalGap() => SizedBox(
+        height: 18,
+        child: Center(
+          child: Container(height: 1, color: Colors.blueGrey.withOpacity(0.18)),
+        ),
+      );
+
   Widget _buildQuadrant(BuildContext context, List<int> toothIds, {required bool isUpper}) {
     return Row(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: isUpper ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       children: toothIds.map((id) => _buildTooth(context, id.toString(), isUpper: isUpper)).toList(),
     );
   }
 
+  bool _isPrimaryTooth(String id) {
+    final q = (int.tryParse(id) ?? 0) ~/ 10;
+    return q >= 5 || widget.primaryTeeth.contains(id);
+  }
+
   Widget _buildTooth(BuildContext context, String id, {required bool isUpper}) {
     final status = widget.dentalChart[id] ?? 'healthy';
+    final info = ToothStatusInfo.of(status);
     final hasSurfaces = widget.dentalSurfaces[id]?.isNotEmpty ?? false;
     final hasRadiograph = widget.teethWithRadiographs.contains(id);
-    
-    // Check if there are treatment plans for this tooth
-    final toothPlans = widget.treatmentPlans.where((p) => p.toothIds.contains(id)).toList();
-    final hasPlans = toothPlans.isNotEmpty;
-    
-    // Highlight if changed (not healthy or has surfaces)
+    final hasPlans = widget.treatmentPlans.any((p) => p.toothIds.contains(id));
     final isChanged = status != 'healthy' || hasSurfaces || hasPlans;
-    
-    final position = int.parse(id) % 10;
+    final n = int.parse(id);
+    final position = n % 10;
+    final quadrant = n ~/ 10;
+    final mirror = quadrant == 2 || quadrant == 3 || quadrant == 6 || quadrant == 7;
+    final isPrimary = _isPrimaryTooth(id);
+    final size = toothBoxSize(position, isPrimary: isPrimary);
+    final interactive = !widget.isStatic;
 
-    Color color;
-    switch (status) {
-      case 'decayed': color = Colors.red; break;
-      case 'filled': color = Colors.blue; break;
-      case 'missing': color = Colors.grey; break;
-      case 'crowned': color = Colors.purple; break;
-      case 'bridge': color = Colors.orange; break;
-      case 'implant': color = Colors.teal; break;
-      case 'non_vital': color = Colors.grey.shade400; break;
-      case 'root_canal': color = Colors.brown; break;
-      default: color = Colors.green;
+    Widget tooth = SizedBox(
+      width: size.width,
+      height: size.height,
+      child: CustomPaint(
+        painter: RealisticToothPainter(
+          position: position,
+          isUpper: isUpper,
+          isPrimary: isPrimary,
+          mirror: mirror,
+          status: status,
+          highlight: hasPlans || _flashTooth == id,
+        ),
+      ),
+    );
+    if (interactive) {
+      tooth = Semantics(
+        button: true,
+        label: 'سن $id، ${info.label}',
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => _onToothTapped(id), child: tooth),
+      );
     }
 
-     final isPrimary = widget.primaryTeeth.contains(id);
-    final Size toothSize = isPrimary ? const Size(30, 90) : const Size(40, 120);
+    final number = _buildToothNumber(context, id, hasRadiograph, isChanged, info, hasPlans);
+    final statusChip = SizedBox(
+      height: 16,
+      width: size.width,
+      child: status == 'healthy'
+          ? null
+          : FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(info.label,
+                  textDirection: TextDirection.rtl,
+                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: info.color)),
+            ),
+    );
+    final surface = _buildSurfaceSelector(context, id, size.width);
+    final avatar = _buildDoctorAvatar(context, id, isUpper: isUpper);
 
+    _columnKeys.putIfAbsent(id, () => GlobalKey());
+    return Container(
+      key: interactive ? _columnKeys[id] : null,
+      width: size.width + 2,
+      margin: const EdgeInsets.symmetric(horizontal: 1),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: isUpper
+            ? [avatar, number, statusChip, tooth, const SizedBox(height: 6), surface]
+            : [surface, const SizedBox(height: 6), tooth, statusChip, number, avatar],
+      ),
+    );
+  }
+
+  Widget _buildToothNumber(BuildContext context, String toothId, bool hasRadiograph, bool isChanged, ToothStatusInfo info, bool hasPlans) {
+    final label = _toothLabel(toothId);
+    final color = info.key == 'healthy' ? (isChanged ? const Color(0xFF2F6FDB) : Colors.blueGrey.shade600) : info.color;
     return GestureDetector(
-      onTap: () => widget.onToothTap(id, status),
+      onTap: hasRadiograph
+          ? () => widget.onRadiographTap(toothId)
+          : (widget.isStatic ? null : () => _onToothTapped(toothId)),
       child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 2),
+        height: 22,
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 5),
         decoration: BoxDecoration(
-          color: Colors.transparent,
-          boxShadow: hasPlans ? [BoxShadow(color: Colors.blue.withOpacity(0.3), blurRadius: 8, spreadRadius: 1)] : null,
+          color: isChanged ? color.withOpacity(0.12) : Colors.transparent,
+          border: isChanged ? Border.all(color: color.withOpacity(0.7), width: 1.2) : null,
+          borderRadius: BorderRadius.circular(11),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!isUpper) ...[
-              // LOWER TEETH: Surface -> Tooth -> Number -> Doctor
-              _buildSurfaceSelector(context, id, isChanged),
-              const SizedBox(height: 4),
-              if (status != 'missing')
-                Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    CustomPaint(
-                      size: toothSize, 
-                      painter: ToothPainter(
-                        color: color,
-                        status: status,
-                        position: position,
-                        isPrimary: isPrimary,
-                        isUpper: isUpper,
-                      ),
-                    ),
-                    if (hasPlans)
-                      Positioned(
-                        bottom: 0,
-                        child: Icon(Icons.assignment_turned_in, size: 14, color: Colors.blue.shade900),
-                      ),
-                  ],
-                )
-              else
-                SizedBox(width: toothSize.width, height: toothSize.height),
-              _buildToothNumber(context, id, hasRadiograph, isChanged),
-              _buildDoctorAvatar(context, id, isUpper: false),
-             
-            ] else ...[
-              // UPPER TEETH: Doctor -> Number -> Tooth -> Surface
-              _buildDoctorAvatar(context, id, isUpper: true),
-              _buildToothNumber(context, id, hasRadiograph, isChanged),
-              if (status != 'missing')
-                Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    CustomPaint(
-                      size: toothSize,
-                      painter: ToothPainter(
-                        color: color,
-                        status: status,
-                        position: position,
-                        isPrimary: isPrimary,
-                        isUpper: isUpper,
-                      ),
-                    ),
-                    if (hasPlans)
-                      Positioned(
-                        top: 0,
-                        child: Icon(Icons.assignment_turned_in, size: 14, color: Colors.blue.shade900),
-                      ),
-                  ],
-                )
-              else
-                SizedBox(width: toothSize.width, height: toothSize.height),
-              const SizedBox(height: 4),
-              _buildSurfaceSelector(context, id, isChanged),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasRadiograph) const Icon(Icons.image, size: 12, color: Color(0xFF2F6FDB)),
+              if (hasPlans) const Icon(Icons.assignment_turned_in, size: 11, color: Color(0xFF1E40AF)),
+              Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: color)),
             ],
-          ],
+          ),
         ),
       ),
     );
   }
 
-  String _getToothLabel(String toothId) {
+  String _toothLabel(String toothId) {
     final id = int.tryParse(toothId) ?? 0;
     if (id >= 51 && id <= 85) {
-      // Primary teeth mapping: 1->A, 2->B, 3->C, 4->D, 5->E
       final position = id % 10;
-      if (position >= 1 && position <= 5) {
-        return String.fromCharCode(64 + position); // 1->A, 2->B, etc.
-      }
+      if (position >= 1 && position <= 5) return String.fromCharCode(64 + position);
     }
     return toothId;
   }
 
-  Widget _buildToothNumber(BuildContext context, String toothId, bool hasRadiograph, bool isChanged) {
-     final displayLabel = _getToothLabel(toothId);
-     return GestureDetector(
-      onTap: () {
-        if (hasRadiograph) {
-          widget.onRadiographTap(toothId);
-        }
-      },
-       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2), // Slightly padding
-        margin: const EdgeInsets.symmetric(vertical: 2),
-        decoration: BoxDecoration(
-          color: Colors.transparent,
-          border: isChanged ? Border.all(color: Colors.red, width: 1) : null,
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (hasRadiograph)
-              const Padding(
-                padding: EdgeInsets.only(right: 2.0),
-                child: Icon(Icons.image, size: 12, color: Colors.blue),
-              ),
-            Text(
-              displayLabel,
-              style: TextStyle(
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-                color: isChanged ? Colors.red.shade800 : Colors.grey[700],
-              ),
-            ),
-          ],
-        ),
-      ),
-     );
-  }
-
-  Widget _buildSurfaceSelector(BuildContext context, String toothId, bool isChanged) {
-    final selectedSurfaces = widget.dentalSurfaces[toothId] ?? [];
-    final toothStatuses = widget.surfaceStatuses[toothId] ?? {};
-    
+  Widget _buildSurfaceSelector(BuildContext context, String toothId, double width) {
+    final side = width.clamp(26.0, 34.0);
+    _surfaceKeys.putIfAbsent(toothId, () => GlobalKey());
     return SizedBox(
-      width: 32,
-      height: 32,
-      child: CustomPaint(
-        painter: SurfacePainter(
-          selectedSurfaces: selectedSurfaces,
-          surfaceStatuses: toothStatuses,
-        ),
-        child: GestureDetector(
-           onTapUp: (details) {
-            final boxSize = 32.0;
-            final center = boxSize / 2;
-            final dx = details.localPosition.dx;
-            final dy = details.localPosition.dy;
-            
-            // Determine which zone was tapped
-            // Center square (Occlusal) - approx 10x10 in middle
-            if (dx >= center - 6 && dx <= center + 6 && dy >= center - 6 && dy <= center + 6) {
-              widget.onSurfaceTap(toothId, 'O');
-              return;
-            }
-
-            // Top Triangle (Buccal)
-            if (dy < center - 6 && (dx - center).abs() < (center - dy)) {
-              widget.onSurfaceTap(toothId, 'B');
-              return;
-            }
-
-            // Bottom Triangle (Lingual)
-            if (dy > center + 6 && (dx - center).abs() < (dy - center)) {
-              widget.onSurfaceTap(toothId, 'L');
-              return;
-            }
-
-            // Left Triangle (Mesial/Distal depending on quadrant, fixed as M for visual Left)
-            if (dx < center - 6 && (dy - center).abs() < (center - dx)) {
-              widget.onSurfaceTap(toothId, 'M'); 
-              return;
-            }
-
-            // Right Triangle (Distal/Mesial depending on quadrant, fixed as D for visual right)
-            if (dx > center + 6 && (dy - center).abs() < (dx - center)) {
-              widget.onSurfaceTap(toothId, 'D'); 
-              return;
-            }
-          },
+      key: widget.isStatic ? null : _surfaceKeys[toothId],
+      width: side,
+      height: side,
+      child: GestureDetector(
+        onTapUp: widget.isStatic
+            ? null
+            : (d) {
+                final s = surfaceAt(d.localPosition, side);
+                if (s != null) widget.onSurfaceTap(toothId, s);
+              },
+        child: CustomPaint(
+          painter: SurfacePainter(
+            selectedSurfaces: widget.dentalSurfaces[toothId] ?? const [],
+            surfaceStatuses: widget.surfaceStatuses[toothId] ?? const {},
+          ),
         ),
       ),
     );
@@ -464,42 +638,238 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
   Widget _buildDoctorAvatar(BuildContext context, String toothId, {required bool isUpper}) {
     final doctorName = widget.toothDoctors[toothId];
     final hasDoctor = doctorName != null && doctorName.isNotEmpty;
-
     final avatar = GestureDetector(
-       onTap: hasDoctor ? () {
-          showDialog(
-            context: context,
-            builder: (ctx) => AlertDialog(
-               title: const Text("Treating Doctor"),
-               content: Text("Doctor: Dr. $doctorName"),
-               actions: [
-                 TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("OK"))
-               ],
-            ),
-          );
-       } : null,
-       child: CircleAvatar(
-         radius: 8, 
-         backgroundColor: hasDoctor ? Colors.blue.shade900 : Colors.transparent,
-         child: hasDoctor ? Text(
-           doctorName[0].toUpperCase(),
-           style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
-         ) : null,
-       ),
+      onTap: hasDoctor
+          ? () => showDialog(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('الطبيب المعالج'),
+                  content: Text('د. $doctorName'),
+                  actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً'))],
+                ),
+              )
+          : null,
+      child: CircleAvatar(
+        radius: 8,
+        backgroundColor: hasDoctor ? Colors.blue.shade900 : Colors.transparent,
+        child: hasDoctor
+            ? Text(doctorName[0].toUpperCase(),
+                style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold))
+            : null,
+      ),
     );
+    final line = Container(width: 1, height: 6, color: hasDoctor ? Colors.grey[400] : Colors.transparent);
+    return Column(mainAxisSize: MainAxisSize.min, children: isUpper ? [avatar, line] : [line, avatar]);
+  }
 
-    final line = Container(
-      width: 1, 
-      height: 12, 
-      color: hasDoctor ? Colors.grey[400] : Colors.transparent,
-    );
+  // ------------------------------------------------------------- actions ---
 
-     return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: isUpper ? [avatar, line] : [line, avatar],
+  void _onToothTapped(String id) {
+    final status = widget.dentalChart[id] ?? 'healthy';
+    if (!_canEdit) {
+      widget.onToothTap(id, status);
+      return;
+    }
+    _openToothSheet(id);
+  }
+
+  Future<void> _applyStatus(String id, String status, {bool viaDrawing = false}) async {
+    final change = widget.onStatusChange;
+    if (change == null) return;
+    final previous = widget.dentalChart[id] ?? 'healthy';
+    final info = ToothStatusInfo.of(status);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (previous == status) {
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(SnackBar(content: Text('السن $id مسجّل مسبقاً: ${info.label}')));
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    await change(id, status);
+    if (!mounted) return;
+    setState(() => _flashTooth = id);
+    _flashTimer?.cancel();
+    _flashTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) setState(() => _flashTooth = null);
+    });
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 5),
+        backgroundColor: info.color,
+        content: Row(children: [
+          Icon(info.icon, color: Colors.white),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text('السن $id: ${info.label}${viaDrawing ? '  (بالرسم)' : ''}',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
+          ),
+        ]),
+        action: SnackBarAction(
+          label: 'تراجع',
+          textColor: Colors.white,
+          onPressed: () => change(id, previous),
+        ),
+      ),
     );
   }
 
+  void _openToothSheet(String id) {
+    final n = int.parse(id);
+    final quadrant = n ~/ 10;
+    final isUpper = quadrant == 1 || quadrant == 2 || quadrant == 5 || quadrant == 6;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => _ToothSheet(
+        toothId: id,
+        status: widget.dentalChart[id] ?? 'healthy',
+        isUpper: isUpper,
+        isPrimary: _isPrimaryTooth(id),
+        mirror: quadrant == 2 || quadrant == 3 || quadrant == 6 || quadrant == 7,
+        hasRadiograph: widget.teethWithRadiographs.contains(id),
+        onStatus: (status, viaDrawing) {
+          Navigator.pop(sheetContext);
+          _applyStatus(id, status, viaDrawing: viaDrawing);
+        },
+        onSurfaces: () {
+          Navigator.pop(sheetContext);
+          widget.onSurfaceTap(id, 'O');
+        },
+        onRadiograph: () {
+          Navigator.pop(sheetContext);
+          widget.onRadiographTap(id);
+        },
+        onDetails: () {
+          Navigator.pop(sheetContext);
+          widget.onToothTap(id, widget.dentalChart[id] ?? 'healthy');
+        },
+      ),
+    );
+  }
+
+  // ------------------------------------------------------ chart drawing ---
+
+  Rect? _rectOf(GlobalKey key) {
+    final chartBox = _chartKey.currentContext?.findRenderObject() as RenderBox?;
+    final box = key.currentContext?.findRenderObject() as RenderBox?;
+    if (chartBox == null || box == null || !box.attached) return null;
+    final topLeft = box.localToGlobal(Offset.zero, ancestor: chartBox);
+    return topLeft & box.size;
+  }
+
+  String? _toothAt(Offset p) {
+    String? best;
+    double bestDist = double.infinity;
+    for (final e in _columnKeys.entries) {
+      final r = _rectOf(e.value);
+      if (r == null) continue;
+      if (r.contains(p)) return e.key;
+      // nearest column in the same jaw half (helps when the drawing is a bit off)
+      if (p.dy >= r.top && p.dy <= r.bottom) {
+        final d = (r.center.dx - p.dx).abs();
+        if (d < bestDist && d < r.width) {
+          bestDist = d;
+          best = e.key;
+        }
+      }
+    }
+    return best;
+  }
+
+  void _strokeStart(Offset p) {
+    _commitTimer?.cancel();
+    if (_pending.isNotEmpty) {
+      final pendingTooth = _toothAt(_center(_pending));
+      if (pendingTooth != _toothAt(p)) _commit();
+    }
+    setState(() => _current = [p]);
+  }
+
+  void _strokeMove(Offset p) {
+    if (_current == null) return;
+    setState(() => _current!.add(p));
+  }
+
+  void _strokeEnd() {
+    final stroke = _current;
+    if (stroke == null) return;
+    setState(() {
+      _pending.add(stroke);
+      _current = null;
+    });
+    _commitTimer?.cancel();
+    final isTap = _strokeLength(stroke) < ToothGestureRecognizer.minStrokeLength;
+    _commitTimer = Timer(Duration(milliseconds: isTap && _pending.length == 1 ? 10 : 650), _commit);
+  }
+
+  void _commit() {
+    _commitTimer?.cancel();
+    if (_pending.isEmpty) return;
+    final strokes = List<List<Offset>>.from(_pending);
+    setState(() => _pending.clear());
+
+    final allTaps = strokes.every((s) => _strokeLength(s) < ToothGestureRecognizer.minStrokeLength);
+    if (allTaps) {
+      final p = strokes.first.first;
+      // a tap on a surface diamond still opens the surface editor
+      for (final e in _surfaceKeys.entries) {
+        final r = _rectOf(e.value);
+        if (r != null && r.contains(p)) {
+          final s = surfaceAt(p - r.topLeft, r.width);
+          if (s != null) widget.onSurfaceTap(e.key, s);
+          return;
+        }
+      }
+      final id = _toothAt(p);
+      if (id != null) _openToothSheet(id);
+      return;
+    }
+
+    final id = _toothAt(_center(strokes));
+    final status = ToothGestureRecognizer.recognize(strokes);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (id == null || status == null) {
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(const SnackBar(
+        content: Text('لم أفهم الرسم. ارسم فوق السن مباشرة، أو اضغط على السن واختر الحالة.',
+            style: TextStyle(fontSize: 15)),
+      ));
+      return;
+    }
+    _applyStatus(id, status, viaDrawing: true);
+  }
+
+  static Offset _center(List<List<Offset>> strokes) {
+    var r = Rect.fromPoints(strokes.first.first, strokes.first.first);
+    for (final s in strokes) {
+      for (final p in s) {
+        r = r.expandToInclude(Rect.fromPoints(p, p));
+      }
+    }
+    return r.center;
+  }
+
+  static double _strokeLength(List<Offset> s) {
+    double l = 0;
+    for (var i = 1; i < s.length; i++) {
+      l += (s[i] - s[i - 1]).distance;
+    }
+    return l;
+  }
+}
+
+/// Which tooth surface (O, B, L, M, D) a point in the surface diamond falls on.
+String? surfaceAt(Offset p, double side) {
+  final c = side / 2;
+  final inner = side * 0.19;
+  final dx = p.dx - c;
+  final dy = p.dy - c;
+  if (dx.abs() <= inner && dy.abs() <= inner) return 'O';
+  if (dy.abs() >= dx.abs()) return dy < 0 ? 'B' : 'L';
+  return dx < 0 ? 'M' : 'D';
 }
 
 class SurfacePainter extends CustomPainter {
@@ -510,396 +880,415 @@ class SurfacePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final center = size.width / 2;
-    final paint = Paint()..style = PaintingStyle.fill;
-    final borderPaint = Paint()
+    final c = size.width / 2;
+    final inner = size.width * 0.19;
+    final fill = Paint()..style = PaintingStyle.fill;
+    final border = Paint()
       ..style = PaintingStyle.stroke
-      ..color = Colors.grey[400]!
+      ..color = const Color(0xFFAFC0CC)
       ..strokeWidth = 1.0;
 
-    Color _getSurfaceColor(String surface) {
+    Color colorOf(String surface) {
       final status = surfaceStatuses[surface];
-      if (status == 'decayed') return Colors.red;
-      if (status == 'filled') return Colors.blue;
-      if (status == 'healthy') return Colors.green.shade200;
-      return selectedSurfaces.contains(surface) ? Colors.orange.shade200 : Colors.grey[200]!;
+      if (status == 'decayed') return const Color(0xFFD64545);
+      if (status == 'filled') return const Color(0xFF2F6FDB);
+      if (status == 'healthy') return const Color(0xFFA7E3C4);
+      return selectedSurfaces.contains(surface) ? const Color(0xFFFFCC80) : const Color(0xFFF1F5F8);
     }
 
-    // --- Occlusal (Center Square) ---
-    final occlusalRect = Rect.fromCenter(center: Offset(center, center), width: 12, height: 12);
-    paint.color = _getSurfaceColor('O');
-    canvas.drawRect(occlusalRect, paint);
-    canvas.drawRect(occlusalRect, borderPaint);
+    void draw(Path p, String s) {
+      fill.color = colorOf(s);
+      canvas.drawPath(p, fill);
+      canvas.drawPath(p, border);
+    }
 
-    // --- Buccal (Top Triangle) ---
-    final buccalPath = Path()
-      ..moveTo(center - 6, center - 6)
-      ..lineTo(center + 6, center - 6)
-      ..lineTo(center, 0)
-      ..close();
-    paint.color = _getSurfaceColor('B');
-    canvas.drawPath(buccalPath, paint);
-    canvas.drawPath(buccalPath, borderPaint);
-
-    // --- Lingual (Bottom Triangle) ---
-    final lingualPath = Path()
-      ..moveTo(center - 6, center + 6)
-      ..lineTo(center + 6, center + 6)
-      ..lineTo(center, size.height)
-      ..close();
-    paint.color = _getSurfaceColor('L');
-    canvas.drawPath(lingualPath, paint);
-    canvas.drawPath(lingualPath, borderPaint);
-
-    // --- Mesial (Left Triangle) --- (Using 'M' for visual Left)
-    final mesialPath = Path()
-      ..moveTo(center - 6, center - 6)
-      ..lineTo(center - 6, center + 6)
-      ..lineTo(0, center)
-      ..close();
-    paint.color = _getSurfaceColor('M');
-    canvas.drawPath(mesialPath, paint);
-    canvas.drawPath(mesialPath, borderPaint);
-
-    // --- Distal (Right Triangle) --- (Using 'D' for visual Right)
-    final distalPath = Path()
-      ..moveTo(center + 6, center - 6)
-      ..lineTo(center + 6, center + 6)
-      ..lineTo(size.width, center)
-      ..close();
-    paint.color = _getSurfaceColor('D');
-    canvas.drawPath(distalPath, paint);
-    canvas.drawPath(distalPath, borderPaint);
+    final w = size.width, h = size.height;
+    draw(Path()..moveTo(0, 0)..lineTo(w, 0)..lineTo(c + inner, c - inner)..lineTo(c - inner, c - inner)..close(), 'B');
+    draw(Path()..moveTo(0, h)..lineTo(w, h)..lineTo(c + inner, c + inner)..lineTo(c - inner, c + inner)..close(), 'L');
+    draw(Path()..moveTo(0, 0)..lineTo(0, h)..lineTo(c - inner, c + inner)..lineTo(c - inner, c - inner)..close(), 'M');
+    draw(Path()..moveTo(w, 0)..lineTo(w, h)..lineTo(c + inner, c + inner)..lineTo(c + inner, c - inner)..close(), 'D');
+    draw(Path()..addRect(Rect.fromLTRB(c - inner, c - inner, c + inner, c + inner)), 'O');
   }
 
   @override
-  bool shouldRepaint(covariant SurfacePainter oldDelegate) {
-    return oldDelegate.selectedSurfaces != selectedSurfaces ||
-           oldDelegate.surfaceStatuses != surfaceStatuses;
-  }
+  bool shouldRepaint(covariant SurfacePainter old) =>
+      !listEquals(old.selectedSurfaces, selectedSurfaces) || !mapEquals(old.surfaceStatuses, surfaceStatuses);
 }
 
-class ToothPainter extends CustomPainter {
-  final Color color;
-  final String status;
-  final int position;
-  final bool isPrimary;
-  final bool isUpper;
-
-  ToothPainter({
-    required this.color,
-    required this.status,
-    required this.position,
-    required this.isPrimary,
-    required this.isUpper,
-  });
+class _InkPainter extends CustomPainter {
+  final List<List<Offset>> strokes;
+  _InkPainter(this.strokes);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color.withOpacity(0.15)
-      ..style = PaintingStyle.fill;
-
-    final borderPaint = Paint()
-      ..color = color
+    final glow = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
-
-    final groovePaint = Paint()
-      ..color = color.withOpacity(0.4)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 9
+      ..color = const Color(0x3314B8A6);
+    final ink = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.8;
-
-    final rootColor = Colors.grey[400]!;
-    final rootPaint = Paint()
-      ..color = rootColor.withOpacity(0.1)
-      ..style = PaintingStyle.fill;
-    final rootBorderPaint = Paint()
-      ..color = rootColor.withOpacity(0.5)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0;
-
-    Path crownPath = Path();
-    Path rootPath = Path();
-    Path groovesPath = Path();
-
-    double crownHeight = size.height * 0.25; // Shorter crown
-    double rootHeight = size.height * 0.75;  // Longer root
-    
-    // Adjust y coordinates based on upper/lower
-    double crownY = isUpper ? rootHeight : 0;
-    double rootY = isUpper ? 0 : crownHeight;
-
-    // --- Crown Drawing ---
-    double w = size.width;
-    double h = crownHeight;
-    double y = crownY;
-
-    if (position <= 2) {
-      // --- Incisors ---
-      crownPath.moveTo(w * 0.25, y + (isUpper ? 0 : h)); // Cervical 
-      crownPath.lineTo(w * 0.15, y + (isUpper ? h : 0)); // Incisal Edge
-      crownPath.lineTo(w * 0.85, y + (isUpper ? h : 0)); // Incisal Edge
-      crownPath.lineTo(w * 0.75, y + (isUpper ? 0 : h)); // Cervical
-      crownPath.quadraticBezierTo(w * 0.5, y + (isUpper ? h * -0.1 : h * 1.1), w * 0.25, y + (isUpper ? 0 : h));
-      crownPath.close();
-
-      groovesPath.moveTo(w * 0.35, y + (isUpper ? h * 0.8 : h * 0.2));
-      groovesPath.lineTo(w * 0.35, y + (isUpper ? h * 0.4 : h * 0.6));
-      groovesPath.moveTo(w * 0.65, y + (isUpper ? h * 0.8 : h * 0.2));
-      groovesPath.lineTo(w * 0.65, y + (isUpper ? h * 0.4 : h * 0.6));
-
-    } else if (position == 3) {
-      // --- Canines ---
-      crownPath.moveTo(w * 0.25, y + (isUpper ? 0 : h)); // Cervical Left
-      crownPath.lineTo(w * 0.1, y + (isUpper ? h * 0.6 : h * 0.4)); // Distal Bulge
-      crownPath.lineTo(w * 0.5, y + (isUpper ? h : 0)); // Cusp Tip
-      crownPath.lineTo(w * 0.9, y + (isUpper ? h * 0.6 : h * 0.4)); // Mesial Bulge
-      crownPath.lineTo(w * 0.75, y + (isUpper ? 0 : h)); // Cervical Right
-      crownPath.quadraticBezierTo(w * 0.5, y + (isUpper ? h * -0.15 : h * 1.15), w * 0.25, y + (isUpper ? 0 : h));
-      crownPath.close();
-      
-      groovesPath.moveTo(w * 0.5, y + (isUpper ? h * 0.2 : h * 0.8));
-      groovesPath.lineTo(w * 0.5, y + (isUpper ? h * 0.8 : h * 0.2));
-
-    } else if (position <= 5) {
-      // --- Premolars ---
-      crownPath.addOval(Rect.fromLTWH(w * 0.1, y, w * 0.8, h));
-      
-      // Central Groove
-      groovesPath.moveTo(w * 0.3, y + h * 0.5);
-      groovesPath.lineTo(w * 0.7, y + h * 0.5);
-      groovesPath.moveTo(w * 0.3, y + h * 0.5); groovesPath.lineTo(w * 0.25, y + h * 0.3);
-      groovesPath.moveTo(w * 0.3, y + h * 0.5); groovesPath.lineTo(w * 0.25, y + h * 0.7);
-      groovesPath.moveTo(w * 0.7, y + h * 0.5); groovesPath.lineTo(w * 0.75, y + h * 0.3);
-      groovesPath.moveTo(w * 0.7, y + h * 0.5); groovesPath.lineTo(w * 0.75, y + h * 0.7);
-
-    } else {
-      // --- Molars ---
-      crownPath.moveTo(0, y + h * 0.2);
-      crownPath.quadraticBezierTo(w * 0.25, y, w * 0.5, y + h * 0.1);
-      crownPath.quadraticBezierTo(w * 0.75, y, w, y + h * 0.2);
-      crownPath.lineTo(w, y + h * 0.8);
-      crownPath.quadraticBezierTo(w * 0.75, y + h, w * 0.5, y + h * 0.9);
-      crownPath.quadraticBezierTo(w * 0.25, y + h, 0, y + h * 0.8);
-      crownPath.close();
-
-      groovesPath.moveTo(w * 0.2, y + h * 0.3);
-      groovesPath.lineTo(w * 0.5, y + h * 0.5);
-      groovesPath.lineTo(w * 0.8, y + h * 0.3);
-      groovesPath.moveTo(w * 0.5, y + h * 0.5);
-      groovesPath.lineTo(w * 0.5, y + h * 0.8);
-      groovesPath.moveTo(w * 0.2, y + h * 0.7);
-      groovesPath.lineTo(w * 0.3, y + h * 0.6);
-      groovesPath.moveTo(w * 0.8, y + h * 0.7);
-      groovesPath.lineTo(w * 0.7, y + h * 0.6);
-    }
-
-    // --- Root Drawing ---
-    // Reduced visual length further to match "decrease length of implant"
-    double visualRootLen = rootHeight * 0.90; // Increased back to 0.90 based on feedback
-    double rootStart = isUpper ? crownY : rootY;
-    double rootTipY = isUpper ? (rootHeight - visualRootLen) : (rootY + visualRootLen);
-    double rootConnectionY = isUpper ? rootHeight : rootY; // The neck
-    
-    // Adjust logic to correctly paint root starting from neck (which is at `rootConnectionY` based on `crownY`)
-    // Actually `crownY` IS `rootHeight` for Upper.
-    // Upper: Y=0..rootHeight (Root space). Y=rootHeight..Height (Crown space).
-    // So neck is at `rootHeight` (max Y of root space).
-    // Lower: Y=0..crownHeight (Crown Space). Y=crownHeight..Height (Root Space).
-    // So neck is at `crownHeight` (min Y of root space).
-    // My previous `rootConnectionY` logic was: `isUpper ? rootHeight : rootY` (where rootY=crownHeight) -> CORRECT.
-    // My `rootTipY`:
-    // Upper: `0` is top. We want it to end at `rootHeight - visualRootLen`. (e.g. 100 - 80 = 20). Yes.
-    // Lower: `rootHeight` (length) + `rootY`. (e.g. at 30 + 80 = 110). Yes.
-
-    // Correct Visual Depth calculation
-    // Since we use quadraticBezierTo with the control point at rootTipY, the curve only reaches halfway to rootTipY (at t=0.5).
-    // To make Implants and Endo lines match the visual length of the root, we must target this halfway point.
-    double effectiveTipY = (rootConnectionY + rootTipY) / 2;
-    
-    // For implants, we might want them slightly longer than the exact middle to look robust, 
-    // but the user asked to "make it same length of root".
-    // Let's stick strictly to effectiveTipY or slightly past it (offsets) to ensure alignment.
-    
-    if (status == 'implant') {
-      // Implant Logic
-      final screwFillPaint = Paint()
-        ..color = Colors.grey[400]!
-        ..style = PaintingStyle.fill;
-        
-      final screwBorderPaint = Paint()
-        ..color = Colors.blueGrey[800]!
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0;
-
-      double startY = rootConnectionY; 
-      double endY = effectiveTipY; // Use reduced length
-      double offset = isUpper ? -2.0 : 2.0;
-      startY += offset;
-
-      double width = 10.0;
-      double centerX = size.width / 2;
-      double direction = isUpper ? -1.0 : 1.0; 
-      
-      Path screwPath = Path();
-      
-      // Head
-      double headHeight = 4.0;
-      double headWidth = 14.0;
-      Rect headRect = Rect.fromCenter(
-          center: Offset(centerX, startY + (direction * headHeight/2)), 
-          width: headWidth, 
-          height: headHeight
-      );
-      screwPath.addRect(headRect);
-      
-      // Threaded Body
-      double bodyStartY = startY + (direction * headHeight);
-      double bodyEndY = endY; 
-      double currentY = bodyStartY;
-      double threadStep = 6.0;
-      
-      List<Offset> leftNodes = [];
-      List<Offset> rightNodes = [];
-      
-      bool continueLoop = true;
-      while (continueLoop) {
-         if (isUpper) { if (currentY <= bodyEndY) break; } 
-         else { if (currentY >= bodyEndY) break; }
-         
-         leftNodes.add(Offset(centerX - width/2, currentY)); 
-         leftNodes.add(Offset(centerX - width/2 - 2, currentY + (direction * threadStep/2))); 
-         
-         rightNodes.add(Offset(centerX + width/2, currentY));
-         rightNodes.add(Offset(centerX + width/2 + 2, currentY + (direction * threadStep/2)));
-         
-         currentY += (direction * threadStep);
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 4
+      ..color = const Color(0xFF0D9488);
+    for (final s in strokes) {
+      if (s.isEmpty) continue;
+      final p = Path()..moveTo(s.first.dx, s.first.dy);
+      for (final o in s.skip(1)) {
+        p.lineTo(o.dx, o.dy);
       }
-      
-      screwPath.moveTo(centerX - width/2, bodyStartY);
-      for (var pt in leftNodes) screwPath.lineTo(pt.dx, pt.dy);
-      screwPath.lineTo(centerX, endY + (direction * 2)); 
-      for (var pt in rightNodes.reversed) screwPath.lineTo(pt.dx, pt.dy);
-      screwPath.lineTo(centerX + width/2, bodyStartY);
-      screwPath.close();
-
-      canvas.drawPath(screwPath, screwFillPaint);
-      canvas.drawPath(screwPath, screwBorderPaint);
-      canvas.drawLine(Offset(centerX - 4, startY + (direction * headHeight/2)), Offset(centerX + 4, startY + (direction * headHeight/2)), screwBorderPaint);
-
-    } else {
-      // Natural Root Paths
-      // ... (Keep existing Bezier logic, as it defines the visual standard) ...
-      if (position <= 3 || (position <= 5 && isPrimary)) {
-        // Single Root
-        rootPath.moveTo(size.width * 0.3, rootConnectionY);
-        rootPath.quadraticBezierTo(size.width * 0.5, rootTipY, size.width * 0.7, rootConnectionY);
-      } else if (position <= 5 || (position >= 6 && !isUpper)) {
-        // Double Root
-        rootPath.moveTo(size.width * 0.2, rootConnectionY);
-        rootPath.quadraticBezierTo(size.width * 0.3, rootTipY, size.width * 0.45, rootConnectionY);
-        rootPath.moveTo(size.width * 0.55, rootConnectionY);
-        rootPath.quadraticBezierTo(size.width * 0.7, rootTipY, size.width * 0.8, rootConnectionY);
-      } else {
-        // Triple Root
-        rootPath.moveTo(size.width * 0.15, rootConnectionY);
-        rootPath.quadraticBezierTo(size.width * 0.25, rootTipY, size.width * 0.35, rootConnectionY);
-        rootPath.moveTo(size.width * 0.4, rootConnectionY);
-        rootPath.quadraticBezierTo(size.width * 0.5, rootTipY, size.width * 0.6, rootConnectionY);
-        rootPath.moveTo(size.width * 0.65, rootConnectionY);
-        rootPath.quadraticBezierTo(size.width * 0.75, rootTipY, size.width * 0.85, rootConnectionY);
-      }
-      
-      canvas.drawPath(rootPath, rootPaint);
-      canvas.drawPath(rootPath, rootBorderPaint);
-    }
-    
-    // Draw Crown
-    canvas.drawPath(crownPath, paint);
-    canvas.drawPath(crownPath, borderPaint);
-    canvas.drawPath(groovesPath, groovePaint);
-    
-    // Status Overlays
-    if (status == 'non_vital') {
-       final canalPaint = Paint()
-         ..color = Colors.grey[700]!
-         ..style = PaintingStyle.stroke
-         ..strokeWidth = 2.0;
-       
-       double centerX = size.width / 2;
-       double displayTipY = effectiveTipY; // Use the shortened tip
-
-       if (position <= 3 || (position <= 5 && isPrimary)) {
-         canvas.drawLine(Offset(centerX, rootConnectionY), Offset(centerX, displayTipY), canalPaint);
-         canvas.drawCircle(Offset(centerX, displayTipY), 4, Paint()..color = Colors.red.withOpacity(0.6));
-         canvas.drawCircle(Offset(centerX, displayTipY), 2.5, Paint()..color = Colors.yellow.withOpacity(0.4));
-         
-       } else if (position <= 5 || (position >= 6 && !isUpper)) {
-         // Double 
-         double lX = size.width * 0.3; // Approximate centers from bezier above
-         double rX = size.width * 0.7; // 0.2-0.45 mid ~0.32, but 0.3 is close enough visually
-         // Adjust X to match bezier peaks roughly: P=0.2, C=0.3, P=0.45 -> Peak X at 0.3 + ..
-         // Let's stick to simple X offsets, user cares about length.
-         
-         canvas.drawLine(Offset(lX, rootConnectionY), Offset(lX, displayTipY), canalPaint);
-         canvas.drawLine(Offset(rX, rootConnectionY), Offset(rX, displayTipY), canalPaint);
-         canvas.drawCircle(Offset(lX, displayTipY), 4, Paint()..color = Colors.red.withOpacity(0.6));
-         canvas.drawCircle(Offset(rX, displayTipY), 4, Paint()..color = Colors.red.withOpacity(0.6));
-         
-       } else {
-         // Triple
-         double lX = size.width * 0.25; // Matching approx Bezier control points
-         double mX = size.width * 0.5;
-         double rX = size.width * 0.75;
-           canvas.drawLine(Offset(lX, rootConnectionY), Offset(lX, displayTipY), canalPaint);
-           canvas.drawLine(Offset(mX, rootConnectionY), Offset(mX, displayTipY), canalPaint);
-           canvas.drawLine(Offset(rX, rootConnectionY), Offset(rX, displayTipY), canalPaint);
-           canvas.drawCircle(Offset(lX, displayTipY), 3, Paint()..color = Colors.red.withOpacity(0.6));
-           canvas.drawCircle(Offset(mX, displayTipY), 3, Paint()..color = Colors.red.withOpacity(0.6));
-           canvas.drawCircle(Offset(rX, displayTipY), 3, Paint()..color = Colors.red.withOpacity(0.6));
-       }
-    }
-    
-    if (status == 'root_canal') {
-       final canalPaint = Paint()
-         ..color = Colors.brown // Bold brown line
-         ..style = PaintingStyle.stroke
-         ..strokeWidth = 3.5;
-       
-       double centerX = size.width / 2;
-       double displayTipY = effectiveTipY;
-
-       if (position <= 3 || (position <= 5 && isPrimary)) {
-         canvas.drawLine(Offset(centerX, rootConnectionY), Offset(centerX, displayTipY), canalPaint);
-       } else if (position <= 5 || (position >= 6 && !isUpper)) {
-         double lX = size.width * 0.3;
-         double rX = size.width * 0.7;
-         canvas.drawLine(Offset(lX, rootConnectionY), Offset(lX, displayTipY), canalPaint);
-         canvas.drawLine(Offset(rX, rootConnectionY), Offset(rX, displayTipY), canalPaint);
-       } else {
-         double lX = size.width * 0.25;
-         double mX = size.width * 0.5;
-         double rX = size.width * 0.75;
-         canvas.drawLine(Offset(lX, rootConnectionY), Offset(lX, displayTipY), canalPaint);
-         canvas.drawLine(Offset(mX, rootConnectionY), Offset(mX, displayTipY), canalPaint);
-         canvas.drawLine(Offset(rX, rootConnectionY), Offset(rX, displayTipY), canalPaint);
-       }
-    }
-    
-    if (status == 'to_be_extracted') {
-      final xPaint = Paint()
-        ..color = Colors.red
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2;
-      canvas.drawLine(Offset(0, crownY), Offset(size.width, crownY + crownHeight), xPaint);
-      canvas.drawLine(Offset(size.width, crownY), Offset(0, crownY + crownHeight), xPaint);
-    } else if (color != Colors.green && color != Colors.grey && status != 'implant' && status != 'non_vital') {
-       // Generic status dot
-       canvas.drawCircle(Offset(size.width/2, crownY + crownHeight/2), 3, Paint()..color = color);
+      if (s.length == 1) p.lineTo(s.first.dx + 0.1, s.first.dy);
+      canvas.drawPath(p, glow);
+      canvas.drawPath(p, ink);
     }
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _InkPainter old) => true;
+}
+
+// ------------------------------------------------------------ tooth sheet ---
+
+class _ToothSheet extends StatelessWidget {
+  final String toothId;
+  final String status;
+  final bool isUpper;
+  final bool isPrimary;
+  final bool mirror;
+  final bool hasRadiograph;
+  final void Function(String status, bool viaDrawing) onStatus;
+  final VoidCallback onSurfaces;
+  final VoidCallback onRadiograph;
+  final VoidCallback onDetails;
+
+  const _ToothSheet({
+    required this.toothId,
+    required this.status,
+    required this.isUpper,
+    required this.isPrimary,
+    required this.mirror,
+    required this.hasRadiograph,
+    required this.onStatus,
+    required this.onSurfaces,
+    required this.onRadiograph,
+    required this.onDetails,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final info = ToothStatusInfo.of(status);
+    final position = int.parse(toothId) % 10;
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Container(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.92, maxWidth: 640),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 5,
+                  decoration: BoxDecoration(color: scheme.outlineVariant, borderRadius: BorderRadius.circular(3)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Container(
+                    width: 54,
+                    height: 54,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: scheme.primary),
+                    child: Text(toothId,
+                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: scheme.onPrimary)),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(ToothStatusInfo.toothName(toothId),
+                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 4),
+                        Row(children: [
+                          Text('الحالة الآن: ', style: TextStyle(fontSize: 15, color: scheme.onSurfaceVariant)),
+                          Text(info.label,
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: info.color)),
+                        ]),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'إغلاق',
+                    iconSize: 28,
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              _ToothDrawPad(
+                position: position,
+                isUpper: isUpper,
+                isPrimary: isPrimary,
+                mirror: mirror,
+                status: status,
+                onRecognized: (s) => onStatus(s, true),
+              ),
+              const SizedBox(height: 16),
+              const Text('أو اختر الحالة:', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 10),
+              LayoutBuilder(builder: (context, c) {
+                final columns = c.maxWidth > 460 ? 3 : 2;
+                final itemWidth = (c.maxWidth - (columns - 1) * 10) / columns;
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: ToothStatusInfo.all.map((s) {
+                    final selected = s.key == status;
+                    return SizedBox(
+                      width: itemWidth,
+                      height: 64,
+                      child: Material(
+                        color: selected ? s.color.withOpacity(0.16) : scheme.surfaceContainerHighest.withOpacity(0.5),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          side: BorderSide(color: selected ? s.color : s.color.withOpacity(0.35), width: selected ? 2.4 : 1.2),
+                        ),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => onStatus(s.key, false),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: Row(children: [
+                              SizedBox(
+                                width: 26,
+                                height: 52,
+                                child: CustomPaint(
+                                  painter: RealisticToothPainter(
+                                    position: position,
+                                    isUpper: true,
+                                    isPrimary: isPrimary,
+                                    mirror: false,
+                                    status: s.key,
+                                    showGum: false,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(s.label,
+                                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: s.color)),
+                              ),
+                              if (selected) Icon(Icons.check_circle, color: s.color),
+                            ]),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                );
+              }),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.center,
+                children: [
+                  _bigButton(context, Icons.grid_view_rounded, 'أسطح السن', onSurfaces),
+                  if (hasRadiograph) _bigButton(context, Icons.image_outlined, 'صورة الأشعة', onRadiograph),
+                  _bigButton(context, Icons.assignment_outlined, 'التفاصيل وخطة العلاج', onDetails),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _bigButton(BuildContext context, IconData icon, String label, VoidCallback onTap) {
+    return OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 52),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      onPressed: onTap,
+      icon: Icon(icon),
+      label: Text(label, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold)),
+    );
+  }
+}
+
+/// A big copy of the tooth the doctor can draw on (X, line along the root, ...).
+class _ToothDrawPad extends StatefulWidget {
+  final int position;
+  final bool isUpper;
+  final bool isPrimary;
+  final bool mirror;
+  final String status;
+  final ValueChanged<String> onRecognized;
+
+  const _ToothDrawPad({
+    required this.position,
+    required this.isUpper,
+    required this.isPrimary,
+    required this.mirror,
+    required this.status,
+    required this.onRecognized,
+  });
+
+  @override
+  State<_ToothDrawPad> createState() => _ToothDrawPadState();
+}
+
+class _ToothDrawPadState extends State<_ToothDrawPad> {
+  final List<List<Offset>> _strokes = [];
+  List<Offset>? _current;
+  Timer? _timer;
+  String? _message;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _finish() {
+    final strokes = List<List<Offset>>.from(_strokes);
+    final status = ToothGestureRecognizer.recognize(strokes);
+    setState(() => _strokes.clear());
+    if (status == null) {
+      if (strokes.any((s) => s.length > 2)) {
+        setState(() => _message = 'لم أفهم الرسم، حاول مرة أخرى');
+      }
+      return;
+    }
+    widget.onRecognized(status);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final base = toothBoxSize(widget.position, isPrimary: widget.isPrimary);
+    const padHeight = 250.0;
+    final scale = (padHeight - 24) / base.height;
+    final toothSize = Size(base.width * scale, base.height * scale);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          height: padHeight,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFFEAF4FB), Color(0xFFFFFFFF), Color(0xFFEAF4FB)],
+            ),
+            border: Border.all(color: scheme.primary.withOpacity(0.35), width: 1.4),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(22),
+            child: RawGestureDetector(
+              behavior: HitTestBehavior.opaque,
+              gestures: {
+                EagerGestureRecognizer: GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+                  () => EagerGestureRecognizer(),
+                  (_) {},
+                ),
+              },
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (e) {
+                  _timer?.cancel();
+                  setState(() {
+                    _message = null;
+                    _current = [e.localPosition];
+                  });
+                },
+                onPointerMove: (e) {
+                  if (_current == null) return;
+                  setState(() => _current!.add(e.localPosition));
+                },
+                onPointerUp: (e) {
+                  if (_current == null) return;
+                  setState(() {
+                    _strokes.add(_current!);
+                    _current = null;
+                  });
+                  _timer?.cancel();
+                  _timer = Timer(const Duration(milliseconds: 650), _finish);
+                },
+                child: Stack(
+                  children: [
+                    Center(
+                      child: SizedBox(
+                        width: toothSize.width,
+                        height: toothSize.height,
+                        child: CustomPaint(
+                          painter: RealisticToothPainter(
+                            position: widget.position,
+                            isUpper: widget.isUpper,
+                            isPrimary: widget.isPrimary,
+                            mirror: widget.mirror,
+                            status: widget.status,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: 10,
+                      right: 12,
+                      child: Row(children: [
+                        Icon(Icons.draw_outlined, size: 18, color: scheme.primary),
+                        const SizedBox(width: 4),
+                        Text('ارسم هنا', style: TextStyle(color: scheme.primary, fontWeight: FontWeight.bold)),
+                      ]),
+                    ),
+                    Positioned(
+                      top: 10,
+                      left: 12,
+                      child: Row(children: [
+                        Icon(widget.isUpper ? Icons.arrow_upward : Icons.arrow_downward,
+                            size: 14, color: Colors.blueGrey.shade400),
+                        Text('الجذر', style: TextStyle(color: Colors.blueGrey.shade400, fontSize: 12)),
+                      ]),
+                    ),
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: CustomPaint(painter: _InkPainter([..._strokes, if (_current != null) _current!])),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _message ?? 'X = مقلوع · خط على الجذر = حشوة جذر · خط عرضي = حشوة · دائرة = تاج · خربشة = تسوس',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 13,
+            color: _message != null ? Colors.red.shade700 : scheme.onSurfaceVariant,
+            fontWeight: _message != null ? FontWeight.bold : FontWeight.normal,
+          ),
+        ),
+      ],
+    );
+  }
 }
