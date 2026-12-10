@@ -430,7 +430,7 @@ class _ImageMarkupScreenState extends State<ImageMarkupScreen> {
     final textController = TextEditingController();
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: const Text('Add Label'),
         content: TextField(
           controller: textController,

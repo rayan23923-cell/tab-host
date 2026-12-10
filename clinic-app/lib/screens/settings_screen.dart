@@ -910,7 +910,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!context.mounted) return;
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: Text(ar ? 'سيرفر التحديثات' : 'Update server'),
         content: TextField(
           controller: c,

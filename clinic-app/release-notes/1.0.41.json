@@ -1,0 +1,5 @@
+{
+  "ar": "• لوحة المفاتيح لم تعد تغطي الحقول: نوافذ الإضافة والتعديل (ملاحظات، وصفات، مواعيد، مختبر، أشعة وغيرها) أصبحت تتمرر وتُبقي الحقل ظاهراً فوق لوحة المفاتيح، في التطبيق ونسخة الويب.\n• شاشة الوصفة: زر الطباعة يختفي أثناء الكتابة حتى لا يغطي الملاحظات، وقائمة اقتراحات الأدوية تتقلص لتبقى فوق لوحة المفاتيح.\n• زر جديد ⤢ بجانب الملاحظات الطبية والتشخيص والشكوى الرئيسية يفتح محرر كتابة بملء الشاشة وزر الحفظ في الأعلى.",
+  "en": "• The keyboard no longer covers fields: add/edit dialogs (notes, prescriptions, appointments, lab, x-ray and more) now scroll and keep the field above the keyboard, in the app and the web version.\n• Prescription screen: the print button hides while typing so it doesn't cover the notes, and drug suggestions shrink to stay above the keyboard.\n• New ⤢ button next to medical notes, diagnosis and chief complaint opens a full-screen editor with Save at the top.",
+  "mandatory": false
+}

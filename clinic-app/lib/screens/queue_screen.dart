@@ -934,7 +934,7 @@ class _QueueScreenState extends State<QueueScreen> {
     final controller = TextEditingController();
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('add_window')),
         content: TextField(
           controller: controller,
@@ -954,7 +954,7 @@ class _QueueScreenState extends State<QueueScreen> {
     final controller = TextEditingController(text: window.name);
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('rename')),
         content: TextField(controller: controller, autofocus: true),
         actions: [

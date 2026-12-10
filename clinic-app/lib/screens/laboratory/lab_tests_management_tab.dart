@@ -757,7 +757,7 @@ class _LabTestsManagementTabState extends State<LabTestsManagementTab> with Auto
     final l10n = Provider.of<L10nProvider>(context, listen: false);
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('rename_dept_title')),
         content: TextField(
            controller: controller,
@@ -872,7 +872,7 @@ class _LabTestsManagementTabState extends State<LabTestsManagementTab> with Auto
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('xr_external_patient_name') ?? 'External Patient Name'),
         content: TextField(
           controller: nameController,
