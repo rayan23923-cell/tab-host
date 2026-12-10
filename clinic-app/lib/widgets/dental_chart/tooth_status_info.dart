@@ -24,8 +24,7 @@ class ToothStatusInfo {
     ToothStatusInfo('non_vital', 'عصب ميت', Color(0xFF7A6A5C), Icons.heart_broken_outlined),
   ];
 
-  static ToothStatusInfo of(String status) =>
-      all.firstWhere((s) => s.key == status, orElse: () => all.first);
+  static ToothStatusInfo of(String status) => all.firstWhere((s) => s.key == status, orElse: () => all.first);
 
   /// Arabic name of a tooth from its FDI number, e.g. 16 -> "الرحى الأولى · علوي يمين".
   static String toothName(String toothId) {
@@ -74,8 +73,11 @@ class ToothGestureHint {
   static const List<ToothGestureHint> all = [
     ToothGestureHint('x', 'علامة X', 'missing'),
     ToothGestureHint('vertical', 'خط طولي على الجذر', 'root_canal'),
+    ToothGestureHint('circle', 'دائرة حول عدة أسنان', 'bridge'),
+    ToothGestureHint('circle_x', 'دائرة ثم X فوقها', 'missing'),
+    ToothGestureHint('circle_slash', 'دائرة ثم خط مائل', 'to_be_extracted'),
     ToothGestureHint('horizontal', 'خط عرضي على التاج', 'filled'),
-    ToothGestureHint('circle', 'دائرة حول السن', 'crowned'),
+    ToothGestureHint('circle', 'دائرة حول سن واحد', 'crowned'),
     ToothGestureHint('zigzag', 'خربشة', 'decayed'),
     ToothGestureHint('diagonal', 'خط مائل واحد', 'to_be_extracted'),
   ];
@@ -110,6 +112,15 @@ class GestureGlyphPainter extends CustomPainter {
         break;
       case 'circle':
         canvas.drawCircle(Offset(w / 2, h / 2), w * .36, p);
+        break;
+      case 'circle_x':
+        canvas.drawCircle(Offset(w / 2, h / 2), w * .42, p..strokeWidth = 1.8);
+        canvas.drawLine(Offset(w * .3, h * .3), Offset(w * .7, h * .7), p..strokeWidth = 2.4);
+        canvas.drawLine(Offset(w * .7, h * .3), Offset(w * .3, h * .7), p);
+        break;
+      case 'circle_slash':
+        canvas.drawCircle(Offset(w / 2, h / 2), w * .42, p..strokeWidth = 1.8);
+        canvas.drawLine(Offset(w * .28, h * .72), Offset(w * .72, h * .28), p..strokeWidth = 2.4);
         break;
       case 'zigzag':
         final path = Path()..moveTo(w * .1, h * .7);

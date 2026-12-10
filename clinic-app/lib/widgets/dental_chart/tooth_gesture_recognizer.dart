@@ -23,6 +23,14 @@ class ToothGestureRecognizer {
     final real = strokes.where((s) => s.length >= 2 && _length(s) >= minStrokeLength).toList();
     if (real.isEmpty) return null;
 
+    // A circle followed by more strokes: the circle only selects the teeth and
+    // the marks drawn over it decide the status (circle + X = extracted,
+    // circle + one slanted line = needs extraction, ...).
+    if (real.length > 1 && isClosedLoop(real.first)) {
+      final rest = recognize(real.sublist(1));
+      if (rest != null) return rest;
+    }
+
     if (real.length == 1) return _single(real.first);
 
     if (real.length == 2) {
@@ -49,6 +57,10 @@ class ToothGestureRecognizer {
     if (scribbles >= 1 || real.length >= 3) return 'decayed';
     return null;
   }
+
+  /// True when [stroke] is a circle / closed loop (used to select several teeth).
+  static bool isClosedLoop(List<Offset> stroke) =>
+      stroke.length >= 2 && _length(stroke) >= minStrokeLength && _features(stroke).isClosedLoop;
 
   static String? _single(List<Offset> s) {
     final f = _features(s);
@@ -89,11 +101,8 @@ class ToothGestureRecognizer {
     final isScribble = !isLine && math.max(revX, revY) >= 3 && len > 2.6 * math.max(w, h);
     final minSide = math.min(w, h);
     final maxSide = math.max(w, h);
-    final isClosedLoop = !isScribble &&
-        chord <= 0.3 * len &&
-        maxSide > 0 &&
-        minSide / maxSide >= 0.3 &&
-        len >= 2.2 * maxSide;
+    final isClosedLoop =
+        !isScribble && chord <= 0.3 * len && maxSide > 0 && minSide / maxSide >= 0.3 && len >= 2.2 * maxSide;
 
     return _StrokeFeatures(
       angle: angle,

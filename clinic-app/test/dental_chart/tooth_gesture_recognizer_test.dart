@@ -52,4 +52,21 @@ void main() {
   test('a tap is not a drawing', () {
     expect(ToothGestureRecognizer.recognize([[const Offset(5, 5), const Offset(6, 6)]]), isNull);
   });
+
+  test('circle then X = extracted, circle then slash = needs extraction', () {
+    final circle = List.generate(40, (i) {
+      final a = i / 39 * 2 * math.pi * 1.05;
+      return Offset(60 + 55 * math.cos(a), 40 + 35 * math.sin(a));
+    });
+    expect(ToothGestureRecognizer.isClosedLoop(circle), isTrue);
+    expect(
+      ToothGestureRecognizer.recognize([
+        circle,
+        line(const Offset(30, 10), const Offset(90, 70)),
+        line(const Offset(90, 10), const Offset(30, 70)),
+      ]),
+      'missing',
+    );
+    expect(ToothGestureRecognizer.recognize([circle, line(const Offset(30, 70), const Offset(90, 10))]), 'to_be_extracted');
+  });
 }
