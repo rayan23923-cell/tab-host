@@ -132,3 +132,19 @@ project, only a JVM. Before trusting this on a real clinic device:
    first time; create real staff accounts from there and stop using the bootstrap admin day to
    day. To rename the bootstrap admin or change its password later, use the **Admin account**
    section in Advanced mode — it updates the real account on the server, not just this screen.
+
+## Standalone server app: releases and self-update
+
+The standalone app (`app/`, `com.clinichost.app`) is built and signed with the clinic key by
+`.github/workflows/clinic-host-windows.yml` (job `android`) and published together with the
+Windows server as `server-v<version>` (`azo-clinic-host-android-<version>.apk`); its version is
+the clinic app's version plus the workflow's run number, and `versionCode` is the run number.
+`server-latest/latest-server-android.json` is the feed `update/ServerUpdater.kt` reads.
+
+"Server updates" (advanced settings) / «تحديث السيرفر» (simple dashboard): check, update now, and
+automatic updates (on by default: checks every 6 hours, downloads at once, installs at 3 AM or
+at once). Before installing it stops the server and makes a backup; `PackageReplacedReceiver`
+starts the server again on the new version. Android asks "Update this app?" the first time (the
+app becomes its own installer after that, so later updates on Android 12+ need no tap).
+All of this is a no-op inside clinic-app, whose bundled server updates with the clinic app.
+The standalone app keeps its own database: move the clinic to it with backup and restore.

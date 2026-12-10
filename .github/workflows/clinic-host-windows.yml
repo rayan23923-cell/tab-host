@@ -10,6 +10,7 @@
 # read that feed (Updater in AzoClinicHost.cs). The files also go onto the app-v<app version>
 # release. On any other branch they are only kept as the run's artifacts.
 name: Clinic host Windows
+# (also builds the standalone Android server app, clinic-host/app; see the android job)
 
 on:
   push:
@@ -17,6 +18,7 @@ on:
       - clinic-app/pubspec.yaml
       - clinic-system/**
       - clinic-host-windows/**
+      - clinic-host/**
       - .github/workflows/clinic-host-windows.yml
   workflow_dispatch:
 
@@ -273,54 +275,6 @@ jobs:
           Get-Process AzoClinicHost -ErrorAction SilentlyContinue | Stop-Process -Force
           Write-Host 'Self-update test passed'
 
-      # The server's own release, and the feed that installed panels read.
-      - name: Publish server release
-        if: github.ref_name == env.RELEASE_BRANCH
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          SV='${{ steps.v.outputs.server }}'; APPV='${{ steps.v.outputs.name }}'
-          SETUP="azo-clinic-host-windows-$SV-setup.exe"
-          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/server-v$SV"
-          NOTES=clinic-host-windows/release-notes.json
-          [ -f "$NOTES" ] || NOTES="clinic-app/release-notes/$APPV.json"
-          python - "$SV" "$APPV" "$SETUP" "$BASE" "$NOTES" "$GITHUB_REPOSITORY" <<'PY'
-          import hashlib, json, os, sys, datetime
-          sv, appv, setup, base, notes_file, repo = sys.argv[1:7]
-          notes = json.load(open(notes_file, encoding='utf-8')) if os.path.exists(notes_file) else {}
-          def sha(p):
-              h = hashlib.sha256()
-              with open(p, 'rb') as f:
-                  for chunk in iter(lambda: f.read(1 << 20), b''):
-                      h.update(chunk)
-              return h.hexdigest()
-          zip_name = f"azo-clinic-host-windows-{sv}.zip"
-          data = {
-              "version": sv, "appVersion": appv,
-              "setup": setup, "setupUrl": f"{base}/{setup}", "sha256": sha(f"out/{setup}"), "sizeBytes": os.path.getsize(f"out/{setup}"),
-              "zip": zip_name, "zipUrl": f"{base}/{zip_name}", "zipSha256": sha(f"out/{zip_name}"),
-              "mandatory": bool(notes.get("mandatory", False)),
-              "notesAr": notes.get("ar", ""), "notesEn": notes.get("en", ""),
-              "page": f"https://github.com/{repo}/releases/tag/server-v{sv}",
-              "releaseDate": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-          }
-          json.dump(data, open("out/latest-server.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-          open("out/server-notes.md", "w", encoding="utf-8").write(
-              f"سيرفر العيادة لويندوز {sv} (من نسخة التطبيق {appv})\n\n{data['notesAr']}\n\n"
-              f"- `{setup}` sha256 `{data['sha256']}`\n- `{zip_name}` sha256 `{data['zipSha256']}`\n")
-          PY
-          gh release create "server-v$SV" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
-            --title "Azo Clinic Host (Windows server) $SV" --notes-file out/server-notes.md \
-            "out/$SETUP" "out/azo-clinic-host-windows-$SV.zip" out/latest-server.json
-          if ! gh release view server-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create server-latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --prerelease \
-              --title "Azo Clinic Host: update feed" \
-              --notes "ملف التحديث الذي تقرؤه لوحة سيرفر العيادة لويندوز. The update feed of Azo Clinic Host for Windows; it points to the newest server-v release."
-          fi
-          gh release upload server-latest out/latest-server.json --repo "$GITHUB_REPOSITORY" --clobber
-          echo "Published server-v$SV"
-
       # The APK workflow creates the release for this version; wait for it, then add these files.
       - name: Attach to release
         if: github.ref_name == env.RELEASE_BRANCH
@@ -340,3 +294,150 @@ jobs:
           done
           echo "::error::$TAG was never published"
           exit 1
+
+  # The standalone Android server app ("Clinic Host", com.clinichost.app): the same server as the
+  # one inside the clinic app, as an app of its own with its own versions and self-update
+  # (clinic-host/host/.../update/ServerUpdater.kt). Signed with the clinic key.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Read version
+        id: v
+        run: |
+          line=$(grep '^version:' clinic-app/pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          echo "server=${line%%+*}.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.9
+          channel: stable
+          cache: true
+
+      - name: Build web UI
+        run: bash clinic-app/tool/build_web_ui.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+
+      - name: Build APK
+        working-directory: clinic-host
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease \
+            -PhostVersionCode=${{ github.run_number }} -PhostVersionName=${{ steps.v.outputs.server }}
+          ls -l app/build/outputs/apk/release/
+
+      - name: Sign
+        env:
+          KS: ${{ secrets.AZO_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.AZO_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AZO_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.AZO_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KS" ]; then echo "::error::The AZO_KEYSTORE_B64 secret is missing."; exit 1; fi
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          KSF=$(mktemp --suffix .jks)
+          echo "$KS" | tr -d ' \r\n' | base64 -d > "$KSF"
+          IN=$(ls clinic-host/app/build/outputs/apk/release/*.apk | head -1)
+          mkdir -p out
+          OUT="out/azo-clinic-host-android-${{ steps.v.outputs.server }}.apk"
+          "$BT/zipalign" -f -p 4 "$IN" out/aligned.apk
+          "$BT/apksigner" sign --ks "$KSF" --ks-pass "pass:${KS_PASS:-android}" \
+            --ks-key-alias "${KEY_ALIAS:-androiddebugkey}" --key-pass "pass:${KEY_PASS:-android}" --out "$OUT" out/aligned.apk
+          rm -f out/aligned.apk "$KSF"
+          CERT=$("$BT/apksigner" verify --print-certs "$OUT" | grep 'SHA-256' | head -1 | sed 's/.*: *//')
+          case "$CERT" in 1c62df62*) ;; *) echo "::error::Signed with $CERT, not the clinic key"; exit 1 ;; esac
+          unzip -l "$OUT" | grep -q 'webui/index.html' || { echo "::error::The server APK has no web UI"; exit 1; }
+          "$BT/aapt2" dump badging "$OUT" | head -1
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: azo-clinic-host-android-${{ steps.v.outputs.server }}
+          path: out/*.apk
+          retention-days: 14
+
+  # The server's own release (Windows + Android), and the feeds that installed servers read:
+  # server-latest/latest-server.json (Windows panel) and latest-server-android.json (Android app).
+  publish:
+    needs: [windows, android]
+    if: github.ref_name == 'claude/project-thread-qswh89'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Read version
+        id: v
+        run: |
+          line=$(grep '^version:' clinic-app/pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          echo "name=${line%%+*}" >> "$GITHUB_OUTPUT"
+          echo "server=${line%%+*}.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: azo-clinic-host-*-${{ steps.v.outputs.server }}
+          path: out
+          merge-multiple: true
+
+      - name: Publish server release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SV='${{ steps.v.outputs.server }}'; APPV='${{ steps.v.outputs.name }}'
+          ls -l out
+          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/server-v$SV"
+          NOTES=clinic-host-windows/release-notes.json
+          [ -f "$NOTES" ] || NOTES="clinic-app/release-notes/$APPV.json"
+          python3 - "$SV" "$APPV" "$BASE" "$NOTES" "$GITHUB_REPOSITORY" "${{ github.run_number }}" <<'PY'
+          import hashlib, json, os, sys, datetime
+          sv, appv, base, notes_file, repo, code = sys.argv[1:7]
+          notes = json.load(open(notes_file, encoding='utf-8')) if os.path.exists(notes_file) else {}
+          def sha(p):
+              h = hashlib.sha256()
+              with open(p, 'rb') as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b''):
+                      h.update(chunk)
+              return h.hexdigest()
+          common = {
+              "version": sv, "appVersion": appv,
+              "mandatory": bool(notes.get("mandatory", False)),
+              "notesAr": notes.get("ar", ""), "notesEn": notes.get("en", ""),
+              "page": f"https://github.com/{repo}/releases/tag/server-v{sv}",
+              "releaseDate": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          setup = f"azo-clinic-host-windows-{sv}-setup.exe"
+          zip_name = f"azo-clinic-host-windows-{sv}.zip"
+          apk = f"azo-clinic-host-android-{sv}.apk"
+          win = dict(common, setup=setup, setupUrl=f"{base}/{setup}", sha256=sha(f"out/{setup}"), sizeBytes=os.path.getsize(f"out/{setup}"),
+                     zip=zip_name, zipUrl=f"{base}/{zip_name}", zipSha256=sha(f"out/{zip_name}"))
+          andr = dict(common, versionCode=int(code), apk=apk, apkUrl=f"{base}/{apk}", sha256=sha(f"out/{apk}"), sizeBytes=os.path.getsize(f"out/{apk}"))
+          json.dump(win, open("out/latest-server.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          json.dump(andr, open("out/latest-server-android.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          open("out/server-notes.md", "w", encoding="utf-8").write(
+              f"سيرفر العيادة {sv} (من نسخة التطبيق {appv}): ويندوز وأندرويد\n\n{common['notesAr']}\n\n"
+              f"- ويندوز: `{setup}` sha256 `{win['sha256']}`\n- ويندوز محمول: `{zip_name}` sha256 `{win['zipSha256']}`\n"
+              f"- أندرويد (تطبيق السيرفر المستقل Clinic Host): `{apk}` sha256 `{andr['sha256']}`\n")
+          PY
+          gh release create "server-v$SV" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Azo Clinic server $SV (Windows + Android)" --notes-file out/server-notes.md \
+            "out/azo-clinic-host-windows-$SV-setup.exe" "out/azo-clinic-host-windows-$SV.zip" "out/azo-clinic-host-android-$SV.apk" \
+            out/latest-server.json out/latest-server-android.json
+          if ! gh release view server-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create server-latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --prerelease \
+              --title "Azo Clinic server: update feed" \
+              --notes "ملفات التحديث التي يقرؤها سيرفر العيادة (ويندوز وأندرويد). The update feeds of the clinic server; they point to the newest server-v release."
+          fi
+          gh release upload server-latest out/latest-server.json out/latest-server-android.json --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Published server-v$SV"

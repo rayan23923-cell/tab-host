@@ -3,11 +3,29 @@
 
     <!-- Everything else (permissions, MainActivity, services, receivers) comes from the :host
          library's manifest via manifest merging. -->
+    <!-- The standalone server app updates itself (ServerUpdater); clinic-app's copy of the
+         server does not, so these live here and not in the :host library's manifest. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+
     <application
         android:allowBackup="false"
         android:label="@string/clinic_host_app_name"
         android:icon="@mipmap/clinic_host_launcher"
         android:networkSecurityConfig="@xml/network_security_config"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:theme="@style/Theme.ClinicHost" />
+        android:theme="@style/Theme.ClinicHost">
+
+        <receiver
+            android:name="com.clinichost.app.update.InstallResultReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="com.clinichost.app.update.PackageReplacedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
 </manifest>
