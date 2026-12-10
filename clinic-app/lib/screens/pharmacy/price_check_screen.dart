@@ -30,7 +30,9 @@ class _PriceCheckScreenState extends State<PriceCheckScreen> {
   void initState() {
     super.initState();
     if (widget.scanOnOpen && phCameraAvailable) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _scan());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && phAutoOpenCamera(context)) _scan();
+      });
     }
   }
 
