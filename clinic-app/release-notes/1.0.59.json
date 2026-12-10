@@ -1,0 +1,5 @@
+{
+  "ar": "• الصيدلية، إضافة/تعديل دواء: «عدد الأشرطة في العلبة» و«الحد الأدنى» صار لهما زرّا − و + لاختيار العدد بدون لوحة المفاتيح، والضغط على الحقل يحدد الرقم كله فتستبدله الكتابة.\n• الحقول الرقمية تقبل الأرقام العربية (١٢٣) في نسخة الويب على الآيفون دون أن يرجع الرقم القديم.",
+  "en": "• Pharmacy, add/edit drug: \"Units per pack\" and \"Reorder level\" now have − and + buttons to pick the count without the keyboard, and tapping the field selects the number so typing replaces it.\n• Number fields accept Arabic digits on the web version on iPhone without the old value coming back.",
+  "mandatory": false
+}

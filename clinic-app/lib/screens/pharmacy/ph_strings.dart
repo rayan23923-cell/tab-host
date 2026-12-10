@@ -640,7 +640,12 @@ class PhNumberFormatter extends TextInputFormatter {
       if (i != -1) t = t.substring(0, i + 1) + t.substring(i + 1).replaceAll('.', '');
     }
     if (t == newValue.text) return newValue;
-    return TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+    // Keep the caret where it was relative to the end (Arabic digits are swapped one for one),
+    // and drop any composing range: iPhone keyboards on the web compose digits, and a range
+    // left pointing past the rewritten text let the browser put the old value back.
+    final fromEnd = newValue.selection.isValid ? newValue.text.length - newValue.selection.extentOffset : 0;
+    final caret = (t.length - fromEnd).clamp(0, t.length);
+    return TextEditingValue(text: t, selection: TextSelection.collapsed(offset: caret), composing: TextRange.empty);
   }
 }
 
