@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
 
 import '../platform/platform.dart';
+import '../platform/scanner_torch.dart';
 import '../providers/l10n_provider.dart';
 
 /// Whether this device can read codes with a camera: phones, tablets, Macs, and the browser
@@ -103,6 +106,124 @@ class ScannerErrorView extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Flashlight button for a camera scanner, for dark rooms and shiny boxes. On phones and tablets
+/// it uses the scanner's own torch; in the browser it switches the camera's light where the
+/// browser allows it (Chrome/Edge on Android). Greyed out, with a tooltip saying why, when the
+/// camera has no light (PC webcams, front cameras, iPhone browsers).
+class TorchToggleButton extends StatefulWidget {
+  final MobileScannerController controller;
+
+  /// Icon colour while the light is off. The light shows amber when on.
+  final Color? color;
+
+  const TorchToggleButton({super.key, required this.controller, this.color});
+
+  @override
+  State<TorchToggleButton> createState() => _TorchToggleButtonState();
+}
+
+class _TorchToggleButtonState extends State<TorchToggleButton> {
+  // Web only: what the browser told us about the current camera.
+  bool _webSupported = false;
+  bool _webOn = false;
+  bool _wasRunning = false;
+  CameraFacing? _facing;
+  int _probe = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (kIsWeb) {
+      widget.controller.addListener(_onScannerChanged);
+      _onScannerChanged();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (kIsWeb) widget.controller.removeListener(_onScannerChanged);
+    super.dispose();
+  }
+
+  /// The camera started, stopped or was switched: a new camera starts with its light off and
+  /// may or may not have one, so ask the browser again.
+  void _onScannerChanged() {
+    final state = widget.controller.value;
+    final running = state.isRunning;
+    final facing = state.cameraDirection;
+    if (running == _wasRunning && facing == _facing) return;
+    _wasRunning = running;
+    _facing = facing;
+    final probe = ++_probe;
+    if (mounted) {
+      setState(() {
+        _webOn = false;
+        if (!running) _webSupported = false;
+      });
+    }
+    if (!running) return;
+    // The video element gets its camera stream a moment after the scanner reports it is running.
+    unawaited(() async {
+      for (final wait in const [0, 300, 900, 2000]) {
+        if (wait > 0) await Future<void>.delayed(Duration(milliseconds: wait));
+        if (!mounted || probe != _probe) return;
+        if (await webTorchSupported()) {
+          if (mounted && probe == _probe) setState(() => _webSupported = true);
+          return;
+        }
+      }
+    }());
+  }
+
+  Future<void> _toggleWeb() async {
+    final want = !_webOn;
+    final ok = await setWebTorch(want);
+    if (!mounted) return;
+    if (ok) setState(() => _webOn = want);
+  }
+
+  Widget _button({required bool on, required bool available, required VoidCallback onPressed, required bool ar}) {
+    final off = widget.color ?? Theme.of(context).iconTheme.color;
+    return IconButton(
+      icon: Icon(on ? Icons.flash_on : (available ? Icons.flash_off : Icons.no_flash_outlined)),
+      color: on ? Colors.amber : off,
+      disabledColor: (off ?? Colors.grey).withValues(alpha: 0.35),
+      onPressed: available ? onPressed : null,
+      tooltip: !available
+          ? (ar ? 'هذه الكاميرا لا تملك فلاشاً يمكن تشغيله' : 'This camera has no flashlight to switch on')
+          : on
+              ? (ar ? 'إطفاء الفلاش' : 'Turn flashlight off')
+              : (ar ? 'تشغيل الفلاش' : 'Turn flashlight on'),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = _arabic(context);
+    if (kIsWeb) {
+      return _button(on: _webOn, available: _webSupported, onPressed: _toggleWeb, ar: ar);
+    }
+    return ValueListenableBuilder<MobileScannerState>(
+      valueListenable: widget.controller,
+      builder: (context, state, _) {
+        final torch = state.torchState;
+        // Before the camera has started the state is unknown: keep the button usable.
+        final available = !state.isInitialized || torch != TorchState.unavailable;
+        return _button(
+          on: torch == TorchState.on,
+          available: available,
+          onPressed: () async {
+            try {
+              await widget.controller.toggleTorch();
+            } catch (_) {}
+          },
+          ar: ar,
+        );
+      },
     );
   }
 }
