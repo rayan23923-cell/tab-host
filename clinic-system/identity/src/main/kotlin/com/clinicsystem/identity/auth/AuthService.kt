@@ -41,7 +41,12 @@ class AuthService(
     private val config: AppConfig,
 ) {
     suspend fun login(email: String, password: String): LoginResult {
-        val user = clinicUsers.findByEmail(email) ?: throw invalidCredentials()
+        val identifier = email.trim()
+        // Staff accounts added from the app often have only a username (e.g. a pharmacist named
+        // "pharmacy"), so the login field also accepts a username when it is unique.
+        val user = clinicUsers.findByEmail(identifier)
+            ?: clinicUsers.findByUsername(identifier).filter { it.isActive }.singleOrNull()
+            ?: throw invalidCredentials()
 
         if (!PasswordHasher.verify(password, user.passwordHash)) {
             throw invalidCredentials()
