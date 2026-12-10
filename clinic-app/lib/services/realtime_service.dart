@@ -1,16 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../config/api_config.dart';
+import '../platform/realtime_socket.dart';
 import 'clinic_system_api_service.dart';
 
 /// Keeps one WebSocket open to clinic-system's `/api/v1/clinics/{clinicId}/realtime` for as long
 /// as someone's logged in, so a new message (see `MessageProvider`) lands the instant it's sent
 /// instead of waiting for the next poll.
 ///
-/// This is deliberately a plain `dart:io` `WebSocket` (already used elsewhere in this app, see
-/// `RemoteSyncService`) rather than anything Firebase/FCM-based: the clinic's Wi-Fi network run
+/// This is deliberately a plain WebSocket (dart:io in the app, the browser's own on the web — see
+/// `platform/realtime_socket.dart`) rather than anything Firebase/FCM-based: the clinic's Wi-Fi network run
 /// by `clinic-host` has no guaranteed real internet access, so a push service that depends on
 /// reaching Google's servers simply wouldn't work here — this LAN connection *is* the
 /// notification transport, not a fallback for one.
@@ -19,7 +19,7 @@ class RealtimeService {
   factory RealtimeService() => _instance;
   RealtimeService._internal();
 
-  WebSocket? _socket;
+  RealtimeSocket? _socket;
   Timer? _reconnectTimer;
   String? _clinicId;
   bool _manuallyDisconnected = true;
@@ -70,10 +70,8 @@ class RealtimeService {
         path: '/api/v1/clinics/$clinicId/realtime',
       );
 
-      final socket = await WebSocket.connect(
-        uri.toString(),
-        headers: {'Authorization': 'Bearer $token'},
-      ).timeout(const Duration(seconds: 8));
+      // dart:io WebSocket in the app, the browser's own WebSocket (token as ?token=) on the web.
+      final socket = await connectRealtimeSocket(uri, token).timeout(const Duration(seconds: 8));
 
       if (_manuallyDisconnected || _clinicId != clinicId) {
         // connect()/disconnect() raced us while the handshake was in flight.
@@ -84,10 +82,10 @@ class RealtimeService {
       _socket = socket;
       debugPrint('RealtimeService: connected (clinic=$clinicId)');
 
-      socket.listen(
+      socket.messages.listen(
         (data) {
           try {
-            final decoded = jsonDecode(data as String);
+            final decoded = jsonDecode(data);
             if (decoded is Map) _eventController.add(Map<String, dynamic>.from(decoded));
           } catch (e) {
             debugPrint('RealtimeService: could not decode event: $e');

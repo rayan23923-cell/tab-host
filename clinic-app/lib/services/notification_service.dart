@@ -6,6 +6,18 @@ import 'package:flutter/foundation.dart';
 import 'dart:async';
 import '../platform/platform.dart';
 import '../models/follow_up.dart';
+import '../platform/browser_notifications.dart';
+
+/// A notification shown inside the app as a banner (see `InAppNoticeHost`) — used on the web
+/// whenever the page is in front, or when the browser can't show system notifications (no
+/// permission, or the page was opened over plain http://<LAN IP>).
+class InAppNotice {
+  const InAppNotice({required this.title, required this.body, this.payload, this.kind});
+  final String title;
+  final String body;
+  final String? payload;
+  final String? kind;
+}
 
 class NotificationService {
   static final FlutterLocalNotificationsPlugin _notifications = FlutterLocalNotificationsPlugin();
@@ -15,8 +27,39 @@ class NotificationService {
   static final StreamController<String?> _onNotificationTapStream = StreamController<String?>.broadcast();
   static Stream<String?> get onNotificationTap => _onNotificationTapStream.stream;
 
+  static final StreamController<InAppNotice> _inAppStream = StreamController<InAppNotice>.broadcast();
+  static Stream<InAppNotice> get inAppNotices => _inAppStream.stream;
+
+  /// Called when the user taps an in-app banner — same route as tapping a system notification.
+  static void openPayload(String? payload) {
+    if (payload != null) _onNotificationTapStream.add(payload);
+  }
+
+  /// The web version's one path for "show this now": a system (browser) notification when the
+  /// page is in the background and the browser allows it, otherwise an in-app banner.
+  static void _showOnWeb({required int id, required String title, required String body, String? payload, String? kind}) {
+    if (!browserPageFocused &&
+        showBrowserNotification(title: title, body: body, tag: '$id', onClick: () => openPayload(payload))) {
+      return;
+    }
+    _inAppStream.add(InAppNotice(title: title, body: body, payload: payload, kind: kind));
+  }
+
+  /// Web only: 'granted' / 'denied' / 'default' / 'unsupported' (http:// page) — shown in settings.
+  static String get webPermission => browserNotificationPermission;
+
+  static Future<String> requestWebPermission() => requestBrowserNotificationPermission();
+
   static Future<void> initialize() async {
     if (_initialized) return;
+
+    if (kIsWeb) {
+      // flutter_local_notifications has no web side; the browser's own Notifications API is
+      // used instead (see _showOnWeb). Ask for permission on the first tap in the page.
+      armBrowserNotificationPermissionOnFirstTap();
+      _initialized = true;
+      return;
+    }
 
     try {
       // Initialize timezone
@@ -146,6 +189,7 @@ class NotificationService {
     required DateTime scheduledDate,
     String? payload,
   }) async {
+    if (kIsWeb) return; // a browser can't schedule a notification for when the page is closed
     const androidDetails = AndroidNotificationDetails(
       'follow_up_channel',
       'Follow-up Reminders',
@@ -170,6 +214,7 @@ class NotificationService {
 
   /// Cancel notifications for a specific follow-up
   static Future<void> cancelFollowUpNotification(String followUpId) async {
+    if (kIsWeb) return;
     final id = followUpId.hashCode;
     await _notifications.cancel(id);
     await _notifications.cancel(id + 1); // Cancel both notifications
@@ -177,6 +222,7 @@ class NotificationService {
 
   /// Cancel all notifications
   static Future<void> cancelAllNotifications() async {
+    if (kIsWeb) return;
     await _notifications.cancelAll();
   }
 
@@ -207,6 +253,7 @@ class NotificationService {
   /// Request notification permissions (Android 13+)
   static Future<bool> requestPermissions() async {
     if (!_initialized) await initialize();
+    if (kIsWeb) return (await requestBrowserNotificationPermission()) == 'granted';
 
     final androidImplementation = _notifications.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
@@ -241,6 +288,10 @@ class NotificationService {
     String? payload,
   }) async {
     if (!_initialized) await initialize();
+    if (kIsWeb) {
+      _showOnWeb(id: id, title: title, body: body, payload: payload, kind: 'message');
+      return;
+    }
 
     const androidDetails = AndroidNotificationDetails(
       'messages_channel',
@@ -269,6 +320,10 @@ class NotificationService {
     String? payload,
   }) async {
     if (!_initialized) await initialize();
+    if (kIsWeb) {
+      _showOnWeb(id: id, title: title, body: body, payload: payload, kind: 'case_shared');
+      return;
+    }
 
     const androidDetails = AndroidNotificationDetails(
       'case_shared_channel',
@@ -289,6 +344,10 @@ class NotificationService {
   /// (see [showMessageNotification]'s doc comment). Safe to call for an id that was already
   /// dismissed (by the user, or by tapping it) — `cancel` on an unknown id is a no-op.
   static Future<void> cancelNotification(int id) async {
+    if (kIsWeb) {
+      closeBrowserNotification('$id');
+      return;
+    }
     await _notifications.cancel(id);
   }
 
@@ -298,8 +357,13 @@ class NotificationService {
     required String title,
     required String body,
     String? payload,
+    String? kind,
   }) async {
     if (!_initialized) await initialize();
+    if (kIsWeb) {
+      _showOnWeb(id: id, title: title, body: body, payload: payload, kind: kind);
+      return;
+    }
 
     const androidDetails = AndroidNotificationDetails(
       'alert_channel',

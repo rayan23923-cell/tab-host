@@ -21,6 +21,13 @@ import kotlinx.serialization.json.Json
  *   ([patientId]/[patientName]/[sharedByName]/[sharedWithDoctorIds]) for a client whose own id is
  *   in [sharedWithDoctorIds] to raise a local "Dr. X shared a case with you" notification
  *   immediately, without waiting on — or depending on the timing of — the list re-fetch.
+ * - `"queue_called"` is sent whenever a ticket is called (the call button or "call next" at a
+ *   window). It carries the ticket ([entryId]/[sequenceNumber]/[patientName]/[windowId]) and who
+ *   pressed it ([sourceUserId]) so every device set to announce calls — a TV screen in a browser
+ *   included — can speak it, without the LAN-only RemoteSyncService socket.
+ * - `"notification"` is a plain server notification ([title]/[body], optional [kind]) that the
+ *   client shows as a system/browser notification. [targetUserIds] null means everyone in the
+ *   clinic; otherwise only those users' devices receive it (see [sendNotification]).
  */
 @Serializable
 data class RealtimeEvent(
@@ -31,6 +38,15 @@ data class RealtimeEvent(
     val patientName: String? = null,
     val sharedByName: String? = null,
     val sharedWithDoctorIds: List<String>? = null,
+    val entryId: String? = null,
+    val sequenceNumber: Int? = null,
+    val windowId: String? = null,
+    val sourceUserId: String? = null,
+    val title: String? = null,
+    val body: String? = null,
+    val kind: String? = null,
+    val targetUserIds: List<String>? = null,
+    val sentAt: String? = null,
 )
 
 internal val realtimeJson = Json {
@@ -70,3 +86,111 @@ suspend fun broadcastCaseShared(
     )
     RealtimeHub.broadcastToClinic(clinicId, event)
 }
+
+/** Broadcasts a `"queue_called"` event to every client of [clinicId] — see [RealtimeEvent]. */
+suspend fun broadcastQueueCalled(
+    clinicId: String,
+    entryId: String,
+    sequenceNumber: Int,
+    patientName: String,
+    windowId: String?,
+    sourceUserId: String,
+) {
+    val event = realtimeJson.encodeToString(
+        RealtimeEvent.serializer(),
+        RealtimeEvent(
+            type = "queue_called",
+            entryId = entryId,
+            sequenceNumber = sequenceNumber,
+            patientName = patientName,
+            windowId = windowId,
+            sourceUserId = sourceUserId,
+            sentAt = java.time.Instant.now().toString(),
+        ),
+    )
+    RealtimeHub.broadcastToClinic(clinicId, event)
+}
+
+/**
+ * Pushes a `"notification"` event over the realtime socket: to every device of the clinic when
+ * [targetUserIds] is null/empty, otherwise only to those users' devices. Returns how many open
+ * connections it went to (0 = nobody online to receive it right now).
+ */
+suspend fun sendNotification(
+    clinicId: String,
+    title: String,
+    body: String,
+    kind: String? = null,
+    targetUserIds: List<String>? = null,
+    sourceUserId: String? = null,
+    patientName: String? = null,
+    excludeUserId: String? = null,
+): Int {
+    val targets = targetUserIds?.filter { it.isNotBlank() }?.distinct().orEmpty()
+    val event = realtimeJson.encodeToString(
+        RealtimeEvent.serializer(),
+        RealtimeEvent(
+            type = "notification",
+            title = title,
+            body = body,
+            kind = kind,
+            targetUserIds = targets.ifEmpty { null },
+            sourceUserId = sourceUserId,
+            patientName = patientName,
+            sentAt = java.time.Instant.now().toString(),
+        ),
+    )
+    return if (targets.isEmpty()) {
+        RealtimeHub.broadcastToClinic(clinicId, event, excludeUserId = excludeUserId)
+    } else {
+        targets.sumOf { RealtimeHub.sendToUser(clinicId, it, event) }
+    }
+}
+
+/**
+ * Server-made notifications for the clinic's request workflows (lab, x-ray, pharmacy). They used
+ * to come only from Firestore listeners, which never fire on the clinic's offline LAN and never
+ * reached the browser version; now the server pushes them itself. [kind] matches the app's own
+ * notification settings (`NotificationControlProvider`), which decide whether a device shows it.
+ */
+suspend fun notifyNewRequest(clinicId: String, kind: String, title: String, patientName: String, callerId: String) {
+    runCatching {
+        sendNotification(
+            clinicId = clinicId,
+            title = title,
+            body = patientName,
+            kind = kind,
+            sourceUserId = callerId,
+            patientName = patientName,
+            excludeUserId = callerId,
+        )
+    }
+}
+
+/** "Result ready" for the doctor who asked for it — only sent when the status actually changes to done. */
+suspend fun notifyResultReady(
+    clinicId: String,
+    title: String,
+    patientName: String,
+    oldStatus: String,
+    newStatus: String,
+    requestedByUserId: String?,
+    callerId: String,
+) {
+    if (requestedByUserId.isNullOrBlank() || requestedByUserId == callerId) return
+    if (oldStatus == newStatus) return
+    if (newStatus.lowercase() !in DONE_STATUSES) return
+    runCatching {
+        sendNotification(
+            clinicId = clinicId,
+            title = title,
+            body = patientName,
+            kind = "result_ready",
+            targetUserIds = listOf(requestedByUserId),
+            sourceUserId = callerId,
+            patientName = patientName,
+        )
+    }
+}
+
+private val DONE_STATUSES = setOf("completed", "complete", "done", "ready", "dispensed")
