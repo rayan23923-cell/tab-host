@@ -70,6 +70,22 @@ object TailscaleStatus {
     }
 
     /**
+     * Whether this APK declares [TailscaleReconnectAccessibilityService] at all. The standalone
+     * Clinic Host app does; the clinic-app APK that bundles this server removes it from its
+     * manifest, because Google Play Protect blocks sideloaded apps that combine an accessibility
+     * service with SMS permissions. Without it the auto-reconnect section has nothing to enable.
+     */
+    fun isAccessibilityServiceDeclared(context: Context): Boolean = try {
+        context.packageManager.getServiceInfo(
+            android.content.ComponentName(context, TailscaleReconnectAccessibilityService::class.java),
+            0,
+        )
+        true
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    /**
      * Whether [TailscaleReconnectAccessibilityService] is enabled — it needs a one-time manual
      * grant under Settings → Accessibility like any accessibility service; there is no API for
      * an app to enable its own. Checked the standard way: this service's component name must

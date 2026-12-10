@@ -399,53 +399,60 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     );
   }
 
-// Update GridView builder
+  /// Grid view of the patient's sections: two columns of large coloured cards, the same look as
+  /// the report settings screen. Tapping a card opens that section in tab view.
   Widget _buildGridNavigation(BuildContext context, List<Map<String, dynamic>> tabs) {
     return GridView.builder(
-      padding: const EdgeInsets.all(4), // Minimal padding
+      padding: const EdgeInsets.all(16),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 6, // Significantly more columns
-        crossAxisSpacing: 4, 
-        mainAxisSpacing: 4,
-        childAspectRatio: 1.0, 
+        crossAxisCount: 2,
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        childAspectRatio: 1.4,
       ),
       itemCount: tabs.length,
       itemBuilder: (context, index) {
         final tabInfo = tabs[index];
         final Tab tab = tabInfo['tab'] as Tab;
-        
+        final Color color = (tabInfo['color'] as Color?) ?? Theme.of(context).primaryColor;
+
         return Card(
-          elevation: 2,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          elevation: 3,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: color, width: 2),
+          ),
           child: InkWell(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
             onTap: () {
-               // Update index first
-               _lastTabIndex = index;
-               context.read<ClinicProvider>().setPatientViewMode('tabs');
-               WidgetsBinding.instance.addPostFrameCallback((_) {
-                 if (_mainTabController.index != index) {
-                   _mainTabController.animateTo(index);
-                 }
-               });
+              _lastTabIndex = index;
+              context.read<ClinicProvider>().setPatientViewMode('tabs');
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (_mainTabController.index != index) {
+                  _mainTabController.animateTo(index);
+                }
+              });
             },
-            child: Padding(
-              padding: const EdgeInsets.all(4.0), // Reduced from 8
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                color: color.withOpacity(0.05),
+              ),
+              padding: const EdgeInsets.all(8),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
                 children: [
                   IconTheme(
-                    data: IconThemeData(size: 24, color: Theme.of(context).primaryColor), // Even smaller
+                    data: IconThemeData(size: 32, color: color),
                     child: tab.icon ?? const Icon(Icons.circle),
                   ),
-                  const SizedBox(height: 2), // Minimal spacing
+                  const SizedBox(height: 8),
                   Text(
                     tab.text ?? '',
                     textAlign: TextAlign.center,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 10), // Smallest readable font
+                    style: TextStyle(fontWeight: FontWeight.bold, color: color, fontSize: 13),
                   ),
                 ],
               ),
@@ -456,105 +463,138 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     );
   }
 
+  /// The "Photos" main tab: Photos, Live camera, 3D models and Guided imaging as sub-tabs, each
+  /// kept to its own permission. Null when the user may see none of them.
+  Map<String, dynamic>? _mediaGroupTab(PermissionProvider permissions, L10nProvider l10n, Patient patient) {
+    final canPhotos = permissions.canAccess('patient_tabs_photos');
+    final canStl = permissions.canAccess('patient_tabs_stl');
+    final subTabs = <_MediaSubTab>[
+      if (canPhotos)
+        _MediaSubTab(
+          Tab(icon: const Icon(Icons.photo_library), text: l10n.translate('photos')),
+          (_) => _buildPhotosTab(context, patient),
+        ),
+      if (canPhotos)
+        // Live view of the WiFi camera through its own protocol (services/anesok_camera), no vendor
+        // app needed. Captures go straight into this patient's photos. `active` is true only while
+        // this sub-tab is on screen, so the camera socket and the camera's physical button are only
+        // live while the doctor is looking at it.
+        _MediaSubTab(
+          Tab(icon: const Icon(Icons.videocam), text: l10n.translate('tab_live_camera')),
+          (active) => AnesokLiveCameraTab(patientId: patient.id, active: active),
+        ),
+      if (canStl)
+        // STL scans (intraoral scanner / lab): stored in the patient record, viewed in 3D.
+        _MediaSubTab(
+          Tab(icon: const Icon(Icons.view_in_ar_outlined), text: l10n.translate('tab_models_3d')),
+          (_) => PatientModelsTab(patientId: patient.id),
+        ),
+      if (canPhotos)
+        // Same permission as Photos: a guided way to capture the same kind of patient photo.
+        _MediaSubTab(
+          Tab(icon: const Icon(Icons.face_retouching_natural_outlined), text: l10n.translate('tab_folio')),
+          (_) => _buildFolioTab(context, patient),
+        ),
+    ];
+    if (subTabs.isEmpty) return null;
+    return {
+      'permission': null,
+      'tab': Tab(icon: const Icon(Icons.photo_library), text: l10n.translate('photos')),
+      'color': Colors.indigo,
+      'view': KeepAliveWrapper(child: _MediaGroupView(subTabs: subTabs, active: true)),
+      'activeView': (bool active) => _MediaGroupView(subTabs: subTabs, active: active),
+    };
+  }
+
   List<Map<String, dynamic>> _getAllowedTabs(PermissionProvider permissions, L10nProvider l10n, Patient patient) {
-    final List<Map<String, dynamic>> allTabs = [
+    final List<Map<String, dynamic>?> allTabs = [
       {
         'permission': 'patient_tabs_basic',
         'tab': Tab(icon: const Icon(Icons.person), text: l10n.translate('basic_info')),
+        'color': Colors.blue,
         'view': KeepAliveWrapper(child: _buildPatientInfoSubTabs(patient)),
       },
       {
         'permission': 'patient_tabs_anamnesis',
         'tab': Tab(icon: const Icon(Icons.healing), text: l10n.translate('tab_medical_anamnesis')),
+        'color': Colors.orange,
         'view': KeepAliveWrapper(child: _buildHealthSubTabs(context, patient)),
       },
-      {
-        'permission': 'patient_tabs_photos',
-        'tab': Tab(icon: const Icon(Icons.photo_library), text: l10n.translate('photos')),
-        'view': KeepAliveWrapper(child: _buildPhotosTab(context, patient)),
-      },
-      {
-        // Live view of the WiFi camera through its own protocol (services/anesok_camera), no vendor app
-        // needed. Captures go straight into this patient's photos. The builder receives whether this
-        // tab is the visible one, so the camera socket and the camera's physical button are only
-        // active while the doctor is looking at it.
-        'permission': 'patient_tabs_photos',
-        'tab': Tab(icon: const Icon(Icons.videocam), text: l10n.translate('tab_live_camera')),
-        'view': KeepAliveWrapper(child: AnesokLiveCameraTab(patientId: patient.id, active: true)),
-        'activeView': (bool active) => AnesokLiveCameraTab(patientId: patient.id, active: active),
-      },
-      {
-        // STL scans (intraoral scanner / lab): stored in the patient record, viewed in 3D. Has its own
-        // permission, granted by default to doctors, dentists and X-ray technicians.
-        'permission': 'patient_tabs_stl',
-        'tab': Tab(icon: const Icon(Icons.view_in_ar_outlined), text: l10n.translate('tab_models_3d')),
-        'view': KeepAliveWrapper(child: PatientModelsTab(patientId: patient.id)),
-      },
-      {
-        // Same permission as the regular Photos tab — a guided way to capture the same kind
-        // of patient photo, not a separate capability of its own.
-        'permission': 'patient_tabs_photos',
-        'tab': Tab(icon: const Icon(Icons.face_retouching_natural_outlined), text: l10n.translate('tab_folio')),
-        'view': KeepAliveWrapper(child: _buildFolioTab(context, patient)),
-      },
+      // Photos, live camera, 3D models and guided imaging share one main tab, with their own
+      // sub-tab bar inside it (like Basic Info's Basic/Contact), instead of four main tabs.
+      _mediaGroupTab(permissions, l10n, patient),
       {
         'permission': 'patient_tabs_radiographs',
         'tab': Tab(icon: const Icon(Icons.visibility), text: l10n.translate('tab_radiographs')),
+        'color': Colors.brown,
         'view': KeepAliveWrapper(child: _buildRadiographsTab(context, patient)),
       },
       {
         'permission': 'patient_tabs_dental_chart',
         'tab': Tab(icon: const Icon(Icons.grid_on), text: l10n.translate('tab_dental_chart')),
+        'color': Colors.teal,
         'view': KeepAliveWrapper(child: _buildDentalChartTab(context, patient)),
       },
       {
         'permission': 'patient_tabs_oral_exam',
         'tab': Tab(icon: const Icon(Icons.remove_red_eye), text: l10n.translate('tab_oral_exam')),
+        'color': Colors.cyan,
         'view': _buildOralExaminationTab(context, patient),
       },
       {
         'permission': 'patient_tabs_treatment_plan',
         'tab': Tab(icon: const Icon(Icons.assignment), text: l10n.translate('tab_treatment_plan')),
+        'color': Colors.green,
         'view': _buildTreatmentPlanTab(context, patient),
       },
       {
         'permission': 'patient_tabs_prescription',
         'tab': Tab(icon: const Icon(Icons.receipt_long), text: l10n.translate('tab_prescriptions')),
+        'color': Colors.red,
         'view': _buildPrescriptionTab(context, patient),
       },
       {
         'permission': 'patient_tabs_ratings',
         'tab': Tab(icon: const Icon(Icons.star_rate), text: l10n.translate('tab_ratings')),
+        'color': Colors.amber,
         'view': KeepAliveWrapper(child: _buildRatingsTab(context, patient)),
       },
       {
         'permission': 'patient_tabs_follow_ups',
         'tab': Tab(icon: const Icon(Icons.alarm), text: l10n.translate('tab_follow_ups')),
+        'color': Colors.deepOrange,
         'view': KeepAliveWrapper(child: _buildFollowUpTab(context, patient)),
       },
       {
         'permission': 'patient_tabs_costs',
         'tab': Tab(icon: const Icon(Icons.attach_money), text: l10n.translate('cost')),
+        'color': Colors.purple,
         'view': _buildCostsTab(context, widget.patientId),
       },
       {
         'permission': 'patient_tabs_xray',
         'tab': Tab(icon: const Icon(Icons.document_scanner), text: l10n.translate('tab_xray_lab')),
+        'color': Colors.blueGrey,
         'view': _buildXRayLabTab(context, widget.patientId),
       },
       {
         'permission': 'laboratory_view',
         'tab': Tab(icon: const Icon(Icons.biotech_outlined), text: l10n.translate('tab_laboratory')),
+        'color': Colors.lightGreen,
         'view': _buildLaboratoryTab(context, widget.patientId),
       },
       {
         'permission': 'cosmetic_view',
         'tab': Tab(icon: const Icon(Icons.face_retouching_natural), text: l10n.translate('tab_cosmetic')),
+        'color': Colors.pink,
         'view': _buildCosmeticTab(context, widget.patientId),
       },
     ];
 
-    return allTabs.where((t) => permissions.canAccess(t['permission'])).toList();
+    return allTabs
+        .whereType<Map<String, dynamic>>()
+        .where((t) => t['permission'] == null || permissions.canAccess(t['permission']))
+        .toList();
   }
 
 
@@ -5955,6 +5995,82 @@ class _NewXRayRequestSheetState extends State<_NewXRayRequestSheet> {
 }
 
 // --- Helper Widgets ---
+
+class _MediaSubTab {
+  final Tab tab;
+  final Widget Function(bool active) builder;
+  const _MediaSubTab(this.tab, this.builder);
+}
+
+/// Sub-tab bar plus pages for the grouped "Photos" tab. [active] says whether the group itself is
+/// the visible main tab; each page is told it is active only when it is also the selected sub-tab.
+class _MediaGroupView extends StatefulWidget {
+  final List<_MediaSubTab> subTabs;
+  final bool active;
+  const _MediaGroupView({required this.subTabs, required this.active});
+
+  @override
+  State<_MediaGroupView> createState() => _MediaGroupViewState();
+}
+
+class _MediaGroupViewState extends State<_MediaGroupView> with TickerProviderStateMixin {
+  late TabController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = _newController(0);
+  }
+
+  TabController _newController(int index) {
+    final c = TabController(length: widget.subTabs.length, vsync: this, initialIndex: index);
+    c.addListener(() => setState(() {}));
+    return c;
+  }
+
+  @override
+  void didUpdateWidget(_MediaGroupView old) {
+    super.didUpdateWidget(old);
+    if (old.subTabs.length != widget.subTabs.length) {
+      final index = _controller.index.clamp(0, widget.subTabs.length - 1);
+      _controller.dispose();
+      _controller = _newController(index);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        TabBar(
+          controller: _controller,
+          isScrollable: widget.subTabs.length > 3,
+          labelColor: Colors.blue,
+          unselectedLabelColor: Colors.grey,
+          indicatorColor: Colors.blue,
+          tabs: [
+            for (final t in widget.subTabs) Tab(text: t.tab.text, icon: t.tab.icon, iconMargin: const EdgeInsets.only(bottom: 2)),
+          ],
+        ),
+        Expanded(
+          child: TabBarView(
+            controller: _controller,
+            children: [
+              for (var i = 0; i < widget.subTabs.length; i++)
+                KeepAliveWrapper(child: widget.subTabs[i].builder(widget.active && _controller.index == i)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
 
 class KeepAliveWrapper extends StatefulWidget {
   final Widget child;

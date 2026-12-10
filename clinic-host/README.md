@@ -18,13 +18,48 @@ prototype from this repo's first iteration — those three directories never got
 includeBuild("../clinic-system")
 ```
 
-and `app/build.gradle.kts` depends on `com.clinicsystem:api:1.0.0`. Gradle's automatic
+and `host/build.gradle.kts` depends on `com.clinicsystem:api:1.0.0`. Gradle's automatic
 dependency substitution resolves that coordinate to `clinic-system`'s own `:api` project
 (its `group`/`version` are set for exactly this purpose in `clinic-system/build.gradle.kts`)
 and compiles it from source as part of this build. Practically: this app always runs whatever
 `clinic-system`'s own test suite has already exercised, with zero version-skew risk and no
 publish-a-jar step — a change to `clinic-system` is picked up here the next time this project
 builds, nothing to keep in sync by hand.
+
+## Two modules: `host` (library) and `app` (standalone shell)
+
+All of this app's code, UI and resources live in **`host/`**, an Android *library* module.
+**`app/`** is only a thin application shell around it (`applicationId` still
+`com.clinichost.app`, so tablets already running the standalone app update in place).
+
+The split exists so the same server can also be **bundled inside `clinic-app`'s APK**:
+`clinic-app/android/settings.gradle.kts` includes `../../clinic-host/host` as its own
+`:clinic_host` project (plus `clinic-system` as a composite build), so installing the clinic app
+alone gives the clinic both apps — the Flutter client and a second **"Clinic Host"** launcher
+icon for the server, from one file. The server never starts on its own on a device where nobody
+opens that icon and taps Start (or enables auto-start), so doctors' phones and TVs are unaffected.
+
+Because the library's resources are merged into `clinic-app` as well, every resource name in
+`host/` is prefixed `clinic_host_` (an unprefixed `app_name`/`ic_launcher` would be silently
+overridden by the Flutter app's own), and the startup work that used to sit in a custom
+`Application` class now runs from `ClinicHostInitProvider` — an app can only have one
+`Application`, and in `clinic-app` it's Flutter's.
+
+### Moving an existing standalone install to the combined app
+
+The combined app has a different package name (`com.example.mikrotik_manager`) from the
+standalone one (`com.clinichost.app`), so Android treats it as a separate app with its own,
+empty data. To keep the clinic's data:
+
+1. In the old **Clinic Host** app: *Backup & restore → Backup now*. The zip lands in
+   `Android/data/com.clinichost.app/files/backups/`.
+2. Install the combined clinic app, open its **Clinic Host** icon once, then copy that zip into
+   `Android/data/com.example.mikrotik_manager/files/backups/` (over USB from a PC is the
+   reliable way on Android 11+).
+3. Restore it from *Backup & restore*, then start the server. The admin account inside the
+   restored database keeps its **old** password; the new install's generated one only applies
+   to a fresh database. Change it from the *Admin account* section if needed.
+4. Uninstall the old standalone app so two servers don't fight over the same port.
 
 ## What's in the app
 

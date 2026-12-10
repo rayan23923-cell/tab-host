@@ -1026,7 +1026,7 @@ private fun RemoteAccessSection(settings: ServerSettingsStore) {
             }
         }
 
-        if (installed) {
+        if (installed && TailscaleStatus.isAccessibilityServiceDeclared(context)) {
             HorizontalDivider()
             AutoReconnectSection()
         }
