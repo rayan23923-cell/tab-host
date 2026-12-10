@@ -276,8 +276,12 @@ class PermissionProvider with ChangeNotifier {
       await prefs.setString('saved_user_sessions_$lastClinicId', jsonEncode(_savedUsers.map((u) => u.toMap()).toList()));
     }
 
-    _users.removeWhere((u) => u.username == 'admin' && (u.password == 'admin' || u.password == '79133133'));
-    
+    // An old cleanup here deleted every local "admin" account whose password was 'admin' or
+    // '79133133' on each start. Real server admins use those passwords too, so their account vanished
+    // from this device at every launch: the saved login could no longer be found and the app asked
+    // for the password again each time it was opened. Server accounts are no longer touched; the
+    // only account still removed is the old seeded local superadmin above.
+
     bool changed = false;
     for (int i = 0; i < _users.length; i++) {
         if (_users[i].defaultRole == UserRole.admin && _users[i].permissions.length != allFeatures.length) {
@@ -298,6 +302,17 @@ class PermissionProvider with ChangeNotifier {
     final lastId = prefs.getString('last_user_id');
     if (lastId != null) {
       _currentUser = _users.cast<ClinicUser?>().firstWhere((u) => u?.id == lastId, orElse: () => null);
+      // Stay signed in even if the user list lost this account (older builds removed it, see
+      // above): the saved login on this device still has it, so put it back instead of asking
+      // for the password again.
+      if (_currentUser == null) {
+        final saved = _savedUsers.cast<ClinicUser?>().firstWhere((u) => u?.id == lastId, orElse: () => null);
+        if (saved != null) {
+          _currentUser = saved.defaultRole == UserRole.admin ? saved.copyWith(permissions: List.from(allFeatures)) : saved;
+          _users.add(_currentUser!);
+          await _saveUsers();
+        }
+      }
     }
     notifyListeners();
   }
