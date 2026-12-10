@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/notification_service.dart';
@@ -44,6 +45,7 @@ class NotificationControlProvider with ChangeNotifier {
   }
 
   PermissionProvider? _permissions;
+  bool _firestoreListenersStarted = false;
   StreamSubscription<Map<String, dynamic>>? _serverSub;
 
   void initListeners(PermissionProvider permissionProvider) {
@@ -53,7 +55,8 @@ class NotificationControlProvider with ChangeNotifier {
     // POST /notifications. This works offline on the clinic LAN and in the browser version,
     // unlike the Firestore listeners below.
     _serverSub ??= RealtimeService().events.listen(_onServerEvent);
-    if (_subs.isNotEmpty) return; // Already initialized
+    if (_subs.isNotEmpty || _firestoreListenersStarted) return; // Already initialized
+    _firestoreListenersStarted = true;
 
     _setupListener('lab_requests', (data) {
       final requests = data.map((d) => LabRequest.fromMap(d)).toList();
@@ -154,9 +157,17 @@ class NotificationControlProvider with ChangeNotifier {
   }
 
   void _setupListener(String collection, Function(List<Map<String, dynamic>>) onData) {
-    _subs[collection] = _firebaseSync.getCollectionStream(collection).listen((data) {
-      onData(data);
-    });
+    // Firestore isn't set up in the browser version or on an offline clinic network; the server's
+    // own notifications (_onServerEvent) cover those cases, so a failure here is not fatal.
+    if (kIsWeb) return;
+    try {
+      _subs[collection] = _firebaseSync.getCollectionStream(collection).listen(
+        (data) => onData(data),
+        onError: (Object e) => debugPrint('NotificationControl: $collection listener error: $e'),
+      );
+    } catch (e) {
+      debugPrint('NotificationControl: could not listen to $collection: $e');
+    }
   }
 
   void _handleRequestUpdate({

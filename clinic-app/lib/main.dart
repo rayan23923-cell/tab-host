@@ -303,6 +303,9 @@ void main() {
             update: (_, permissionProvider, xrayProvider) => xrayProvider!..updateCurrentUser(permissionProvider.currentUser),
           ),
           ChangeNotifierProxyProvider<PermissionProvider, NotificationControlProvider>(
+            // Not lazy: it listens for the server's notifications, which must work on every
+            // screen, not only after the notification settings were opened once.
+            lazy: false,
             create: (_) => NotificationControlProvider(),
             update: (_, permissions, notifier) => notifier!..initListeners(permissions),
           ),
