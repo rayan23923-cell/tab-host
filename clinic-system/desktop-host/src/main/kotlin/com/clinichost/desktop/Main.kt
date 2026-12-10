@@ -99,7 +99,7 @@ fun main() {
         // already gets (see SmsSender's doc comment). Wiring a real sender here would need a
         // USB/Bluetooth GSM modem driven over AT commands, which is a distinct feature nobody
         // has asked for on this platform.
-        handle = startServer(config, smsSender = NoOpSmsSender, printerTransports = desktopPrinterTransports())
+        handle = startServer(config, smsSender = NoOpSmsSender, printerTransports = desktopPrinterTransports(), pdfRasterizer = PdfBoxRasterizer())
     } catch (e: Exception) {
         logger.error("Failed to start server", e)
         if (!GraphicsEnvironment.isHeadless()) {

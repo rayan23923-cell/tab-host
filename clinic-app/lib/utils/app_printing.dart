@@ -9,7 +9,8 @@ import '../services/server_print_service.dart';
 
 /// Drop-in for [Printing.layoutPdf] that prints A4/A5 pages on the clinic server's document
 /// printer when this device prints through the server (the browser version, by default).
-/// Receipt-sized PDFs and any failure fall back to the normal print dialog, so nothing is lost.
+/// Receipt-sized PDFs go to the server's thermal printer. Any failure falls back to the normal
+/// print dialog, so nothing is lost.
 class AppPrinting {
   AppPrinting._();
 
@@ -24,13 +25,20 @@ class AppPrinting {
     final server = ServerPrintService.instance;
     await server.load();
     if (server.enabled) await server.refresh();
-    if (server.handlesDocuments) {
+    if (server.handlesDocuments || server.handlesReceipts) {
       Uint8List? bytes;
       try {
         bytes = await onLayout(format);
         final paper = paperOf(bytes);
-        if (paper != null) {
+        // Each page size goes to the printer made for it: A4/A5 to the document printer,
+        // receipts and labels to the thermal printer (the server draws them for it).
+        if (paper != null && server.handlesDocuments) {
           await server.printPdf(bytes, paper: paper, title: name);
+          lastServerError = null;
+          return true;
+        }
+        if (paper == null && server.handlesReceipts) {
+          await server.printReceiptPdf(bytes, title: name);
           lastServerError = null;
           return true;
         }

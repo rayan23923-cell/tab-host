@@ -208,7 +208,7 @@ class PrinterService {
   /// spacing between 24-dot bands, and many printers don't, which prints white gaps through
   /// the text. The width stays inside the printable area most 80 mm printers really have
   /// (512 dots; 384 on 58 mm), so nothing is cut off at the edge.
-  static Future<List<int>?> receiptImageBytes(Uint8List png, esc_pos.PaperSize paperSize) async {
+  static Future<List<int>?> receiptImageBytes(Uint8List png, esc_pos.PaperSize paperSize, {int feedLines = 2}) async {
     final profile = await esc_pos.CapabilityProfile.load();
     final generator = esc_pos.Generator(paperSize, profile);
     final img.Image? decoded = img.decodeImage(png);
@@ -229,24 +229,24 @@ class PrinterService {
       final strip = img.copyCrop(image, x: 0, y: y, width: image.width, height: h);
       bytes.addAll(generator.imageRaster(strip, align: esc_pos.PosAlign.center));
     }
-    bytes.addAll(generator.feed(2));
+    if (feedLines > 0) bytes.addAll(generator.feed(feedLines));
     bytes.addAll(generator.cut());
     return bytes;
   }
 
-  static Future<List<int>> textBytes(List<String> lines, esc_pos.PaperSize paperSize) async {
+  static Future<List<int>> textBytes(List<String> lines, esc_pos.PaperSize paperSize, {int feedLines = 2}) async {
     final profile = await esc_pos.CapabilityProfile.load();
     final generator = esc_pos.Generator(paperSize, profile);
     final bytes = <int>[...generator.reset()];
     for (final line in lines) {
       bytes.addAll(generator.text(line, styles: const esc_pos.PosStyles(align: esc_pos.PosAlign.left)));
     }
-    bytes.addAll(generator.feed(2));
+    if (feedLines > 0) bytes.addAll(generator.feed(feedLines));
     bytes.addAll(generator.cut());
     return bytes;
   }
 
-  static Future<List<int>> drugLabelBytes(String name, double price, String? barcodeData, esc_pos.PaperSize paperSize) async {
+  static Future<List<int>> drugLabelBytes(String name, double price, String? barcodeData, esc_pos.PaperSize paperSize, {int feedLines = 2}) async {
     final profile = await esc_pos.CapabilityProfile.load();
     final generator = esc_pos.Generator(paperSize, profile);
     final bytes = <int>[...generator.reset()];
@@ -258,7 +258,7 @@ class PrinterService {
       // Code128 is versatile
       bytes.addAll(generator.barcode(esc_pos.Barcode.code128([barcodeData.length > 12 ? barcodeData.substring(0, 12) : barcodeData]), width: 2, height: 50));
     }
-    bytes.addAll(generator.feed(2));
+    if (feedLines > 0) bytes.addAll(generator.feed(feedLines));
     bytes.addAll(generator.cut());
     return bytes;
   }
