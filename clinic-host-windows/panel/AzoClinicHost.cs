@@ -64,6 +64,25 @@ namespace AzoClinicHost
                 Console.WriteLine(result);
                 return ok ? 0 : 1;
             }
+            int upd = Array.IndexOf(args, "--update-now");
+            if (upd >= 0)
+            {
+                // Check, download, back up and install without the window (the installer starts
+                // the panel again in the tray). An optional feed URL may follow.
+                if (upd + 1 < args.Length && !args[upd + 1].StartsWith("--")) engine.Config.Set("UPDATE_FEED", args[upd + 1]);
+                var updater = new Updater(engine);
+                try
+                {
+                    var info = updater.Check();
+                    if (info == null) { Console.WriteLine("up to date: " + engine.Version); return 0; }
+                    string msg;
+                    // The server of a running panel stops through the installer's --stop.
+                    if (updater.Install(info, false, out msg)) { Console.WriteLine("installing " + info.Version); return 0; }
+                    Console.WriteLine(msg);
+                    return 1;
+                }
+                catch (Exception ex) { Console.WriteLine(ex.Message); return 1; }
+            }
             int shots = Array.IndexOf(args, "--screenshots");
             if (shots >= 0 && shots + 1 < args.Length)
             {
@@ -94,7 +113,11 @@ namespace AzoClinicHost
                 }
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new MainForm(engine, args.Contains("--autostart")));
+                // --updated=tray|show: started again by the installer after an update.
+                string updated = args.FirstOrDefault(a => a.StartsWith("--updated")) ?? "";
+                var main = new MainForm(engine, args.Contains("--autostart") || updated == "--updated=tray" || updated == "--updated");
+                main.ForceStart = updated.Length > 0;
+                Application.Run(main);
                 GC.KeepAlive(mutex);
             }
             return 0;
@@ -121,6 +144,10 @@ namespace AzoClinicHost
             new[] { "KEEP_BACKUPS", "14", "عدد النسخ الاحتياطية التلقائية التي تُحفظ." },
             new[] { "BACKUP_DIR", "", "مجلد النسخ الاحتياطية. فارغ = Documents\\AzoClinicBackups" },
             new[] { "JAVA_MEMORY_MB", "1024", "أقصى ذاكرة للخادم بالميغابايت." },
+            new[] { "AUTO_UPDATE", "1", "1 = تحديث السيرفر تلقائياً عند صدور نسخة جديدة." },
+            new[] { "UPDATE_HOUR", "3", "ساعة تثبيت التحديث التلقائي (0-23)، ليلاً حتى لا يتوقف العمل." },
+            new[] { "UPDATE_AT_ONCE", "0", "1 = تثبيت التحديث فور تنزيله بدل انتظار ساعة التحديث." },
+            new[] { "UPDATE_FEED", "", "رابط ملف التحديثات. فارغ = إصدارات GitHub." },
         };
 
         public Config(string file)
@@ -673,6 +700,13 @@ namespace AzoClinicHost
             foreach (var f in autos.Skip(keep)) { try { f.Delete(); } catch { } }
         }
 
+        // Keeps the newest `keep` backups made for `reason` (e.g. before-update).
+        public void PruneBackups(string reason, int keep)
+        {
+            var list = Backups().Where(f => f.Name.EndsWith("-" + reason + ".zip", StringComparison.OrdinalIgnoreCase)).ToList();
+            foreach (var f in list.Skip(keep)) { try { f.Delete(); } catch { } }
+        }
+
         public bool Restore(string zip, out string message)
         {
             bool wasRunning = wanted;
@@ -789,6 +823,356 @@ namespace AzoClinicHost
                 Log("أُلغي طلب صلاحية المسؤول: " + ex.Message);
                 return false;
             }
+        }
+    }
+
+    // ---- server updates -------------------------------------------------------------------
+    //
+    // The server for Windows has its own releases, apart from the app's: every build of the
+    // release branch publishes `server-v<version>` (version = app version + build number, e.g.
+    // 1.0.39.57) with its installer, and refreshes latest-server.json on the fixed release
+    // `server-latest`. The panel reads that feed, downloads the installer, checks its SHA-256,
+    // makes a backup and runs the installer silently over this folder; the installer stops the
+    // server, replaces jre\ and server\, and starts the panel again (installer.iss, /AZOUPDATE).
+
+    class UpdateInfo
+    {
+        public string Version = "", SetupName = "", SetupUrl = "", Sha256 = "", NotesAr = "", ReleaseDate = "", PageUrl = "";
+        public long Size;
+        public bool Mandatory;
+    }
+
+    class Updater
+    {
+        public const string DefaultFeed = "https://github.com/rayan23923-cell/tab-host/releases/download/server-latest/latest-server.json";
+        public const string ReleasesPage = "https://github.com/rayan23923-cell/tab-host/releases";
+
+        readonly Engine engine;
+        readonly object gate = new object();
+        public UpdateInfo Available;
+        public DateTime LastCheck = DateTime.MinValue;
+        public string Status = "", LastError = "", JustUpdated = "", FailedUpdate = "";
+        public int Progress = -1;
+        public volatile bool Busy;
+        public event Action Changed;
+        public event Action<UpdateInfo> Found;
+        // Set by the window: close it (the installer is about to replace this exe).
+        public Action ExitForUpdate;
+        Thread loop;
+        string announced = "";
+        volatile bool installing;
+
+        public Updater(Engine engine)
+        {
+            this.engine = engine;
+            // ServicePointManager defaults to TLS 1.0 on .NET 4.x; GitHub needs TLS 1.2.
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { }
+            // What happened to the update started by the panel before this one.
+            var pending = PendingFile;
+            try
+            {
+                if (File.Exists(pending))
+                {
+                    var wanted = File.ReadAllText(pending).Trim();
+                    File.Delete(pending);
+                    if (Ver(engine.Version) >= Ver(wanted)) { JustUpdated = engine.Version; engine.Log("تم تحديث السيرفر إلى النسخة " + engine.Version); }
+                    else { FailedUpdate = wanted; engine.Log("لم يكتمل تحديث السيرفر إلى " + wanted + " (السجل: " + SetupLog + ")"); }
+                }
+            }
+            catch { }
+        }
+
+        public string Feed { get { var f = engine.Config.Get("UPDATE_FEED").Trim(); return f.Length > 0 ? f : DefaultFeed; } }
+        string Dir { get { return Path.Combine(engine.DataDir, "updates"); } }
+        string PendingFile { get { return Path.Combine(Dir, "pending.txt"); } }
+        public string SetupLog { get { return Path.Combine(engine.LogDir, "update-setup.log"); } }
+        public bool AutoUpdate { get { return engine.Config.GetBool("AUTO_UPDATE"); } }
+
+        public static System.Version Ver(string v)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(v ?? "", @"\d+(\.\d+){0,3}");
+            System.Version r;
+            if (m.Success && System.Version.TryParse(m.Value.Contains(".") ? m.Value : m.Value + ".0", out r)) return r;
+            return new System.Version(0, 0);
+        }
+
+        void Set(string status, int progress)
+        {
+            Status = status;
+            Progress = progress;
+            var c = Changed;
+            if (c != null) try { c(); } catch { }
+        }
+
+        static WebRequest Request(string url, int timeoutMs)
+        {
+            var req = WebRequest.Create(url);
+            req.Timeout = timeoutMs;
+            var http = req as HttpWebRequest;
+            if (http != null)
+            {
+                http.UserAgent = "AzoClinicHost";
+                http.ReadWriteTimeout = timeoutMs;
+                http.AllowAutoRedirect = true;
+                http.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+            }
+            return req;
+        }
+
+        // Reads the feed. Available is the newer server, or null when this one is the newest.
+        public UpdateInfo Check()
+        {
+            lock (gate)
+            {
+                Busy = true;
+                try
+                {
+                    Set("جاري البحث عن تحديث...", -1);
+                    string json;
+                    using (var res = Request(Feed, 30000).GetResponse())
+                    using (var r = new StreamReader(res.GetResponseStream(), Encoding.UTF8))
+                        json = r.ReadToEnd();
+                    var info = new UpdateInfo
+                    {
+                        Version = Str(json, "version"), SetupName = Str(json, "setup"), SetupUrl = Str(json, "setupUrl"),
+                        Sha256 = Str(json, "sha256").ToLowerInvariant(), NotesAr = Str(json, "notesAr"),
+                        ReleaseDate = Str(json, "releaseDate"), PageUrl = Str(json, "page"),
+                        Mandatory = System.Text.RegularExpressions.Regex.IsMatch(json, "\"mandatory\"\\s*:\\s*true"),
+                    };
+                    long size; long.TryParse(Num(json, "sizeBytes"), out size); info.Size = size;
+                    if (info.Version.Length == 0 || info.SetupUrl.Length == 0 || info.SetupName.Length == 0 || info.Sha256.Length != 64
+                        || info.SetupName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                        throw new Exception("ملف التحديث غير صالح");
+                    LastCheck = DateTime.Now;
+                    LastError = "";
+                    Available = Ver(info.Version) > Ver(engine.Version) ? info : null;
+                    Set(Available == null ? "السيرفر على آخر نسخة." : "تحديث جديد متوفر: " + info.Version, -1);
+                    if (Available != null && announced != info.Version)
+                    {
+                        announced = info.Version;
+                        engine.Log("تحديث جديد للسيرفر متوفر: " + info.Version);
+                        var f = Found;
+                        if (f != null) try { f(info); } catch { }
+                    }
+                    return Available;
+                }
+                catch (Exception ex)
+                {
+                    LastCheck = DateTime.Now;
+                    LastError = ex.Message;
+                    Set("تعذّر البحث عن تحديث: " + ex.Message, -1);
+                    throw;
+                }
+                finally { Busy = false; }
+            }
+        }
+
+        string Downloaded(UpdateInfo info)
+        {
+            var path = Path.Combine(Dir, info.SetupName);
+            return File.Exists(path) && Sha256(path) == info.Sha256 ? path : null;
+        }
+
+        // Downloads the installer (once) and checks it against the feed's SHA-256.
+        public string Download(UpdateInfo info)
+        {
+            lock (gate)
+            {
+                Busy = true;
+                try
+                {
+                    var done = Downloaded(info);
+                    if (done != null) return done;
+                    Directory.CreateDirectory(Dir);
+                    foreach (var old in Directory.GetFiles(Dir, "*.exe*")) { try { File.Delete(old); } catch { } }
+                    var path = Path.Combine(Dir, info.SetupName);
+                    var part = path + ".part";
+                    engine.Log("تنزيل تحديث السيرفر " + info.Version);
+                    Set("جاري تنزيل التحديث...", 0);
+                    using (var res = Request(info.SetupUrl, 60000).GetResponse())
+                    using (var input = res.GetResponseStream())
+                    using (var output = new FileStream(part, FileMode.Create))
+                    {
+                        long total = res.ContentLength > 0 ? res.ContentLength : info.Size, got = 0;
+                        var buf = new byte[81920];
+                        int n, last = -1;
+                        while ((n = input.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            output.Write(buf, 0, n);
+                            got += n;
+                            int pct = total > 0 ? (int)Math.Min(100, got * 100 / total) : -1;
+                            if (pct != last) { last = pct; Set("جاري تنزيل التحديث... " + (pct >= 0 ? pct + "%" : (got / 1048576) + " MB"), pct); }
+                        }
+                    }
+                    if (Sha256(part) != info.Sha256)
+                    {
+                        File.Delete(part);
+                        throw new Exception("الملف الذي نُزّل تالف (لا يطابق البصمة). أعد المحاولة.");
+                    }
+                    if (File.Exists(path)) File.Delete(path);
+                    File.Move(part, path);
+                    Set("نُزّل التحديث " + info.Version + " وهو جاهز للتثبيت.", -1);
+                    return path;
+                }
+                catch (Exception ex)
+                {
+                    LastError = ex.Message;
+                    Set("تعذّر تنزيل التحديث: " + ex.Message, -1);
+                    throw;
+                }
+                finally { Busy = false; }
+            }
+        }
+
+        static bool CanWrite(string dir)
+        {
+            try
+            {
+                var f = Path.Combine(dir, ".write-test-" + Guid.NewGuid().ToString("N"));
+                File.WriteAllText(f, "x");
+                File.Delete(f);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        // Backup, then the installer over this folder. interactive = asked from the window (may
+        // ask for administrator rights and shows the window after); otherwise only an install that
+        // needs no prompt is done. True when the installer was started (this panel must then exit).
+        public bool Install(UpdateInfo info, bool interactive, out string message)
+        {
+            message = "";
+            if (installing) { message = "التحديث قيد التثبيت."; return false; }
+            installing = true;
+            try
+            {
+                var setup = Download(info);
+                bool admin = !CanWrite(engine.Root);
+                if (admin && !interactive)
+                {
+                    message = "مجلد البرنامج يحتاج صلاحية المسؤول للتحديث. افتح اللوحة واضغط «تحديث الآن».";
+                    Set(message, -1);
+                    return false;
+                }
+                // An independent copy of the clinic's data before anything changes.
+                if (File.Exists(engine.DatabaseFile))
+                {
+                    Set("نسخة احتياطية قبل التحديث...", -1);
+                    string backup;
+                    if (!engine.BackupNow("before-update", out backup))
+                    {
+                        message = "لم يُثبّت التحديث لأن النسخة الاحتياطية تعذّرت: " + backup;
+                        Set(message, -1);
+                        return false;
+                    }
+                    engine.PruneBackups("before-update", 3);
+                }
+                Directory.CreateDirectory(Dir);
+                File.WriteAllText(PendingFile, info.Version);
+                string args = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /CLOSEAPPLICATIONS"
+                    + " /DIR=\"" + engine.Root + "\" " + (admin ? "/ALLUSERS" : "/CURRENTUSER")
+                    + " /AZOUPDATE /AZOLAUNCH=" + (interactive ? "show" : "tray")
+                    + " /LOG=\"" + SetupLog + "\"";
+                engine.Log("تثبيت تحديث السيرفر " + info.Version + " (يتوقف الخادم دقيقة ثم يعود)");
+                Set("جاري تثبيت التحديث... يتوقف الخادم دقيقة ثم يعود.", -1);
+                var psi = new ProcessStartInfo(setup, args) { UseShellExecute = true, WorkingDirectory = Dir };
+                if (admin) psi.Verb = "runas";
+                // Stopped cleanly here (the database is checkpointed); the installer's own stop
+                // then finds nothing left to do.
+                bool wasRunning = engine.CurrentState == State.Running || engine.CurrentState == State.Starting;
+                engine.Stop();
+                try { Process.Start(psi); }
+                catch (Exception ex)
+                {
+                    try { File.Delete(PendingFile); } catch { }
+                    message = "أُلغي التحديث: " + ex.Message;
+                    Set(message, -1);
+                    if (wasRunning) new Thread(engine.Start) { IsBackground = true }.Start();
+                    return false;
+                }
+                var exit = ExitForUpdate;
+                if (exit != null) exit();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                message = ex.Message;
+                return false;
+            }
+            finally { installing = false; }
+        }
+
+        // Checks every 6 hours. With automatic updates on, the installer is downloaded as soon as it
+        // appears and installed at the chosen hour (night by default, so the clinic is not
+        // interrupted), or straight away when "install at once" is on or the update is mandatory.
+        public void StartAuto()
+        {
+            if (loop != null) return;
+            loop = new Thread(() =>
+            {
+                Thread.Sleep(90000);
+                while (true)
+                {
+                    try
+                    {
+                        if ((DateTime.Now - LastCheck).TotalHours >= 6) { try { Check(); } catch { } }
+                        var info = Available;
+                        if (info != null && AutoUpdate)
+                        {
+                            Download(info);
+                            var cfg = engine.Config;
+                            bool now = cfg.GetBool("UPDATE_AT_ONCE") || info.Mandatory || DateTime.Now.Hour == cfg.GetInt("UPDATE_HOUR", 3);
+                            if (now && engine.CurrentState != State.Starting && engine.CurrentState != State.Stopping)
+                            {
+                                string msg;
+                                if (Install(info, false, out msg)) return;
+                            }
+                        }
+                    }
+                    catch { }
+                    Thread.Sleep(5 * 60000);
+                }
+            }) { IsBackground = true, Name = "auto-update" };
+            loop.Start();
+        }
+
+        static string Sha256(string file)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            using (var fs = File.OpenRead(file))
+                return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+        }
+
+        // The feed is flat JSON; enough of a reader for its string and number fields.
+        static string Str(string json, string key)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(json, "\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+            if (!m.Success) return "";
+            var s = m.Groups[1].Value;
+            var sb = new StringBuilder();
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c != '\\' || i + 1 >= s.Length) { sb.Append(c); continue; }
+                char e = s[++i];
+                switch (e)
+                {
+                    case 'n': sb.Append('\n'); break;
+                    case 'r': break;
+                    case 't': sb.Append('\t'); break;
+                    case 'u':
+                        if (i + 4 < s.Length) { sb.Append((char)Convert.ToInt32(s.Substring(i + 1, 4), 16)); i += 4; }
+                        break;
+                    default: sb.Append(e); break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        static string Num(string json, string key)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(json, "\"" + key + "\"\\s*:\\s*([0-9]+)");
+            return m.Success ? m.Groups[1].Value : "";
         }
     }
 
@@ -1126,6 +1510,13 @@ namespace AzoClinicHost
         ListBox backupList;
         Label backupDirLabel, lastBackupLabel;
         Button backupBtn, restoreBtn;
+        // updates
+        readonly Updater updater;
+        Label updVersion, updPill, updStatus, updNotes;
+        ProgressBar updBar;
+        Button updCheck, updInstall;
+        int balloonPage = -1;
+        public bool ForceStart;
         // settings
         readonly Dictionary<string, Control> fields = new Dictionary<string, Control>();
         CheckBox startWithWindows;
@@ -1145,7 +1536,30 @@ namespace AzoClinicHost
             }
             WindowsStartup.Refresh();
 
+            updater = new Updater(engine);
             BuildUi();
+            updater.Changed += () =>
+            {
+                if (!IsHandleCreated) return;
+                try { BeginInvoke(new Action(RefreshUpdate)); } catch { }
+            };
+            updater.Found += info =>
+            {
+                if (!IsHandleCreated) return;
+                try
+                {
+                    BeginInvoke(new Action(() => Balloon("تحديث جديد للسيرفر: " + info.Version,
+                        updater.AutoUpdate && !info.Mandatory && !engine.Config.GetBool("UPDATE_AT_ONCE")
+                            ? "سيُثبّت تلقائياً الساعة " + engine.Config.GetInt("UPDATE_HOUR", 3) + ":00. أو اضغط هنا لتحديثه الآن."
+                            : "اضغط هنا لفتح صفحة التحديثات.", ToolTipIcon.Info, UpdatesPage)));
+                }
+                catch { }
+            };
+            updater.ExitForUpdate = () =>
+            {
+                // The installer replaces this exe and starts the new panel when it is done.
+                try { BeginInvoke(new Action(() => { exiting = true; tray.Visible = false; Application.Exit(); })); } catch { }
+            };
             engine.Logged += line =>
             {
                 if (!IsHandleCreated) return;
@@ -1188,9 +1602,15 @@ namespace AzoClinicHost
                 BeginInvoke(new Action(TakeScreenshots));
                 return;
             }
-            if (autostart || engine.Config.GetBool("AUTO_START_SERVER")) RunAsync(engine.Start);
+            if (autostart || ForceStart || engine.Config.GetBool("AUTO_START_SERVER")) RunAsync(engine.Start);
             engine.StartAutoBackup();
             CheckFirewallAsync();
+            RefreshUpdate();
+            updater.StartAuto();
+            if (updater.JustUpdated.Length > 0)
+                Balloon("تم تحديث السيرفر", "النسخة " + updater.JustUpdated + " تعمل الآن. بيانات العيادة كما هي.", ToolTipIcon.Info, UpdatesPage);
+            else if (updater.FailedUpdate.Length > 0)
+                Balloon("لم يكتمل تحديث السيرفر", "ما زالت النسخة " + engine.Version + " تعمل. أعد المحاولة من صفحة التحديثات.", ToolTipIcon.Warning, UpdatesPage);
         }
 
         protected override void SetVisibleCore(bool value)
@@ -1256,11 +1676,13 @@ namespace AzoClinicHost
                 new[] { "\uE774", "الشبكة والأجهزة" },
                 new[] { "\uE8F1", "النسخ الاحتياطي" },
                 new[] { "\uE713", "الإعدادات" },
+                new[] { "\uE895", "التحديثات" },
             };
             pages.Add(BuildHome());
             pages.Add(BuildNetwork());
             pages.Add(BuildBackups());
             pages.Add(BuildSettings());
+            pages.Add(BuildUpdates());
             for (int i = specs.Length - 1; i >= 0; i--)
             {
                 var item = new NavItem(specs[i][0], specs[i][1]);
@@ -1284,11 +1706,18 @@ namespace AzoClinicHost
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("تشغيل الخادم", null, (s, e) => RunAsync(engine.Start));
             menu.Items.Add("إيقاف الخادم", null, (s, e) => RunAsync(engine.Stop));
+            menu.Items.Add("تحديث السيرفر...", null, (s, e) => { ShowPanel(); ShowPage(UpdatesPage); CheckUpdateAsync(); });
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("خروج (يوقف الخادم)", null, (s, e) => ExitApp());
             tray = new NotifyIcon { Text = "Azo Clinic Host", ContextMenuStrip = menu, Visible = ScreenshotDir == null };
             try { tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { tray.Icon = SystemIcons.Application; }
             tray.DoubleClick += (s, e) => ShowPanel();
+            tray.BalloonTipClicked += (s, e) =>
+            {
+                if (balloonPage < 0) return;
+                ShowPanel();
+                ShowPage(balloonPage);
+            };
 
             FormClosing += (s, e) =>
             {
@@ -1296,7 +1725,7 @@ namespace AzoClinicHost
                 // Closing the window keeps the server running in the tray.
                 e.Cancel = true;
                 Hide();
-                tray.ShowBalloonTip(4000, "Azo Clinic Host", "الخادم يعمل في الخلفية. افتح اللوحة من أيقونة الساعة.", ToolTipIcon.Info);
+                Balloon("Azo Clinic Host", "الخادم يعمل في الخلفية. افتح اللوحة من أيقونة الساعة.", ToolTipIcon.Info, -1);
             };
             FormClosed += (s, e) =>
             {
@@ -1547,6 +1976,107 @@ namespace AzoClinicHost
             return page;
         }
 
+        const int UpdatesPage = 4;
+
+        Page BuildUpdates()
+        {
+            var page = new Page("التحديثات", "للسيرفر إصدارات مستقلة عن التطبيق. قبل كل تحديث تُحفظ نسخة احتياطية من بيانات العيادة، ثم يتوقف الخادم نحو دقيقة ويعود بالنسخة الجديدة. البيانات والإعدادات لا تتغير.");
+            var cfg = engine.Config;
+
+            var current = page.Add(new Card()).Title("نسخة السيرفر", null);
+            updVersion = Ui.Label(engine.Version, 10.5f, Ui.Ink, true);
+            updVersion.RightToLeft = RightToLeft.No;
+            current.Add(Ui.Row(Ui.Label("النسخة الحالية:", 10f, Ui.Muted, false), updVersion));
+            updPill = Ui.NewPill();
+            current.Add(Ui.Row(updPill));
+            updStatus = Ui.Wrap("", 9.5f, Ui.Muted);
+            current.Add(updStatus);
+            updBar = new ProgressBar { Minimum = 0, Maximum = 100, Height = Ui.S(10), Width = Ui.S(360), Visible = false, Margin = Ui.P(0, 4, 0, 4) };
+            current.Add(updBar);
+            updNotes = Ui.Wrap("", 9.5f, Ui.Ink);
+            current.Add(updNotes);
+            updCheck = Ui.Button("البحث عن تحديث", Ui.Kind.Secondary);
+            updCheck.Click += (s, e) => CheckUpdateAsync();
+            updInstall = Ui.Button("تحديث الآن", Ui.Kind.Primary);
+            updInstall.Click += (s, e) => InstallUpdate();
+            var all = Ui.Button("كل الإصدارات", Ui.Kind.Secondary);
+            all.Click += (s, e) => OpenUrl(Updater.ReleasesPage);
+            current.Add(Ui.Row(updInstall, updCheck, all));
+
+            var auto = page.Add(new Card()).Title("التحديث التلقائي", "يبحث السيرفر عن نسخة جديدة كل 6 ساعات، ويُنزّلها فور صدورها، ثم يثبّتها في الساعة المختارة حتى لا يتوقف العمل أثناء الدوام.");
+            var autoBox = new CheckBox { Text = "تحديث السيرفر تلقائياً", Checked = cfg.GetBool("AUTO_UPDATE"), AutoSize = true };
+            var hour = Number(0, 23, cfg.GetInt("UPDATE_HOUR", 3));
+            var atOnce = new CheckBox { Text = "تثبيت التحديث فور تنزيله (يتوقف الخادم دقيقة ولو أثناء الدوام)", Checked = cfg.GetBool("UPDATE_AT_ONCE"), AutoSize = true };
+            AddField(auto, "AUTO_UPDATE", null, autoBox, null);
+            AddField(auto, "UPDATE_HOUR", "ساعة التثبيت (0 - 23)", hour, "3 = الثالثة فجراً. يجب أن يبقى الحاسوب يعمل في هذه الساعة.");
+            AddField(auto, "UPDATE_AT_ONCE", null, atOnce, null);
+            var save = Ui.Button("حفظ", Ui.Kind.Primary);
+            save.Click += (s, e) =>
+            {
+                cfg.Set("AUTO_UPDATE", autoBox.Checked ? "1" : "0");
+                cfg.Set("UPDATE_HOUR", ((int)hour.Value).ToString());
+                cfg.Set("UPDATE_AT_ONCE", atOnce.Checked ? "1" : "0");
+                try { cfg.Save(); Notify("حُفظت إعدادات التحديث.", false); }
+                catch (Exception ex) { Notify("تعذّر الحفظ: " + ex.Message, true); }
+            };
+            auto.Add(Ui.Row(save));
+            return page;
+        }
+
+        void CheckUpdateAsync()
+        {
+            if (updater.Busy) return;
+            Ui.Enable(updCheck, false);
+            RunAsync(() =>
+            {
+                try { updater.Check(); } catch { }
+                try { BeginInvoke(new Action(RefreshUpdate)); } catch { }
+            });
+        }
+
+        void InstallUpdate()
+        {
+            var info = updater.Available;
+            if (info == null) return;
+            var answer = MessageBox.Show(this, "سيُحدَّث السيرفر إلى النسخة " + info.Version + ".\n\nتُحفظ نسخة احتياطية من بيانات العيادة أولاً، ثم يتوقف الخادم نحو دقيقة ويعود تلقائياً. متابعة؟",
+                "تحديث السيرفر", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1, MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+            if (answer != DialogResult.Yes) return;
+            Ui.Enable(updInstall, false);
+            Ui.Enable(updCheck, false);
+            RunAsync(() =>
+            {
+                string msg;
+                if (updater.Install(info, true, out msg)) return;
+                try { BeginInvoke(new Action(() => { RefreshUpdate(); Notify("لم يُثبّت التحديث:\n" + msg, true); })); } catch { }
+            });
+        }
+
+        void RefreshUpdate()
+        {
+            if (updPill == null) return;
+            var info = updater.Available;
+            if (info != null) Ui.Pill(updPill, "تحديث متوفر: " + info.Version, Ui.Amber, Ui.AmberSoft);
+            else if (updater.LastError.Length > 0) Ui.Pill(updPill, "تعذّر البحث عن تحديث", Ui.Red, Ui.RedSoft);
+            else if (updater.LastCheck == DateTime.MinValue) Ui.Pill(updPill, "لم يُبحث بعد", Ui.Muted, Ui.GraySoft);
+            else Ui.Pill(updPill, "على آخر نسخة", Ui.Green, Ui.GreenSoft);
+            string status = updater.Status;
+            if (updater.LastCheck != DateTime.MinValue) status += (status.Length > 0 ? "\n" : "") + "آخر بحث: " + updater.LastCheck.ToString("yyyy-MM-dd HH:mm");
+            if (status.Length == 0) status = "يبحث السيرفر عن تحديث بعد دقيقة ونصف من التشغيل ثم كل 6 ساعات.";
+            updStatus.Text = status;
+            updBar.Visible = updater.Busy && updater.Progress >= 0;
+            if (updBar.Visible) updBar.Value = Math.Max(0, Math.Min(100, updater.Progress));
+            updNotes.Text = info != null && info.NotesAr.Length > 0 ? "الجديد:\n" + info.NotesAr : "";
+            updNotes.Visible = updNotes.Text.Length > 0;
+            Ui.Enable(updCheck, !updater.Busy);
+            Ui.Enable(updInstall, info != null && !updater.Busy);
+        }
+
+        void Balloon(string title, string text, ToolTipIcon icon, int page)
+        {
+            balloonPage = page;
+            try { tray.ShowBalloonTip(6000, title, text, icon); } catch { }
+        }
+
         static NumericUpDown Number(int min, int max, int value)
         {
             return new NumericUpDown { Minimum = min, Maximum = max, Value = Math.Max(min, Math.Min(max, value)), Width = Ui.S(120), RightToLeft = RightToLeft.No };
@@ -1719,6 +2249,7 @@ namespace AzoClinicHost
             try
             {
                 Clipboard.SetText(text);
+                balloonPage = -1;
                 tray.ShowBalloonTip(2000, "Azo Clinic Host", "نُسخ: " + text, ToolTipIcon.Info);
             }
             catch { }
