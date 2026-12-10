@@ -15,6 +15,7 @@ import com.clinicsystem.api.routes.printRoutes
 import com.clinicsystem.api.printing.PrintCenter
 import com.clinicsystem.api.printing.PrintService
 import com.clinicsystem.core.printing.PrinterTransport
+import com.clinicsystem.core.printing.PdfRasterizer
 import com.clinicsystem.api.routes.apiV1Routes
 import com.clinicsystem.api.routes.messagingRoutes
 import com.clinicsystem.api.routes.realtimeRoutes
@@ -214,6 +215,7 @@ fun startServer(
     config: AppConfig,
     smsSender: SmsSender = NoOpSmsSender,
     printerTransports: List<PrinterTransport> = emptyList(),
+    pdfRasterizer: PdfRasterizer? = null,
 ): ServerHandle {
     logger.info("Starting {} on {}:{}", config.serverName, config.serverHost, config.serverPort)
     validateProductionSafety(config)
@@ -234,7 +236,7 @@ fun startServer(
     runBlocking { AdminBootstrap.ensureAdminExists(clinics, clinicUsers, config.adminBootstrapEmail, config.adminBootstrapPassword) }
 
     val dataDir = java.io.File(config.databasePath).absoluteFile.parentFile ?: java.io.File(".")
-    val printService = PrintService(dataDir, printerTransports)
+    val printService = PrintService(dataDir, printerTransports, pdfRasterizer)
     PrintCenter.service = printService
 
     val engine = embeddedServer(CIO, host = config.serverHost, port = config.serverPort) {

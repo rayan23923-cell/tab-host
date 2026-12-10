@@ -16,6 +16,8 @@ class ServerPrinterInfo {
   /// `receipt` (thermal paper) or `document` (A4/A5).
   final String role;
   final int paperWidth;
+  /// Blank lines after a receipt before the cut.
+  final int feedLines;
 
   const ServerPrinterInfo({
     required this.id,
@@ -24,7 +26,18 @@ class ServerPrinterInfo {
     required this.address,
     required this.role,
     required this.paperWidth,
+    this.feedLines = 3,
   });
+
+  ServerPrinterInfo copyWith({int? paperWidth, int? feedLines, String? name}) => ServerPrinterInfo(
+        id: id,
+        name: name ?? this.name,
+        kind: kind,
+        address: address,
+        role: role,
+        paperWidth: paperWidth ?? this.paperWidth,
+        feedLines: feedLines ?? this.feedLines,
+      );
 
   bool get isReceipt => role == ServerPrintService.roleReceipt;
 
@@ -37,6 +50,7 @@ class ServerPrinterInfo {
         address: '${j['address'] ?? ''}',
         role: '${j['role'] ?? ServerPrintService.roleReceipt}',
         paperWidth: (j['paperWidth'] as num?)?.toInt() ?? 80,
+        feedLines: (j['feedLines'] as num?)?.toInt() ?? 3,
       );
 
   Map<String, dynamic> toJson() => {
@@ -46,6 +60,7 @@ class ServerPrinterInfo {
         'address': address,
         'role': role,
         'paperWidth': paperWidth,
+        'feedLines': feedLines,
       };
 }
 
@@ -183,7 +198,7 @@ class ServerPrintService extends ChangeNotifier {
 
   Future<void> printReceiptPng(Uint8List png, {String title = ''}) async {
     final printer = receiptPrinter;
-    final bytes = await PrinterService.receiptImageBytes(png, printer?.paperSize ?? esc_pos.PaperSize.mm80);
+    final bytes = await PrinterService.receiptImageBytes(png, printer?.paperSize ?? esc_pos.PaperSize.mm80, feedLines: printer?.feedLines ?? 3);
     if (bytes == null) throw StateError('Could not read the receipt image');
     await sendEscPos(bytes, title: title);
   }
@@ -207,6 +222,18 @@ class ServerPrintService extends ChangeNotifier {
       printerId: documentPrinter?.id,
       paper: paper,
       copies: copies,
+      title: title,
+    );
+  }
+
+  /// Sends a receipt-sized PDF (pharmacy/cost receipts, labels) to the thermal printer; the
+  /// server draws it at the printer's width.
+  Future<void> printReceiptPdf(Uint8List pdf, {String title = ''}) async {
+    await _api.submitServerPrintJob(
+      role: roleReceipt,
+      format: 'pdf',
+      bytes: pdf,
+      printerId: receiptPrinter?.id,
       title: title,
     );
   }

@@ -131,3 +131,18 @@ class SerialPrinterTransport : PrinterTransport {
         return candidates.map { DiscoveredPrinter(kind, it.absolutePath, it.name, if (it.name.startsWith("lp")) "طابعة USB" else "منفذ تسلسلي") }
     }
 }
+
+/** Draws receipt-sized PDFs for receipt printers (PDFBox). */
+class PdfBoxRasterizer : com.clinicsystem.core.printing.PdfRasterizer {
+    override fun render(pdf: ByteArray, widthPx: Int): List<com.clinicsystem.core.printing.MonoImage> =
+        Loader.loadPDF(pdf).use { doc ->
+            val renderer = org.apache.pdfbox.rendering.PDFRenderer(doc)
+            (0 until doc.numberOfPages).map { i ->
+                val box = doc.getPage(i).mediaBox
+                val scale = widthPx / box.width
+                val img = renderer.renderImage(i, scale, org.apache.pdfbox.rendering.ImageType.GRAY)
+                val raster = img.raster
+                com.clinicsystem.core.printing.MonoImage.fromGrey(img.width, img.height, { x, y -> raster.getSample(x, y, 0) })
+            }
+        }
+}
