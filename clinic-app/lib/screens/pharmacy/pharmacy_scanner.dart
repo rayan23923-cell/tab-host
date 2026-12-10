@@ -1,16 +1,20 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../services/pharmacy_scan_parser.dart';
+import '../../widgets/scanner_support.dart';
 import 'ph_strings.dart';
 
-/// Camera scanning is available on phones and tablets; on Windows a USB barcode reader types
-/// into the text field instead.
-bool get phCameraAvailable => !kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS);
+/// Camera scanning is available on phones, tablets and in the browser version; on the Windows
+/// app a USB barcode reader types into the text field instead.
+bool get phCameraAvailable => cameraScanAvailable;
+
+/// Whether a screen may open the camera by itself (price check "scan on open"). In a PC browser
+/// the cashier usually has a USB reader, so the camera opens only when asked.
+bool phAutoOpenCamera(BuildContext context) =>
+    phCameraAvailable && !(kIsWeb && MediaQuery.sizeOf(context).width >= 900);
 
 /// Opens the scanner and returns the first code read, or null if closed.
 Future<PharmacyScan?> scanOnce(BuildContext context) {
@@ -93,7 +97,7 @@ class _PharmacyScannerPageState extends State<PharmacyScannerPage> {
         foregroundColor: Colors.white,
         title: Text(widget.title ?? ph(context, 'scan_box')),
         actions: [
-          if (phCameraAvailable)
+          if (phCameraAvailable && !kIsWeb)
             IconButton(icon: const Icon(Icons.flash_on), onPressed: () => _controller.toggleTorch()),
           if (phCameraAvailable)
             IconButton(icon: const Icon(Icons.cameraswitch), onPressed: () => _controller.switchCamera()),
@@ -108,6 +112,13 @@ class _PharmacyScannerPageState extends State<PharmacyScannerPage> {
                     children: [
                       MobileScanner(
                         controller: _controller,
+                        errorBuilder: (context, error) => ScannerErrorView(
+                          error: error,
+                          onRetry: () async {
+                            await _controller.stop();
+                            await _controller.start();
+                          },
+                        ),
                         onDetect: (capture) {
                           for (final b in capture.barcodes) {
                             final v = b.rawValue;
@@ -118,15 +129,23 @@ class _PharmacyScannerPageState extends State<PharmacyScannerPage> {
                           }
                         },
                       ),
-                      Center(
-                        child: Container(
-                          width: 260,
-                          height: 180,
-                          decoration: BoxDecoration(
-                            border: Border.all(color: Colors.greenAccent, width: 3),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
+                      // The aiming frame, hidden when the camera failed so it doesn't cover the reason.
+                      ValueListenableBuilder<MobileScannerState>(
+                        valueListenable: _controller,
+                        builder: (context, state, _) => state.error != null
+                            ? const SizedBox.shrink()
+                            : Center(
+                                child: IgnorePointer(
+                                  child: Container(
+                                    width: 260,
+                                    height: 180,
+                                    decoration: BoxDecoration(
+                                      border: Border.all(color: Colors.greenAccent, width: 3),
+                                      borderRadius: BorderRadius.circular(16),
+                                    ),
+                                  ),
+                                ),
+                              ),
                       ),
                       if (_flash != null)
                         Positioned(
@@ -155,7 +174,8 @@ class _PharmacyScannerPageState extends State<PharmacyScannerPage> {
               top: false,
               child: TextField(
                 controller: _manual,
-                autofocus: !phCameraAvailable,
+                // A PC browser usually has a USB reader that types here; a phone uses the camera.
+                autofocus: !phCameraAvailable || (kIsWeb && MediaQuery.sizeOf(context).width >= 900),
                 decoration: InputDecoration(
                   labelText: ph(context, 'barcode'),
                   prefixIcon: const Icon(Icons.keyboard),
