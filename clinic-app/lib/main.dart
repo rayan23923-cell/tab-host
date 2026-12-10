@@ -24,6 +24,7 @@ import 'screens/prescription_history_screen.dart';
 import 'screens/queue_screen.dart';
 import 'providers/drug_catalog_provider.dart';
 import 'providers/prescription_provider.dart';
+import 'providers/ready_prescription_provider.dart';
 import 'providers/prescription_history_provider.dart';
 import 'providers/patient_provider.dart';
 import 'screens/add_patient_screen.dart';
@@ -224,6 +225,7 @@ void main() {
               ..updateCurrentUser(permissionProvider.currentUser),
           ),
           ChangeNotifierProvider(create: (_) => PrescriptionProvider()),
+          ChangeNotifierProvider(create: (_) => ReadyPrescriptionProvider()),
           ChangeNotifierProxyProvider2<LogProvider, PermissionProvider, PrescriptionHistoryProvider>(
             create: (_) => PrescriptionHistoryProvider(),
             update: (_, logProvider, permissionProvider, historyProvider) => historyProvider!
