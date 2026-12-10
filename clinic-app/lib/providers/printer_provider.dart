@@ -3,6 +3,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart' as esc_pos;
 import 'package:flutter_thermal_printer/utils/printer.dart' show Printer;
 import '../services/printer_service.dart';
+import '../services/server_print_service.dart';
+import '../services/clinic_system_api_service.dart' show ClinicSystemApiException;
 import 'package:permission_handler/permission_handler.dart';
 import 'dart:io' hide Platform;
 import '../platform/platform.dart';
@@ -34,10 +36,16 @@ class PrinterProvider with ChangeNotifier {
   List<Printer> get devices => _devices;
   bool get isLoading => _isLoading;
   Printer? get connectedDevice => _connectedDevice;
-  PaperSize get paperSize => _paperSize;
-  String get connectionStatus => _connectionStatus;
+  /// Receipts are sent to the clinic server's printer instead of one connected to this device
+  /// (always the case in the browser once the server has a receipt printer).
+  bool get viaServer => ServerPrintService.instance.handlesReceipts;
+  PaperSize get paperSize => viaServer ? ServerPrintService.instance.receiptPrinter!.paperSize : _paperSize;
+  String get connectionStatus => viaServer ? 'Server: ${ServerPrintService.instance.receiptPrinter!.name}' : _connectionStatus;
   bool get isBluetoothOff => _isBluetoothOff;
-  bool get isConnected => _service.isConnected;
+  bool get isConnected => viaServer || _service.isConnected;
+
+  /// Why the last print through the server failed (the server's own words), for the caller to show.
+  String? lastServerError;
   PrinterType _connectionType = PrinterType.bluetooth;
   PrinterType get connectionType => _connectionType;
   PrintSpeed get printSpeed => _printSpeed;
@@ -48,6 +56,11 @@ class PrinterProvider with ChangeNotifier {
 
   PrinterProvider() {
     _loadSettings();
+    final server = ServerPrintService.instance;
+    server.addListener(notifyListeners);
+    server.load().then((_) {
+      if (server.enabled) server.refresh();
+    });
   }
 
   Future<void> _loadSettings() async {
@@ -253,16 +266,36 @@ class PrinterProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> printReceiptImage(Uint8List bytes) async {
+  /// Prints [bytes] (a PNG). Returns false when no printer is connected or sending failed, so
+  /// callers can tell the user instead of claiming the page went out.
+  Future<bool> printReceiptImage(Uint8List bytes) async {
+    if (viaServer) {
+      return _viaServer(() => ServerPrintService.instance.printReceiptPng(bytes, title: 'Receipt'));
+    }
     if (!_service.isConnected) {
       _connectionStatus = 'Not connected';
       notifyListeners();
-      return;
+      return false;
     }
-    await _service.printReceiptImage(bytes, _paperSize, _printSpeed, _isSinglePacket);
+    return _service.printReceiptImage(bytes, _paperSize, _printSpeed, _isSinglePacket);
+  }
+
+  /// Connects to the saved printer if it isn't connected yet. Returns whether one is connected.
+  Future<bool> ensureConnected() async {
+    final server = ServerPrintService.instance;
+    await server.load();
+    if (server.enabled) await server.refresh();
+    if (isConnected) return true;
+    if (_lastPrinterAddress == null && _lastPrinterName == null) return false;
+    await autoConnect();
+    return isConnected;
   }
 
   Future<void> printText(List<String> lines) async {
+    if (viaServer) {
+      await _viaServer(() async => ServerPrintService.instance.sendEscPos(await PrinterService.textBytes(lines, paperSize, feedLines: ServerPrintService.instance.receiptPrinter?.feedLines ?? 2), title: 'Text'));
+      return;
+    }
     if (!isConnected) {
       _connectionStatus = 'Not connected';
       notifyListeners();
@@ -272,11 +305,27 @@ class PrinterProvider with ChangeNotifier {
   }
 
   Future<void> printDrugLabel(String name, double price, String? barcodeData) async {
+    if (viaServer) {
+      await _viaServer(() async => ServerPrintService.instance.sendEscPos(await PrinterService.drugLabelBytes(name, price, barcodeData, paperSize, feedLines: ServerPrintService.instance.receiptPrinter?.feedLines ?? 2), title: 'Label'));
+      return;
+    }
     if (!isConnected) {
       _connectionStatus = 'Not connected';
       notifyListeners();
       return;
     }
     await _service.printDrugLabel(name, price, barcodeData, _paperSize);
+  }
+
+  Future<bool> _viaServer(Future<void> Function() send) async {
+    try {
+      await send();
+      lastServerError = null;
+      return true;
+    } catch (e) {
+      lastServerError = e is ClinicSystemApiException ? e.message : '$e';
+      debugPrint('Printing through the server failed: $e');
+      return false;
+    }
   }
 }

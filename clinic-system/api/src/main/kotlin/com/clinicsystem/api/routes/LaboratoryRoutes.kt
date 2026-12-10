@@ -1,5 +1,7 @@
 package com.clinicsystem.api.routes
 
+import com.clinicsystem.api.realtime.notifyNewRequest
+import com.clinicsystem.api.realtime.notifyResultReady
 import com.clinicsystem.api.dto.CreateLabRequestRequest
 import com.clinicsystem.api.dto.LabGroupRequest
 import com.clinicsystem.api.dto.LabGroupResponse
@@ -181,6 +183,7 @@ fun Route.laboratoryRoutes(
                 discount = request.discount,
                 id = request.id,
             )
+            notifyNewRequest(clinicId, "lab_request", "طلب تحليل جديد", created.patientName, caller.id)
             call.respond(HttpStatusCode.Created, created.toResponse())
         }
         put("/{id}") {
@@ -203,6 +206,7 @@ fun Route.laboratoryRoutes(
                     totalPrice = request.totalPrice ?: it.totalPrice,
                 )
             }
+            notifyResultReady(clinicId, "نتيجة التحليل جاهزة", updated.patientName, existing.status, updated.status, updated.requestedByDoctorId, caller.id)
             call.respond(updated.toResponse())
         }
         delete("/{id}") {

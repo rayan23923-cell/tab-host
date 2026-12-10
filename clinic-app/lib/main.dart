@@ -73,6 +73,10 @@ import 'screens/reports_screen.dart';
 import 'screens/main_shell.dart';
 import 'providers/pharmacy_provider.dart';
 import 'providers/update_provider.dart';
+import 'providers/menu_prefs_provider.dart';
+import 'services/connection_monitor.dart';
+import 'widgets/connection_banner.dart';
+import 'widgets/in_app_notice_host.dart';
 import 'providers/update_admin_provider.dart';
 import 'screens/laboratory_screen.dart';
 import 'screens/update_upload_screen.dart';
@@ -80,7 +84,6 @@ import 'providers/laboratory_provider.dart';
 import 'providers/xray_provider.dart';
 import 'providers/notification_control_provider.dart';
 import 'screens/tv_setup_screen.dart';
-import 'providers/gudea_provider.dart';
 import 'providers/cosmetic_provider.dart';
 import 'screens/cosmetic_screen.dart';
 import 'screens/medical_assessment_screen.dart';
@@ -132,6 +135,8 @@ void main() {
     try {
       debugPrint('AZO: Loading clinic-system API config...');
       await ApiConfig.load();
+      // Watches the clinic server, reconnects on its own and follows it to a new address.
+      ConnectionMonitor.instance.start();
       debugPrint('AZO: clinic-system API base URL: ${ApiConfig.baseUrl}');
     } catch (e) {
       debugPrint('clinic-system API config load suppressed: $e');
@@ -298,15 +303,21 @@ void main() {
             update: (_, permissionProvider, xrayProvider) => xrayProvider!..updateCurrentUser(permissionProvider.currentUser),
           ),
           ChangeNotifierProxyProvider<PermissionProvider, NotificationControlProvider>(
+            // Not lazy: it listens for the server's notifications, which must work on every
+            // screen, not only after the notification settings were opened once.
+            lazy: false,
             create: (_) => NotificationControlProvider(),
             update: (_, permissions, notifier) => notifier!..initListeners(permissions),
           ),
-          ChangeNotifierProvider(create: (_) => GudeaProvider()),
           ChangeNotifierProxyProvider<PermissionProvider, CosmeticProvider>(
             create: (_) => CosmeticProvider(),
             update: (_, permissionProvider, cosmeticProvider) => cosmeticProvider!..updateCurrentUser(permissionProvider.currentUser),
           ),
           ChangeNotifierProvider(create: (_) => ClinicManagementProvider()),
+          ChangeNotifierProxyProvider<PermissionProvider, MenuPrefsProvider>(
+            create: (_) => MenuPrefsProvider(),
+            update: (_, permissions, menu) => menu!..loadFor(permissions.currentUser),
+          ),
           ChangeNotifierProvider(create: (_) => UpdateProvider()),
           ChangeNotifierProvider(create: (_) => UpdateAdminProvider()),
         ],
@@ -470,9 +481,16 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
 
     return MaterialApp(
       navigatorKey: navigatorKey, // Crucial for global navigation
+      // Every screen gets the "no server connection" strip on top.
+      builder: (context, child) => ConnectionBannerHost(
+        child: InAppNoticeHost(child: child ?? const SizedBox.shrink()),
+      ),
       title: l10n.clinicName,
       debugShowCheckedModeBanner: false,
-      theme: themeProvider.currentTheme,
+      theme: themeProvider.lightTheme,
+      darkTheme: themeProvider.darkTheme,
+      themeMode: themeProvider.mode,
+      themeAnimationDuration: const Duration(milliseconds: 250),
       locale: l10n.locale,
       supportedLocales: const [
         Locale('en'),
@@ -520,7 +538,7 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
         '/profile': (context) => const ProfileScreen(),
         '/clinic_info': (context) => const ClinicSidebar(),
         '/doctor_dashboard': (context) => const DoctorDashboardScreen(),
-        '/pharmacy': (context) => const PharmacyScreen(),
+        '/pharmacy': (context) => PharmacyScreen(initialTab: ModalRoute.of(context)?.settings.arguments as String?),
         '/tv_setup': (context) => const TvSetupScreen(),
         '/laboratory': (context) => const LaboratoryScreen(),
         '/departmental_finance': (context) => const DepartmentalFinanceScreen(),

@@ -36,20 +36,26 @@ object RealtimeHub {
     /** Sends [json] to every connection in [clinicId] except [excludeUserId]'s own (the sender
      * doesn't need an echo of their own broadcast). A send failure only drops that one connection
      * — its own read loop will notice the closed socket and unregister it. */
-    suspend fun broadcastToClinic(clinicId: String, json: String, excludeUserId: String? = null) {
+    suspend fun broadcastToClinic(clinicId: String, json: String, excludeUserId: String? = null): Int {
         val targets = connectionsByClinic[clinicId].orEmpty().filter { it.userId != excludeUserId }
+        var sent = 0
         for (connection in targets) {
             runCatching { connection.send(json) }
+                .onSuccess { sent++ }
                 .onFailure { e -> logger.debug("Realtime broadcast to a connection failed: {}", e.toString()) }
         }
+        return sent
     }
 
-    suspend fun sendToUser(clinicId: String, userId: String, json: String) {
+    suspend fun sendToUser(clinicId: String, userId: String, json: String): Int {
         val targets = connectionsByClinic[clinicId].orEmpty().filter { it.userId == userId }
+        var sent = 0
         for (connection in targets) {
             runCatching { connection.send(json) }
+                .onSuccess { sent++ }
                 .onFailure { e -> logger.debug("Realtime send to user failed: {}", e.toString()) }
         }
+        return sent
     }
 }
 

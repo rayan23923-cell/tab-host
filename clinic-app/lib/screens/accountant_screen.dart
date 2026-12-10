@@ -18,6 +18,7 @@ import '../providers/clinic_provider.dart';
 import '../providers/printer_provider.dart';
 import 'dart:io';
 import 'dart:typed_data';
+import '../utils/app_printing.dart';
 
 class AccountantScreen extends StatefulWidget {
   const AccountantScreen({super.key});
@@ -707,7 +708,7 @@ Widget _buildFilterSection(BuildContext context, L10nProvider l10n) {
     return showDialog(
       context: context,
       builder: (context) {
-        return AlertDialog(
+        return AlertDialog(scrollable: true, 
           title: Text(status == 'paid' 
             ? (Provider.of<L10nProvider>(context).translate('confirm_full_payment') ?? 'Confirm Full Payment') 
             : (Provider.of<L10nProvider>(context).translate('enter_partial_payment') ?? 'Enter Partial Payment')),
@@ -923,7 +924,7 @@ Widget _buildFilterSection(BuildContext context, L10nProvider l10n) {
       }
 
       for (int i = 0; i < copies; i++) {
-        await Printing.layoutPdf(onLayout: (PdfPageFormat f) async => bytes);
+        await AppPrinting.layoutPdf(onLayout: (PdfPageFormat f) async => bytes);
       }
     } catch (e, stack) {
       debugPrint('CRITICAL Error printing receipt: $e');
@@ -1022,7 +1023,7 @@ Widget _buildFilterSection(BuildContext context, L10nProvider l10n) {
       debugPrint('AccountantScreen: PDF Bytes generated (${bytes.length} bytes), printing...');
       
       for (int i = 0; i < _printCopies; i++) {
-        await Printing.layoutPdf(onLayout: (PdfPageFormat f) async => bytes);
+        await AppPrinting.layoutPdf(onLayout: (PdfPageFormat f) async => bytes);
       }
     } catch (e, stack) {
       debugPrint('CRITICAL Error printing incoming report: $e');

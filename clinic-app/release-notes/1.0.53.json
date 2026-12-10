@@ -1,0 +1,5 @@
+{
+  "ar": "• نسخة الويب: إضافة دواء جديد من الصيدلية تُحفظ الآن بدون خطأ «databaseFactory not initialized»، وكذلك باقي الشاشات التي كانت تستعمل قاعدة البيانات المحلية في المتصفح.\n• نموذج الدواء لم يعد يحذّر من «دواء بنفس الاسم» أو «باركود مستخدم» للدواء الذي تحفظه نفسه، والضغط على حفظ مرة ثانية لا يكرّر الدواء.",
+  "en": "• Web version: adding a new drug in the pharmacy now saves without the \"databaseFactory not initialized\" error, as do the other screens that used the local database in the browser.\n• The drug form no longer warns that the drug being saved has a duplicate name or barcode, and pressing save again doesn't add it twice.",
+  "mandatory": false
+}

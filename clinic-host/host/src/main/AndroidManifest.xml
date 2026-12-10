@@ -5,9 +5,15 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- Receive mDNS queries so devices can open the server as <name>.local (offline HTTPS). -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Required by WifiManager.startLocalOnlyHotspot() on all supported API levels, per
          Android's own docs — the hotspot feature itself grants no location access. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Android 13+ (when targeting 33+): startLocalOnlyHotspot() also needs this runtime permission. -->
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
     <!-- Only used if this device actually has a SIM/cellular radio — see SmsReminderSender's
          hasSystemFeature(FEATURE_TELEPHONY) guard; declaring it here doesn't require one. -->
     <uses-permission android:name="android.permission.SEND_SMS" />
@@ -17,6 +23,12 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Server printing (AndroidPrinters.kt): paired Bluetooth receipt printers. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <!-- Android 11+ package visibility: without this, getPackageInfo("com.tailscale.ipn", ...)
          throws NameNotFoundException even when Tailscale is actually installed, and the

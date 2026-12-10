@@ -1,6 +1,12 @@
 package com.clinichost.app.service
 
+import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Log
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -53,7 +59,73 @@ object BackupManager {
                 addDirectoryToZip(zip, uploadsDir, "uploads")
             }
         }
+        copyToPublicDocuments(context, target)
         target
+    }
+
+    /** Where the public copies go: Documents/AzoClinic on the phone's shared storage. */
+    const val PUBLIC_FOLDER = "Documents/AzoClinic"
+
+    /**
+     * Copies a backup into the phone's shared Documents/AzoClinic folder. Unlike the app's own
+     * folders, that one survives uninstalling or reinstalling the app, so the data can be
+     * restored afterwards with "Restore from file". Best effort: a failure here never fails
+     * the backup itself. Needs Android 10+ (no storage permission required there).
+     */
+    private fun copyToPublicDocuments(context: Context, file: File) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        runCatching {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS + "/AzoClinic")
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Files.getContentUri("external"), values) ?: error("MediaStore insert failed")
+            resolver.openOutputStream(uri)?.use { out -> FileInputStream(file).use { it.copyTo(out) } }
+            prunePublicCopies(context, keep = 14)
+        }.onFailure { Log.w("BackupManager", "Couldn't copy backup to shared Documents", it) }
+    }
+
+    /** Deletes this install's older public copies beyond [keep]. Copies made by an earlier
+     * install aren't visible to this one and are left for the user. */
+    private fun prunePublicCopies(context: Context, keep: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val resolver = context.contentResolver
+        val collection = MediaStore.Files.getContentUri("external")
+        val uris = mutableListOf<Uri>()
+        resolver.query(
+            collection,
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
+            arrayOf("%Documents/AzoClinic%", "clinichost-backup-%"),
+            "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+        )?.use { c ->
+            while (c.moveToNext()) uris += android.content.ContentUris.withAppendedId(collection, c.getLong(0))
+        }
+        uris.drop(keep).forEach { runCatching { resolver.delete(it, null, null) } }
+    }
+
+    /** Restores from a backup the user picked with the system file picker (e.g. a copy in
+     * Documents/AzoClinic left from before a reinstall). */
+    fun restoreFromUri(context: Context, uri: Uri): Result<Unit> = runCatching {
+        val temp = File(context.cacheDir, "restore-${System.currentTimeMillis()}.zip")
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input -> FileOutputStream(temp).use { input.copyTo(it) } }
+                ?: error("Couldn't open the file")
+            ZipInputStream(FileInputStream(temp)).use { zip ->
+                var found = false
+                var e = zip.nextEntry
+                while (e != null) {
+                    if (e.name == DB_NAME) found = true
+                    e = zip.nextEntry
+                }
+                require(found) { "This file isn't a clinic backup" }
+            }
+            restore(context, temp).getOrThrow()
+        } finally {
+            temp.delete()
+        }
     }
 
     /** Overwrites the current database and uploads with the backup's contents. */
@@ -67,6 +139,7 @@ object BackupManager {
             var entry: ZipEntry? = zip.nextEntry
             while (entry != null) {
                 val outFile = File(context.filesDir, entry.name)
+                require(outFile.canonicalPath.startsWith(context.filesDir.canonicalPath + File.separator)) { "Bad entry in backup: ${entry.name}" }
                 if (entry.isDirectory) {
                     outFile.mkdirs()
                 } else {

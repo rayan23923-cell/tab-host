@@ -799,7 +799,7 @@ class _TicketDesignerScreenState extends State<TicketDesignerScreen> {
     
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: const Text('New Template'),
         content: TextField(
           controller: controller,
@@ -859,7 +859,7 @@ class _TicketDesignerScreenState extends State<TicketDesignerScreen> {
     
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: const Text('Rename Template'),
         content: TextField(
           controller: controller,

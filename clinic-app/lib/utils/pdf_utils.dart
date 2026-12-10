@@ -36,31 +36,21 @@ class PdfUtils {
       _arabicFont = pw.Font.helvetica();
       _arabicBoldFont = pw.Font.helveticaBold();
     } else {
+      // Bundled Cairo first: it works offline. PdfGoogleFonts is only a last resort, because when
+      // it can't download (a clinic network without internet) it doesn't throw — it quietly hands
+      // back Helvetica, which has no Arabic glyphs, so every Arabic word printed as empty boxes.
       try {
-        debugPrint('PdfUtils: Attempting to load Cairo fonts via PdfGoogleFonts...');
-        
+        _arabicFont = pw.Font.ttf(await rootBundle.load('assets/fonts/Cairo-Regular.ttf'));
+        _arabicBoldFont = pw.Font.ttf(await rootBundle.load('assets/fonts/Cairo-Bold.ttf'));
+        debugPrint('PdfUtils: bundled Cairo fonts loaded');
+      } catch (e) {
+        debugPrint('PdfUtils: bundled Cairo failed ($e), trying PdfGoogleFonts');
         try {
-          // Cairo is generally more robust for modern Arabic UI/PDF
           _arabicFont = await PdfGoogleFonts.cairoRegular();
           _arabicBoldFont = await PdfGoogleFonts.cairoBold();
-          debugPrint('PdfUtils: Cairo fonts loaded via PdfGoogleFonts');
-        } catch (e) {
-          debugPrint('PdfUtils: PdfGoogleFonts failed, trying local assets: $e');
-          
-          // Fallback to local Cairo
-          try {
-            final regularData = await rootBundle.load('assets/fonts/Cairo-Regular.ttf');
-            _arabicFont = pw.Font.ttf(regularData);
-            
-            final boldData = await rootBundle.load('assets/fonts/Cairo-Bold.ttf');
-            _arabicBoldFont = pw.Font.ttf(boldData);
-            debugPrint('PdfUtils: Local Cairo fallback fonts loaded');
-          } catch (e2) {
-             debugPrint('PdfUtils: Local fallback also failed: $e2');
-          }
+        } catch (e2) {
+          debugPrint('PdfUtils: PdfGoogleFonts failed too: $e2');
         }
-      } catch (e) {
-        debugPrint('PdfUtils: Critical error in getPdfTheme: $e');
       }
     }
 

@@ -1,0 +1,5 @@
+{
+  "ar": "• عند انقطاع السيرفر يستمر التطبيق على البيانات المحفوظة، ويظهر شريط بحالة الاتصال، ويعيد الاتصال وحده.\n• إذا تغيّر عنوان السيرفر في الشبكة يجده التطبيق وينتقل إليه تلقائيًا.\n• ديون الزبائن: إضافة زبون وتسجيل دفعة تعمل بلا اتصال وتُرسل عند عودته.\n• عند أول دخول تختار الأقسام التي تريد رؤيتها في الشاشة الرئيسية، ويمكن تغييرها من الإعدادات.",
+  "en": "• When the server is unreachable the app keeps working on saved data, shows a connection strip, and reconnects by itself.\n• If the server's network address changes, the app finds it and switches automatically.\n• Customer debts: adding a customer and recording a payment work offline and are sent when the connection is back.\n• On first login you pick which sections the home screen shows; change it any time in Settings.",
+  "mandatory": false
+}

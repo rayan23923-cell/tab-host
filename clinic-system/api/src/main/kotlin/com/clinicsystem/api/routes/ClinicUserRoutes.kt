@@ -39,21 +39,33 @@ fun Route.clinicUserRoutes(clinicUsers: ClinicUserRepository, jwtService: JwtSer
             val clinicId = call.clinicId()
             call.requireClinicAccess(caller, clinicId)
             val request = call.receive<CreateClinicUserRequest>()
+            val username = request.username.trim()
 
-            if (request.username.isBlank()) {
+            if (username.isBlank()) {
                 throw AppException.Validation(code = "INVALID_USERNAME", message = "Username must not be blank")
             }
-            if (clinicUsers.findByEmail(request.email) != null) {
+            if (request.password.isBlank()) {
+                throw AppException.Validation(code = "INVALID_PASSWORD", message = "Password must not be blank")
+            }
+            if (clinicUsers.findByUsername(username).any { it.isActive }) {
+                throw AppException.Conflict(code = "USERNAME_TAKEN", message = "This username is already in use")
+            }
+            val id = Ids.newId()
+            // The app lets staff be added with a username only. email is the unique login key
+            // column, so a blank one would make every second username-only user fail with
+            // EMAIL_TAKEN and never be stored; give each its own placeholder instead.
+            val email = request.email.trim().ifBlank { placeholderEmail(id) }
+            if (clinicUsers.findByEmail(email) != null) {
                 throw AppException.Conflict(code = "EMAIL_TAKEN", message = "This email is already in use")
             }
             val role = request.defaultRole.toRole()
 
             val now = Instant.now().toString()
             val user = ClinicUser(
-                id = Ids.newId(),
+                id = id,
                 clinicId = clinicId,
-                username = request.username,
-                email = request.email,
+                username = username,
+                email = email,
                 passwordHash = PasswordHasher.hash(request.password),
                 defaultRole = role,
                 permissions = request.permissions,
@@ -83,13 +95,18 @@ fun Route.clinicUserRoutes(clinicUsers: ClinicUserRepository, jwtService: JwtSer
             val existing = call.findUserInClinic(clinicUsers, clinicId)
 
             val request = call.receive<UpdateClinicUserRequest>()
-            if (clinicUsers.findByEmail(request.email)?.let { it.id != existing.id } == true) {
+            val username = request.username.trim().ifBlank { existing.username }
+            val email = request.email.trim().ifBlank { existing.email }
+            if (clinicUsers.findByEmail(email)?.let { it.id != existing.id } == true) {
                 throw AppException.Conflict(code = "EMAIL_TAKEN", message = "This email is already in use")
+            }
+            if (request.isActive && clinicUsers.findByUsername(username).any { it.id != existing.id && it.isActive }) {
+                throw AppException.Conflict(code = "USERNAME_TAKEN", message = "This username is already in use")
             }
 
             val updated = existing.copy(
-                username = request.username,
-                email = request.email,
+                username = username,
+                email = email,
                 defaultRole = request.defaultRole.toRole(),
                 permissions = request.permissions,
                 isActive = request.isActive,
@@ -112,6 +129,8 @@ private suspend fun io.ktor.server.application.ApplicationCall.findUserInClinic(
         ?: throw AppException.NotFound(code = "USER_NOT_FOUND", message = "User not found")
     return user
 }
+
+private fun placeholderEmail(userId: String) = "$userId@users.azo.local"
 
 private fun io.ktor.server.application.ApplicationCall.clinicId(): String =
     parameters["clinicId"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing clinic id")

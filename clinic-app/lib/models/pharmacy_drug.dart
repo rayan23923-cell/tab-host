@@ -19,6 +19,13 @@ class PharmacyDrug {
   final String? strength;
   final String? usageAr; // Arabic Usage Instructions
   final String clinicId;
+  final String? genericName;
+  /// How many sellable units (strips, ampoules...) make one pack. Stock is counted in units.
+  final int unitsPerPack;
+  /// Name of one unit, e.g. "شريط". Null when the drug is only sold by the pack.
+  final String? unitName;
+  /// Price of one unit; null means sellingPrice / unitsPerPack.
+  final double? unitPrice;
 
   PharmacyDrug({
     required this.id,
@@ -41,7 +48,23 @@ class PharmacyDrug {
     this.strength,
     this.usageAr,
     this.clinicId = 'main_clinic',
+    this.genericName,
+    this.unitsPerPack = 1,
+    this.unitName,
+    this.unitPrice,
   });
+
+  double get effectiveUnitPrice => unitPrice ?? (unitsPerPack > 0 ? sellingPrice / unitsPerPack : sellingPrice);
+
+  bool get soldByUnit => unitsPerPack > 1;
+
+  /// Whole packs in stock.
+  int get packs => unitsPerPack > 0 ? quantity ~/ unitsPerPack : quantity;
+
+  /// Loose units left over after whole packs.
+  int get looseUnits => unitsPerPack > 0 ? quantity % unitsPerPack : 0;
+
+  bool get isOutOfStock => quantity <= 0;
 
   bool get isExpired => expirationDate != null && expirationDate!.isBefore(DateTime.now());
   
@@ -52,7 +75,8 @@ class PharmacyDrug {
     return difference >= 0 && difference <= 60; // Warn if expiring within 60 days
   }
 
-  bool get isLowStock => quantity <= lowStockThreshold;
+  /// [lowStockThreshold] is in packs.
+  bool get isLowStock => packs <= lowStockThreshold;
 
   Map<String, dynamic> toMap() {
     return {
@@ -76,6 +100,10 @@ class PharmacyDrug {
       'strength': strength,
       'usageAr': usageAr,
       'clinicId': clinicId,
+      'genericName': genericName,
+      'unitsPerPack': unitsPerPack,
+      'unitName': unitName,
+      'unitPrice': unitPrice,
     };
   }
 
@@ -86,8 +114,8 @@ class PharmacyDrug {
       category: map['category'] ?? 'Other',
       formCategory: map['formCategory'] ?? map['type'] ?? 'Other',
       batchNumber: map['batchNumber'],
-      expirationDate: map['expirationDate'] != null ? DateTime.parse(map['expirationDate']) : null,
-      quantity: map['quantity'] ?? 0,
+      expirationDate: map['expirationDate'] != null ? DateTime.tryParse(map['expirationDate'].toString()) : null,
+      quantity: (map['quantity'] as num?)?.toInt() ?? 0,
       purchasePrice: (map['purchasePrice'] as num?)?.toDouble() ?? 0.0,
       sellingPrice: (map['sellingPrice'] as num?)?.toDouble() ?? 0.0,
       barcode: map['barcode'],
@@ -101,6 +129,10 @@ class PharmacyDrug {
       strength: map['strength'],
       usageAr: map['usageAr'] ?? map['usage_ar'],
       clinicId: map['clinicId'] ?? 'main_clinic',
+      genericName: map['genericName'],
+      unitsPerPack: (map['unitsPerPack'] as num?)?.toInt() ?? 1,
+      unitName: map['unitName'],
+      unitPrice: (map['unitPrice'] as num?)?.toDouble(),
     );
   }
 
@@ -124,6 +156,11 @@ class PharmacyDrug {
     String? strength,
     String? usageAr,
     String? clinicId,
+    String? genericName,
+    int? unitsPerPack,
+    String? unitName,
+    double? unitPrice,
+    bool clearUnitPrice = false,
   }) {
     return PharmacyDrug(
       id: id,
@@ -146,6 +183,10 @@ class PharmacyDrug {
       strength: strength ?? this.strength,
       usageAr: usageAr ?? this.usageAr,
       clinicId: clinicId ?? this.clinicId,
+      genericName: genericName ?? this.genericName,
+      unitsPerPack: unitsPerPack ?? this.unitsPerPack,
+      unitName: unitName ?? this.unitName,
+      unitPrice: clearUnitPrice ? null : (unitPrice ?? this.unitPrice),
     );
   }
 }

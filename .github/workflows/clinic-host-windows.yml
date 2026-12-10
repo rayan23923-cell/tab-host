@@ -1,0 +1,443 @@
+# Builds Azo Clinic Host for Windows: the clinic server (clinic-system through desktop-host, with
+# the browser version of the app and a trimmed Java runtime) plus its Arabic control panel
+# (clinic-host-windows/panel). Starts it on the Windows runner and checks it before packaging an
+# installer and a portable zip.
+#
+# The server has releases of its own, apart from the app's: its version is the app version plus
+# this workflow's run number (1.0.39.57), so a change to the server alone is a new server version.
+# On the release branch every build is published as server-v<version>, and latest-server.json on
+# the fixed release server-latest points to it; the panel's update page and its automatic updates
+# read that feed (Updater in AzoClinicHost.cs). The files also go onto the app-v<app version>
+# release. On any other branch they are only kept as the run's artifacts.
+name: Clinic host Windows
+# (also builds the standalone Android server app, clinic-host/app; see the android job)
+
+on:
+  push:
+    paths:
+      - clinic-app/pubspec.yaml
+      - clinic-system/**
+      - clinic-host-windows/**
+      - clinic-host/**
+      - .github/workflows/clinic-host-windows.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: clinic-host-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RELEASE_BRANCH: claude/project-thread-qswh89
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Read version
+        id: v
+        run: |
+          line=$(grep '^version:' clinic-app/pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          echo "name=${line%%+*}" >> "$GITHUB_OUTPUT"
+          echo "server=${line%%+*}.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.9
+          channel: stable
+          cache: true
+
+      # The browser version of the app, served by the server at its own address.
+      - name: Build web UI
+        run: bash clinic-app/tool/build_web_ui.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Build server
+        working-directory: clinic-system
+        shell: cmd
+        run: gradlew.bat --no-daemon :desktop-host:installDist
+
+      - name: Compile the control panel
+        shell: pwsh
+        working-directory: clinic-host-windows/panel
+        run: |
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /codepage:65001 /optimize+ `
+            /out:AzoClinicHost.exe /win32icon:icon.ico /win32manifest:app.manifest `
+            /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll `
+            /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll AzoClinicHost.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Compile failed.' }
+
+      - name: Assemble the package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = 'pkg\AzoClinicHost'
+          New-Item -ItemType Directory -Force "$out\server" | Out-Null
+          Copy-Item clinic-system\desktop-host\build\install\desktop-host\lib "$out\server\lib" -Recurse
+          if (-not (Get-ChildItem "$out\server\lib\api*.jar" | Where-Object { (& jar tf $_.FullName) -match '^webui/index.html' })) {
+            throw 'The server has no web UI.'
+          }
+          # A Java runtime with only what the server uses (about a third of a full JDK).
+          $modules = 'java.base,java.compiler,java.datatransfer,java.desktop,java.instrument,java.logging,java.management,' +
+            'java.naming,java.net.http,java.prefs,java.scripting,java.security.jgss,java.security.sasl,java.sql,' +
+            'java.transaction.xa,java.xml,java.xml.crypto,jdk.charsets,jdk.crypto.cryptoki,jdk.crypto.ec,jdk.httpserver,' +
+            'jdk.localedata,jdk.management,jdk.naming.dns,jdk.unsupported,jdk.zipfs'
+          & "$env:JAVA_HOME\bin\jlink.exe" --add-modules $modules --strip-debug --no-man-pages --no-header-files --compress=2 --output "$out\jre"
+          if ($LASTEXITCODE -ne 0) { throw 'jlink failed.' }
+          Copy-Item clinic-host-windows\panel\AzoClinicHost.exe $out
+          Copy-Item clinic-host-windows\README.md "$out\README.md"
+          Set-Content "$out\version.txt" '${{ steps.v.outputs.server }}' -NoNewline
+          $size = (Get-ChildItem $out -Recurse | Measure-Object Length -Sum).Sum / 1MB
+          Write-Host ("Package: {0:N0} MB" -f $size)
+
+      # Pictures of every page of the panel, to check the look and that nothing is cut off.
+      - name: Pictures of the panel
+        shell: pwsh
+        run: |
+          $env:AZO_CLINIC_HOST_DATA = "$env:RUNNER_TEMP\azo-shots-data"
+          $p = Start-Process -FilePath pkg\AzoClinicHost\AzoClinicHost.exe -ArgumentList '--screenshots','shots' -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'The screenshots did not finish.' }
+          Get-ChildItem shots | Format-Table Name,Length | Out-String | Write-Host
+          if (Test-Path shots\errors.txt) { Get-Content shots\errors.txt; throw 'Some pages failed to draw.' }
+          if ((Get-ChildItem shots\*.png).Count -lt 4) { throw 'Pictures are missing.' }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-screens
+          path: shots
+          retention-days: 7
+          if-no-files-found: ignore
+
+      # Start the server through the panel exactly as a clinic PC would, and check it.
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = (Resolve-Path pkg\AzoClinicHost).Path
+          $data = "$env:RUNNER_TEMP\azo-data"
+          $env:AZO_CLINIC_HOST_DATA = $data
+          Start-Process -FilePath "$root\AzoClinicHost.exe" -ArgumentList '--headless' -WorkingDirectory $root
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 5
+            $ok = (curl.exe -s -o NUL -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/health) -eq '200'
+          }
+          Write-Host '== panel.log'; Get-Content "$data\logs\panel.log" -Encoding UTF8 -ErrorAction SilentlyContinue
+          if (-not $ok) {
+            Write-Host '== server-console.log'; Get-Content "$data\logs\server-console.log" -Tail 80 -ErrorAction SilentlyContinue
+            throw 'The server did not answer /health.'
+          }
+
+          # Only the panel shows a window: no console (java, cmd, conhost) may be visible.
+          $visible = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.ProcessName -match '^(java|javaw|cmd|conhost)$' -and $_.StartTime -gt (Get-Date).AddMinutes(-10) }
+          if ($visible) { $visible | Format-Table Name,Id,MainWindowTitle | Out-String | Write-Host; throw 'A console window is visible.' }
+
+          $web = curl.exe -s --max-time 30 http://127.0.0.1:8080/
+          if (($web -join '') -notmatch 'flutter') { throw 'The web app is not served at /.' }
+          $setup = curl.exe -s -o NUL -w '%{http_code}' --max-time 30 http://127.0.0.1:8080/https-setup
+          if ($setup -ne '200') { throw "/https-setup answered $setup" }
+          $https = '000'
+          for ($i = 0; $i -lt 12 -and $https -ne '200'; $i++) {
+            $https = curl.exe -sk -o NUL -w '%{http_code}' --max-time 10 https://127.0.0.1:8443/health
+            if ($https -ne '200') { Start-Sleep -Seconds 5 }
+          }
+          if ($https -ne '200') { throw "HTTPS /health answered $https" }
+
+          $props = Get-Content "$data\config.properties"
+          $email = (($props | Where-Object { $_ -like 'admin_email=*' }) -replace '^admin_email=', '') -replace '\\:', ':'
+          if (-not $email) { $email = 'admin@clinic.local' }
+          $password = ($props | Where-Object { $_ -like 'admin_password=*' }) -replace '^admin_password=', ''
+          if (-not $password) { throw 'No admin password was generated.' }
+          $body = @{ email = $email; password = $password } | ConvertTo-Json -Compress
+          Set-Content login.json $body -NoNewline
+          $login = curl.exe -s --max-time 30 -H 'Content-Type: application/json' --data-binary '@login.json' http://127.0.0.1:8080/api/v1/auth/login
+          if (($login -join '') -notmatch 'accessToken|token') { Write-Host $login; throw 'Admin login failed.' }
+          Write-Host 'Admin login OK'
+
+          Write-Host 'Backup while the server runs'
+          $p = Start-Process -FilePath "$root\AzoClinicHost.exe" -ArgumentList '--backup' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$data\logs\panel.log" -Encoding UTF8 -Tail 10; throw 'Backup failed.' }
+          $zip = Get-ChildItem "$([Environment]::GetFolderPath('MyDocuments'))\AzoClinicBackups\*.zip" | Select-Object -First 1
+          if (-not $zip) { throw 'No backup zip.' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $entries = [IO.Compression.ZipFile]::OpenRead($zip.FullName).Entries.FullName
+          if ($entries -notcontains 'clinicsystem.db') { throw 'The backup has no database.' }
+          Write-Host "Backup OK: $($zip.Name) ($($zip.Length) bytes)"
+
+          Write-Host 'Self-healing: kill the server, the panel must start it again'
+          $pid0 = [int](Get-Content "$data\server.pid")
+          Stop-Process -Id $pid0 -Force
+          $back = $false
+          for ($i = 0; $i -lt 40 -and -not $back; $i++) {
+            Start-Sleep -Seconds 5
+            $back = (curl.exe -s -o NUL -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/health) -eq '200'
+          }
+          if (-not $back) { Get-Content "$data\logs\panel.log" -Encoding UTF8 -Tail 20; throw 'The server was not restarted.' }
+
+          Write-Host 'Stop'
+          $pid1 = [int](Get-Content "$data\server.pid")
+          Start-Process -FilePath "$root\AzoClinicHost.exe" -ArgumentList '--stop' -Wait
+          Start-Sleep -Seconds 3
+          if (Get-Process -Id $pid1 -ErrorAction SilentlyContinue) { throw 'The server was still running after --stop.' }
+          if (-not (Test-Path "$data\clinicsystem.db")) { throw 'No database file.' }
+          Get-Process AzoClinicHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          Write-Host 'Smoke test passed'
+
+      - name: Installer and zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = '${{ steps.v.outputs.server }}'
+          New-Item -ItemType Directory -Force out | Out-Null
+          Compress-Archive -Path pkg\AzoClinicHost -DestinationPath "out\azo-clinic-host-windows-$name.zip" -Force
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $inno = 'C:\Program Files (x86)\Inno Setup 6'
+            if (-not (Test-Path "$inno\ISCC.exe")) { choco install innosetup -y --no-progress | Out-Null }
+            $env:PATH = "$inno;$env:PATH"
+          }
+          iscc /Qp "/DAppVersion=$name" "/DSourceDir=$((Resolve-Path pkg\AzoClinicHost).Path)" "/DOutDir=$((Resolve-Path out).Path)" "/DOutName=azo-clinic-host-windows-$name-setup" clinic-host-windows\installer.iss
+          Get-ChildItem out | Format-Table Name,Length | Out-String | Write-Host
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: azo-clinic-host-windows-${{ steps.v.outputs.server }}
+          path: out/*
+          retention-days: 14
+
+      # The panel's self-update, end to end: an older install with its server running updates
+      # itself from a feed that points at this build's installer, and must come back on its own.
+      - name: Self-update test
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sv = '${{ steps.v.outputs.server }}'
+          $setup = (Resolve-Path "out\azo-clinic-host-windows-$sv-setup.exe").Path
+          $dir = "$env:RUNNER_TEMP\azo-installed"
+          $data = "$env:RUNNER_TEMP\azo-update-data"
+          $env:AZO_CLINIC_HOST_DATA = $data
+          Get-Process AzoClinicHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',"/DIR=`"$dir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Install failed ($($p.ExitCode))" }
+          Set-Content "$dir\version.txt" '1.0.0' -NoNewline
+
+          function Wait-Health([int]$tries) {
+            for ($i = 0; $i -lt $tries; $i++) {
+              if ((curl.exe -s -o NUL -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/health) -eq '200') { return $true }
+              Start-Sleep -Seconds 5
+            }
+            return $false
+          }
+          Start-Process -FilePath "$dir\AzoClinicHost.exe" -ArgumentList '--headless' -WorkingDirectory $dir
+          if (-not (Wait-Health 60)) { throw 'The older install did not start.' }
+
+          $feedFile = "$env:RUNNER_TEMP\latest-server.json"
+          @{
+            version = $sv; setup = (Split-Path $setup -Leaf); setupUrl = ([Uri]$setup).AbsoluteUri
+            sha256 = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower(); sizeBytes = (Get-Item $setup).Length
+            notesAr = 'اختبار التحديث'; mandatory = $false
+          } | ConvertTo-Json | Set-Content $feedFile -Encoding utf8
+          # Not Start-Process -Wait: that also waits for the installer and the panel it starts again.
+          $p = Start-Process "$dir\AzoClinicHost.exe" -ArgumentList '--update-now', ([Uri]$feedFile).AbsoluteUri -PassThru
+          if (-not $p.WaitForExit(300000)) { throw '--update-now did not finish.' }
+          if ($p.ExitCode -ne 0) { Get-Content "$data\logs\panel.log" -Encoding UTF8 -Tail 20; throw '--update-now failed.' }
+
+          $done = $false
+          for ($i = 0; $i -lt 60 -and -not $done; $i++) {
+            Start-Sleep -Seconds 5
+            $v = Get-Content "$dir\version.txt" -ErrorAction SilentlyContinue
+            $done = ($v -eq $sv) -and ((curl.exe -s -o NUL -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/health) -eq '200')
+          }
+          Write-Host '== panel.log'; Get-Content "$data\logs\panel.log" -Encoding UTF8 -Tail 30
+          Write-Host '== update-setup.log'; Get-Content "$data\logs\update-setup.log" -Tail 25 -ErrorAction SilentlyContinue
+          if (-not $done) { throw 'The server did not come back on the new version.' }
+          if (-not (Select-String -Path "$data\logs\panel.log" -Pattern 'تم تحديث السيرفر' -Encoding UTF8 -Quiet)) { throw 'The new panel did not report the update.' }
+          if (-not (Get-ChildItem "$([Environment]::GetFolderPath('MyDocuments'))\AzoClinicBackups\*-before-update.zip")) { throw 'No backup was made before the update.' }
+          $up = Start-Process "$dir\AzoClinicHost.exe" -ArgumentList '--update-now', ([Uri]$feedFile).AbsoluteUri -PassThru
+          if (-not $up.WaitForExit(120000)) { throw 'The second --update-now did not finish.' }
+          if ($up.ExitCode -ne 0) { throw 'The updated install should find itself up to date.' }
+          $st = Start-Process -FilePath "$dir\AzoClinicHost.exe" -ArgumentList '--stop' -PassThru
+          [void]$st.WaitForExit(120000)
+          Get-Process AzoClinicHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          Write-Host 'Self-update test passed'
+
+      # The APK workflow creates the release for this version; wait for it, then add these files.
+      - name: Attach to release
+        if: github.ref_name == env.RELEASE_BRANCH
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="app-v${{ steps.v.outputs.name }}"
+          for i in $(seq 1 60); do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null | grep -q false; then
+              gh release upload "$TAG" out/*.exe out/*.zip --repo "$GITHUB_REPOSITORY" --clobber
+              echo "Attached to $TAG"
+              exit 0
+            fi
+            echo "Waiting for $TAG to be published ($i/60)"
+            sleep 60
+          done
+          echo "::error::$TAG was never published"
+          exit 1
+
+  # The standalone Android server app ("Clinic Host", com.clinichost.app): the same server as the
+  # one inside the clinic app, as an app of its own with its own versions and self-update
+  # (clinic-host/host/.../update/ServerUpdater.kt). Signed with the clinic key.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Read version
+        id: v
+        run: |
+          line=$(grep '^version:' clinic-app/pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          echo "server=${line%%+*}.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.9
+          channel: stable
+          cache: true
+
+      - name: Build web UI
+        run: bash clinic-app/tool/build_web_ui.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+
+      - name: Build APK
+        working-directory: clinic-host
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease \
+            -PhostVersionCode=${{ github.run_number }} -PhostVersionName=${{ steps.v.outputs.server }}
+          ls -l app/build/outputs/apk/release/
+
+      - name: Sign
+        env:
+          KS: ${{ secrets.AZO_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.AZO_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AZO_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.AZO_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KS" ]; then echo "::error::The AZO_KEYSTORE_B64 secret is missing."; exit 1; fi
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          KSF=$(mktemp --suffix .jks)
+          echo "$KS" | tr -d ' \r\n' | base64 -d > "$KSF"
+          IN=$(ls clinic-host/app/build/outputs/apk/release/*.apk | head -1)
+          mkdir -p out
+          OUT="out/azo-clinic-host-android-${{ steps.v.outputs.server }}.apk"
+          "$BT/zipalign" -f -p 4 "$IN" out/aligned.apk
+          "$BT/apksigner" sign --ks "$KSF" --ks-pass "pass:${KS_PASS:-android}" \
+            --ks-key-alias "${KEY_ALIAS:-androiddebugkey}" --key-pass "pass:${KEY_PASS:-android}" --out "$OUT" out/aligned.apk
+          rm -f out/aligned.apk "$KSF"
+          CERT=$("$BT/apksigner" verify --print-certs "$OUT" | grep 'SHA-256' | head -1 | sed 's/.*: *//')
+          case "$CERT" in 1c62df62*) ;; *) echo "::error::Signed with $CERT, not the clinic key"; exit 1 ;; esac
+          unzip -l "$OUT" | grep -q 'webui/index.html' || { echo "::error::The server APK has no web UI"; exit 1; }
+          "$BT/aapt2" dump badging "$OUT" | head -1
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: azo-clinic-host-android-${{ steps.v.outputs.server }}
+          path: out/*.apk
+          retention-days: 14
+
+  # The server's own release (Windows + Android), and the feeds that installed servers read:
+  # server-latest/latest-server.json (Windows panel) and latest-server-android.json (Android app).
+  publish:
+    needs: [windows, android]
+    if: github.ref_name == 'claude/project-thread-qswh89'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Read version
+        id: v
+        run: |
+          line=$(grep '^version:' clinic-app/pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          echo "name=${line%%+*}" >> "$GITHUB_OUTPUT"
+          echo "server=${line%%+*}.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: azo-clinic-host-*-${{ steps.v.outputs.server }}
+          path: out
+          merge-multiple: true
+
+      - name: Publish server release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SV='${{ steps.v.outputs.server }}'; APPV='${{ steps.v.outputs.name }}'
+          ls -l out
+          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/server-v$SV"
+          NOTES=clinic-host-windows/release-notes.json
+          [ -f "$NOTES" ] || NOTES="clinic-app/release-notes/$APPV.json"
+          python3 - "$SV" "$APPV" "$BASE" "$NOTES" "$GITHUB_REPOSITORY" "${{ github.run_number }}" <<'PY'
+          import hashlib, json, os, sys, datetime
+          sv, appv, base, notes_file, repo, code = sys.argv[1:7]
+          notes = json.load(open(notes_file, encoding='utf-8')) if os.path.exists(notes_file) else {}
+          def sha(p):
+              h = hashlib.sha256()
+              with open(p, 'rb') as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b''):
+                      h.update(chunk)
+              return h.hexdigest()
+          common = {
+              "version": sv, "appVersion": appv,
+              "mandatory": bool(notes.get("mandatory", False)),
+              "notesAr": notes.get("ar", ""), "notesEn": notes.get("en", ""),
+              "page": f"https://github.com/{repo}/releases/tag/server-v{sv}",
+              "releaseDate": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          setup = f"azo-clinic-host-windows-{sv}-setup.exe"
+          zip_name = f"azo-clinic-host-windows-{sv}.zip"
+          apk = f"azo-clinic-host-android-{sv}.apk"
+          win = dict(common, setup=setup, setupUrl=f"{base}/{setup}", sha256=sha(f"out/{setup}"), sizeBytes=os.path.getsize(f"out/{setup}"),
+                     zip=zip_name, zipUrl=f"{base}/{zip_name}", zipSha256=sha(f"out/{zip_name}"))
+          andr = dict(common, versionCode=int(code), apk=apk, apkUrl=f"{base}/{apk}", sha256=sha(f"out/{apk}"), sizeBytes=os.path.getsize(f"out/{apk}"))
+          json.dump(win, open("out/latest-server.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          json.dump(andr, open("out/latest-server-android.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          open("out/server-notes.md", "w", encoding="utf-8").write(
+              f"سيرفر العيادة {sv} (من نسخة التطبيق {appv}): ويندوز وأندرويد\n\n{common['notesAr']}\n\n"
+              f"- ويندوز: `{setup}` sha256 `{win['sha256']}`\n- ويندوز محمول: `{zip_name}` sha256 `{win['zipSha256']}`\n"
+              f"- أندرويد (تطبيق السيرفر المستقل Clinic Host): `{apk}` sha256 `{andr['sha256']}`\n")
+          PY
+          gh release create "server-v$SV" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Azo Clinic server $SV (Windows + Android)" --notes-file out/server-notes.md \
+            "out/azo-clinic-host-windows-$SV-setup.exe" "out/azo-clinic-host-windows-$SV.zip" "out/azo-clinic-host-android-$SV.apk" \
+            out/latest-server.json out/latest-server-android.json
+          if ! gh release view server-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create server-latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --prerelease \
+              --title "Azo Clinic server: update feed" \
+              --notes "ملفات التحديث التي يقرؤها سيرفر العيادة (ويندوز وأندرويد). The update feeds of the clinic server; they point to the newest server-v release."
+          fi
+          gh release upload server-latest out/latest-server.json out/latest-server-android.json --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Published server-v$SV"

@@ -1,0 +1,131 @@
+# Builds the clinic app for Windows (clinic only: it connects to the clinic server on the network,
+# the same as the "azo-clinic-only" APK) and attaches an installer and a portable zip to the
+# app-v<version> GitHub Release that clinic-app-release.yml publishes for the same version.
+#
+# On the release branch the files go onto the release; on any other branch they are only kept
+# as the run's artifacts, so a change can be tried before it is merged.
+name: Clinic app Windows
+
+on:
+  push:
+    paths:
+      - clinic-app/pubspec.yaml
+      - clinic-app/release-notes/**
+      - clinic-app/windows/**
+      - clinic-app/tool/windows/**
+      - .github/workflows/clinic-app-windows.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: clinic-app-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RELEASE_BRANCH: claude/project-thread-qswh89
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Read version
+        id: v
+        run: |
+          line=$(grep '^version:' clinic-app/pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          echo "name=${line%%+*}" >> "$GITHUB_OUTPUT"
+          echo "code=${line##*+}" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.9
+          channel: stable
+          cache: true
+
+      # Only the runner sources and the generated plugin list are committed; the CMake project
+      # files are filled back in here. `flutter create` adds only what is missing and leaves the
+      # committed runner (window title, icon, main.cpp) as it is.
+      - name: Windows project files
+        working-directory: clinic-app
+        run: |
+          flutter config --enable-windows-desktop
+          flutter create --platforms=windows --org com.azo --project-name azo_clinic .
+          git status --short windows
+
+      - name: Build
+        working-directory: clinic-app
+        env:
+          MIRROR: ${{ vars.UPDATE_MIRROR_URL || 'https://dental.azoclinic.duckdns.org/downloads/azo-updates/latest.json' }}
+        run: |
+          flutter pub get
+          flutter build windows --release --dart-define=UPDATE_MIRROR_URL=$MIRROR
+
+      # Package the Release folder: the Visual C++ runtime goes next to the .exe so the app starts
+      # on a fresh Windows install without asking for a separate download.
+      - name: Package
+        id: pkg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = '${{ steps.v.outputs.name }}'
+          $rel = 'clinic-app/build/windows/x64/runner/Release'
+          Get-ChildItem $rel
+          foreach ($dll in 'msvcp140.dll','msvcp140_1.dll','msvcp140_2.dll','vcruntime140.dll','vcruntime140_1.dll','concrt140.dll') {
+            $src = Join-Path $env:WINDIR "System32\$dll"
+            if (Test-Path $src) { Copy-Item $src $rel -Force }
+          }
+          Remove-Item "$rel/*.lib","$rel/*.exp" -ErrorAction SilentlyContinue
+          $exe = Get-ChildItem $rel -Filter *.exe | Select-Object -First 1
+          if (-not $exe) { throw 'No .exe in the build output' }
+
+          # Smoke test: the app must start and still be running 30 seconds later (a missing DLL
+          # or a crash during start-up ends the process before that).
+          $p = Start-Process $exe.FullName -PassThru
+          Start-Sleep -Seconds 30
+          if ($p.HasExited) { throw "The app exited during start-up (exit code $($p.ExitCode))" }
+          Write-Host "App still running after 30s (pid $($p.Id))"
+          Stop-Process -Id $p.Id -Force
+          Start-Sleep -Seconds 3
+          New-Item -ItemType Directory -Force out | Out-Null
+          Compress-Archive -Path "$rel/*" -DestinationPath "out/azo-clinic-windows-$name.zip" -Force
+
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $inno = 'C:\Program Files (x86)\Inno Setup 6'
+            if (-not (Test-Path "$inno\ISCC.exe")) { choco install innosetup -y --no-progress | Out-Null }
+            $env:PATH = "$inno;$env:PATH"
+          }
+          iscc /Qp "/DAppVersion=$name" "/DSourceDir=$((Resolve-Path $rel).Path)" "/DExeName=$($exe.Name)" "/DOutDir=$((Resolve-Path out).Path)" "/DOutName=azo-clinic-windows-$name-setup" clinic-app/tool/windows/installer.iss
+          Get-ChildItem out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: azo-clinic-windows-${{ steps.v.outputs.name }}
+          path: out/*
+          retention-days: 14
+
+      # The APK workflow creates the release for this version; wait for it, then add these files.
+      - name: Attach to release
+        if: github.ref_name == env.RELEASE_BRANCH
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="app-v${{ steps.v.outputs.name }}"
+          for i in $(seq 1 60); do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null | grep -q false; then
+              gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
+              echo "Attached to $TAG"
+              exit 0
+            fi
+            echo "Waiting for $TAG to be published ($i/60)"
+            sleep 60
+          done
+          echo "::error::$TAG was never published"
+          exit 1

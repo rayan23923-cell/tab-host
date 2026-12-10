@@ -26,6 +26,8 @@ class ClinicHostInitProvider : ContentProvider() {
         if (ServerSettingsStore(context).autoBackupEnabled) {
             BackupWorker.schedule(context)
         }
+        // Standalone server app only: its own update checks (no-op inside clinic-app).
+        com.clinichost.app.update.UpdateWorker.schedule(context)
         return true
     }
 

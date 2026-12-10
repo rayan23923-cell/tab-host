@@ -7,7 +7,8 @@ import '../models/clinic_user.dart';
 import '../services/firebase_guard.dart';
 
 class L10nProvider with ChangeNotifier {
-  Locale _locale = const Locale('en');
+  // Arabic unless the user picked another language.
+  Locale _locale = const Locale('ar');
   Map<String, String> _translations = {};
   bool _isLoading = false;
   String _clinicName = 'آزو';
@@ -119,6 +120,12 @@ class L10nProvider with ChangeNotifier {
 
   Future<void> _loadLocale() async {
     final prefs = await SharedPreferences.getInstance();
+    // Arabic became the default in Dec 2026: switch every install to it once, after which the
+    // user's own choice in settings sticks.
+    if (prefs.getBool('arabic_default_applied') != true) {
+      await prefs.setString('language_code', 'ar');
+      await prefs.setBool('arabic_default_applied', true);
+    }
     final String? languageCode = prefs.getString('language_code');
     if (languageCode != null) {
       _locale = Locale(languageCode);
@@ -162,19 +169,36 @@ class L10nProvider with ChangeNotifier {
     // In a real app, you would load from assets/lang/en.json or ar.json
     // For this implementation, we will use a hardcoded map for speed and reliability
     _translations = _getTranslationsForLocale(_locale.languageCode);
+    _fallbackTranslations = null;
     
     _isLoading = false;
     notifyListeners();
   }
 
+  Map<String, String>? _fallbackTranslations;
+
   String translate(String key, {Map<String, dynamic>? arguments}) {
-    String value = _translations[key] ?? key;
+    // A key missing from this language falls back to the other one, so a raw key never shows.
+    String? found = _translations[key];
+    if (found == null) {
+      _fallbackTranslations ??= _getTranslationsForLocale(_locale.languageCode == 'ar' ? 'en' : 'ar');
+      found = _fallbackTranslations![key];
+    }
+    String value = found ?? _humanizeKey(key);
     if (arguments != null && arguments.isNotEmpty) {
       arguments.forEach((k, v) {
         value = value.replaceAll('{$k}', v.toString());
       });
     }
     return value;
+  }
+
+  /// "ph_drugs_found" -> "Drugs found": last resort for a key no language has.
+  static String _humanizeKey(String key) {
+    var k = key.startsWith('ph_') ? key.substring(3) : key;
+    k = k.replaceAll('_', ' ').trim();
+    if (k.isEmpty) return key;
+    return k[0].toUpperCase() + k.substring(1);
   }
 
   Map<String, String> _getTranslationsForLocale(String lang) {
@@ -399,7 +423,11 @@ class L10nProvider with ChangeNotifier {
         'new_prescription': 'وصفة جديدة',
         'drug_search_hint': 'ابحث عن الدواء بالاسم...',
         'notes_hint': 'ملاحظات طبية / تعليمات',
+        'expand_editor': 'فتح محرر الكتابة بملء الشاشة',
         'print_save': 'طباعة وحفظ',
+        'services': 'الخدمات والأسعار',
+        'subscription': 'الاشتراك',
+        'printing_settings': 'إعدادات الطباعة',
         'printing': 'جاري الطباعة...',
         'unknown': 'غير معروف',
         'history_title': 'سجل الوصفات',
@@ -457,6 +485,9 @@ class L10nProvider with ChangeNotifier {
         'underline': 'تحته خط',
         'invert': 'عكس الألوان',
         'receive_announcements': 'استقبال النداءات',
+        'web_receiver_hint': 'هذا المتصفح سينطق كل نداء من أي جهاز في العيادة ويعرضه بملء الشاشة، عبر السيرفر مباشرة.',
+        'web_tap_to_enable_sound': 'اضغط هنا لتفعيل صوت النداء',
+        'web_sound_enabled': 'تم تفعيل صوت النداء',
         'receiver_mode_desc': 'تحويل هذا الجهاز إلى شاشة عرض كبيرة للانتظار',
         'receiver_mode': 'وضع المستقبل',
         'discovered_receivers': 'أجهزة الاستقبال المكتشفة',
@@ -501,6 +532,7 @@ class L10nProvider with ChangeNotifier {
         'allergy_warning_msg': 'عفواً! هذا الدواء يحتوي على مكونات قد تسبب حساسية للمريض.',
         'pregnancy_warning_msg': 'تحذير! هذا الدواء غير مستحسن للحوامل.',
         'todo_list': 'قائمة المهام',
+        'inventory_todo': 'مهام الجرد',
         'notes': 'الملاحظات',
         'prefix': 'اللقب',
         'suffix': 'اللاحقة',
@@ -1471,6 +1503,14 @@ class L10nProvider with ChangeNotifier {
         'pharmacy_tabs_alerts_desc': 'تنبيهات انخفاض المخزون وصلاحية الأدوية',
         'pharmacy_tabs_history_desc': 'سجل عمتيات البيع والاستيراد',
         'pharmacy_tabs_label_desc': 'تصميم وطباعة ملصقات الأدوية',
+        'pharmacy_returns_desc': 'إرجاع مواد مباعة من الزبائن',
+        'pharmacy_customers_desc': 'ديون الزبائن والتسديد ونقاط الولاء',
+        'pharmacy_supplier_accounts_desc': 'حسابات الموردين والتسديد والإرجاع للمورد',
+        'pharmacy_shift_desc': 'فتح وإغلاق الوردية وعدّ الصندوق',
+        'pharmacy_insights_desc': 'قائمة الطلب وتحليل الأصناف',
+        'pharmacy_stock_count_desc': 'جلسة الجرد واعتماد الفروقات',
+        'pharmacy_price_tools_desc': 'تعديل الأسعار بالجملة والاستيراد من Excel',
+        'pharmacy_settings_desc': 'إعدادات الصيدلية: سعر الدولار ونقاط الولاء',
         
         'appointments_desc': 'عرض وإدارة جدول المواعيد',
         'appointments_create_desc': 'حجز مواعيد جديدة للمرضى',
@@ -1555,6 +1595,10 @@ class L10nProvider with ChangeNotifier {
         'rescan': 'إعادة البحث',
         'use_this_server': 'استخدام هذا الخادم',
         'invalid_server_address': 'عنوان الخادم غير صالح',
+        'ph_batch': 'الدفعة',
+        'ph_mfr': 'الشركة المصنعة',
+        'patient': 'المريض',
+        'desc_close': 'إغلاق',
       };
 
     } else {
@@ -1754,7 +1798,11 @@ class L10nProvider with ChangeNotifier {
         'new_prescription': 'New Prescription',
         'drug_search_hint': 'Search for drug by name...',
         'notes_hint': 'Medical Notes / Instructions',
+        'expand_editor': 'Open full-screen editor',
         'print_save': 'Print & Save',
+        'services': 'Services',
+        'subscription': 'Subscription',
+        'printing_settings': 'Printing settings',
         'printing': 'Printing...',
         'unknown': 'Unknown',
         'history_title': 'Prescription History',
@@ -1812,6 +1860,9 @@ class L10nProvider with ChangeNotifier {
         'underline': 'Underline',
         'invert': 'Invert',
         'receive_announcements': 'Receive Announcements',
+        'web_receiver_hint': 'This browser will speak every call made on any clinic device and show it full screen, straight from the server.',
+        'web_tap_to_enable_sound': 'Tap here to turn on call sound',
+        'web_sound_enabled': 'Call sound is on',
         'receiver_mode_desc': 'Turn this device into a large waiting display',
         'receiver_mode': 'Receiver Mode',
         'discovered_receivers': 'Discovered Receivers',
@@ -1856,6 +1907,7 @@ class L10nProvider with ChangeNotifier {
         'allergy_warning_msg': 'Oops! This drug has components the patient is allergic to.',
         'pregnancy_warning_msg': 'Warning! This drug is not recommended for pregnant women.',
         'todo_list': 'To-Do List',
+        'inventory_todo': 'Inventory To-Do',
         'notes': 'Notes',
         'prefix': 'Prefix',
         'suffix': 'Suffix',
@@ -2477,6 +2529,14 @@ class L10nProvider with ChangeNotifier {
         'pharmacy_tabs_alerts_desc': 'Low stock and expiry alerts',
         'pharmacy_tabs_history_desc': 'Sales and import history',
         'pharmacy_tabs_label_desc': 'Design and print drug labels',
+        'pharmacy_returns_desc': 'Take back items customers bought',
+        'pharmacy_customers_desc': 'Customer debts, payments and loyalty points',
+        'pharmacy_supplier_accounts_desc': 'Supplier accounts, payments and returns to supplier',
+        'pharmacy_shift_desc': 'Open and close the cash shift and count the drawer',
+        'pharmacy_insights_desc': 'Reorder list and item insights',
+        'pharmacy_stock_count_desc': 'Stock count sessions and applying the differences',
+        'pharmacy_price_tools_desc': 'Bulk price changes and Excel import',
+        'pharmacy_settings_desc': 'Pharmacy settings: dollar rate and loyalty points',
         
         'appointments_desc': 'View and manage appointment schedule',
         'appointments_create_desc': 'Book new appointments for patients',
@@ -2561,6 +2621,130 @@ class L10nProvider with ChangeNotifier {
         'rescan': 'Rescan',
         'use_this_server': 'Use this server',
         'invalid_server_address': 'Invalid server address',
+        // Pharmacy (English for keys that only had Arabic)
+        'ph_search_drugs_hint': 'Search drugs...',
+        'ph_no_drugs_found': 'No drugs found',
+        'ph_no_matching_drugs': 'No drugs match "{query}"',
+        'ph_low_stock': 'Low stock',
+        'ph_manage_cats': 'Manage categories',
+        'ph_sync_desc': 'Paste the drug JSON below to import or update the national drug catalog.',
+        'ph_import_json_hint': '[{"code": "...", "name": "...", ...}]',
+        'ph_import_btn': 'Import now',
+        'ph_delete_drug_confirm': 'Are you sure you want to delete {name}?',
+        'ph_no_drugs_cat': 'No drugs found in these categories',
+        'ph_no_drugs_match': 'No drugs match "{query}"',
+        'ph_stock': 'Stock:',
+        'ph_strength': 'Strength',
+        'ph_add_manual': 'Add manually',
+        'ph_sync_title': 'Sync national catalog',
+        'ph_sync_content': 'Paste the drug JSON below to import or update the national drug catalog.',
+        'ph_drug_cats': 'Drug categories',
+        'ph_form_cats': 'Dosage forms',
+        'ph_delete_drug_title': 'Delete drug',
+        'ph_new_drug_cat': 'New drug category',
+        'ph_edit_drug_cat': 'Edit drug category',
+        'ph_cat_name_label': 'Category name',
+        'ph_delete_cat_title': 'Delete category?',
+        'ph_delete_cat_confirm': 'Delete the category "{name}"?',
+        'ph_new_form_cat': 'New dosage form',
+        'ph_add_new_drug': 'Add new drug',
+        'ph_edit_drug': 'Edit drug',
+        'ph_gallery': 'Gallery',
+        'ph_camera': 'Camera',
+        'ph_search_master_catalog': 'Search the master catalog',
+        'ph_search_name_code_hint': 'Search by name or code...',
+        'ph_manual_entry_details': 'Manual entry / details:',
+        'ph_drug_name_label': 'Drug name',
+        'ph_national_code_label': 'National code',
+        'ph_strength_label': 'Strength',
+        'ph_usage_ar_label': 'Usage (Arabic)',
+        'ph_usage_hint': 'Usage instructions...',
+        'ph_drug_cat_label': 'Drug category',
+        'ph_form_cat_label': 'Dosage form',
+        'ph_batch_label': 'Batch number',
+        'ph_manufacturer_label': 'Manufacturer',
+        'ph_supplier_label': 'Supplier',
+        'ph_expiry_label': 'Expiry date',
+        'ph_quantity_label': 'Quantity',
+        'ph_box_label': 'Box / container',
+        'ph_position_label': 'Position in box',
+        'ph_print_on_save': 'Print label on save',
+        'ph_save_drug': 'Save drug',
+        'ph_update_drug': 'Update drug',
+        'ph_name_required': 'Name is required',
+        'ph_drug_added': 'Drug added',
+        'ph_drug_updated': 'Drug updated',
+        'ph_manage_drug_cats': 'Manage drug categories',
+        'ph_manage_form_cats': 'Manage dosage forms',
+        'ph_manage_suppliers': 'Manage suppliers',
+        'ph_manage_boxes': 'Manage boxes',
+        'ph_confidence': 'Confidence: {value}%',
+        'ph_capture_scan': 'Capture & scan',
+        'ph_processing_image': 'Processing image...',
+        'ph_edit_drug_details': 'Edit drug details',
+        'ph_ocr_error': 'Text recognition error: {error}',
+        'ph_processing': 'Processing...',
+        'ph_date_format_hint': 'MM/YYYY or DD/MM/YYYY',
+        'ph_imported_drug_label': 'Imported drug',
+        'ph_import_local': 'Import to local stock',
+        'ph_no_pending_req': 'No pending requests from doctors',
+        'ph_process': 'Process',
+        'ph_send_to_pos': 'Send to sales',
+        'ph_added_to_cart': '{name} added to the cart',
+        'ph_confirm_sale': 'Confirm sale',
+        'ph_sale_recorded': 'Sale recorded',
+        'ph_scan_on': 'Scanning on',
+        'ph_scan_off': 'Scanning off',
+        'ph_empty_cart': 'The cart for {name} is empty',
+        'ph_scan_search_hint': 'Scan with the camera or search above',
+        'ph_unit_label': 'Unit',
+        'ph_dosage_form': 'Dosage form',
+        'ph_pack_unit': 'Pack unit',
+        'ph_checkout': 'Checkout',
+        'ph_total': 'Total',
+        'ph_quantity': 'Quantity',
+        'ph_remove_cart': 'Remove from cart',
+        'ph_update': 'Update',
+        'ph_browse_drugs': 'Browse drugs',
+        'ph_scanned_label': 'Scanned: {value}',
+        'ph_search_hint_browser': 'Search by name or barcode...',
+        'ph_clear': 'Clear',
+        'ph_drugs_found': '{count} drugs found',
+        'ph_clear_filters': 'Clear all filters',
+        'ph_match': 'Match',
+        'ph_stock_label': 'Stock: {count}',
+        'ph_all_categories': 'All categories',
+        'ph_all_forms': 'All forms',
+        'ph_all_boxes': 'All boxes',
+        'ph_expiring_soon': 'Expiring soon',
+        'ph_no_alerts': 'No active alerts',
+        'ph_total_income': 'Total income',
+        'ph_total_expenses': 'Total expenses',
+        'ph_sale': 'Sale',
+        'ph_purchase': 'Purchase',
+        'ph_units': 'Units',
+        'ph_select_drug': 'Select drug',
+        'ph_price_label': 'Price: {amount}',
+        'ph_box_added': 'Box added',
+        'ph_edit_box_title': 'Rename box',
+        'ph_box_name_label': 'Box name',
+        'ph_delete_box_title': 'Delete box',
+        'ph_delete_box_confirm': 'Delete "{box}"? Drugs stored in it will be unassigned.',
+        'ph_new_box_label': 'New box / container name',
+        'ph_box_hint': 'e.g. Shelf A, Fridge 1',
+        'ph_drugs_stored_here': '{count} drugs stored here',
+        'ph_add_supplier_tooltip': 'Add supplier',
+        'ph_no_suppliers': 'No suppliers added yet.',
+        'ph_add_supplier': 'Add supplier',
+        'ph_edit_supplier': 'Edit supplier',
+        'ph_delete_supplier_title': 'Delete supplier',
+        'ph_delete_supplier_confirm': 'Are you sure you want to delete {name}?',
+        'ph_smart_drug_add_title': 'Smart drug add (OCR)',
+        'ph_add_to_cart_btn': 'Add to cart',
+        'ph_batch': 'Batch',
+        'ph_mfr': 'Manufacturer',
+        'patient': 'Patient',
+        'desc_close': 'Close',
       };
     }
   }

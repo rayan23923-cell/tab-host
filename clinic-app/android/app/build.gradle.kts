@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -5,6 +7,20 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
     id("com.google.gms.google-services")
 }
+
+// One fixed signing key for every build, wherever it's built. Android only installs an update
+// over an existing app when both are signed with the same key; with a different key the old app
+// must be uninstalled first, and uninstalling deletes the clinic's database. key.properties
+// (not committed) names the keystore: storeFile, storePassword, keyAlias, keyPassword.
+val signingProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+// "clinic" builds the clinic-only edition (no bundled server, no "Clinic Host" icon); anything
+// else, or nothing, builds the edition with the server. Set by the AZO_EDITION environment
+// variable or -Pazo.edition=clinic.
+val clinicOnly = ((findProperty("azo.edition") as String?) ?: System.getenv("AZO_EDITION") ?: "server") == "clinic"
 
 android {
     namespace = "com.example.mikrotik_manager"
@@ -42,11 +58,20 @@ android {
         multiDexEnabled = true
     }
 
+    signingConfigs {
+        if (signingProps.getProperty("storeFile") != null) {
+            create("clinic") {
+                storeFile = rootProject.file(signingProps.getProperty("storeFile"))
+                storePassword = signingProps.getProperty("storePassword")
+                keyAlias = signingProps.getProperty("keyAlias")
+                keyPassword = signingProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("clinic") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = false
             isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro")
@@ -57,8 +82,13 @@ android {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+    // FileProvider, to hand a downloaded update APK to the system installer.
+    implementation("androidx.core:core-ktx:1.13.1")
     // The clinic server, bundled so one install provides both apps — see settings.gradle.kts.
-    implementation(project(":clinic_host"))
+    // The clinic-only edition, for every device except the one that runs the server, leaves it
+    // out: build it with AZO_EDITION=clinic. Both editions share the package name and signing key,
+    // so a device can move from one to the other by installing the other APK, keeping its data.
+    if (!clinicOnly) implementation(project(":clinic_host"))
 }
 
 // `kotlinOptions {}` is a compile error in Kotlin 2.2+ build scripts — compilerOptions is its

@@ -1,0 +1,5 @@
+{
+  "ar": "• بيع مواد غير مسجلة (دواء أو مستلزمات) من نقطة البيع بسعر تكتبه، مع اقتراح إضافتها للمخزون وتقرير بها.\n• زر تحديث داخل التطبيق يثبت النسخ الجديدة دون فقدان البيانات.",
+  "en": "• Sell items not in stock (drugs or supplies) from the POS at a typed price, with a prompt to add them to stock and a report.\n• In-app update button that installs new versions without losing data.",
+  "mandatory": false
+}
