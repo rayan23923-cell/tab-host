@@ -64,7 +64,7 @@ const List<DrugForm> kDrugForms = [
   ], ['cream', 'كريم'], topical: true),
   DrugForm('ointment', 'Ointment', 'مرهم', Icons.back_hand_outlined, [
     DoseOption('طبقة رقيقة', 'a thin layer'),
-  ], ['oint', 'ointment', 'مرهم'], topical: true),
+  ], ['oint', 'ointment', 'paste', 'orabase', 'مرهم', 'معجون'], topical: true),
   DrugForm('gel', 'Gel', 'جل', Icons.back_hand_outlined, [
     DoseOption('طبقة رقيقة', 'a thin layer'),
   ], ['gel', 'جل', 'جيل'], topical: true),

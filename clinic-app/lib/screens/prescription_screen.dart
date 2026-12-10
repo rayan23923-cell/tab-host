@@ -21,6 +21,7 @@ import '../data/pharmacy_data.dart';
 import '../services/prescription_printer.dart';
 import '../widgets/custom_drug_sheet.dart';
 import '../widgets/full_screen_text_editor.dart';
+import '../widgets/ready_prescriptions_section.dart';
 
 class PrescriptionScreen extends StatefulWidget {
   final String? patientName;
@@ -162,6 +163,14 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                       ],
                     ),
                   ),
+                ),
+                const SizedBox(height: 16),
+
+                // One tap adds the usual drugs for a diagnosis, each still editable below.
+                ReadyPrescriptionsSection(
+                  isArabic: l10n.isArabic,
+                  canModify: context.watch<PermissionProvider>().canModifyData,
+                  patientAllergies: _patientAllergies(),
                 ),
                 const SizedBox(height: 16),
                 
@@ -342,6 +351,25 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                             },
                           );
                         }
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    // A drug that isn't in any list: name it, pick its form and dosing.
+                    Container(
+                      decoration: BoxDecoration(
+                        color: Colors.teal.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: IconButton(
+                        icon: const Icon(Icons.add_box_outlined, color: Colors.teal),
+                        tooltip: l10n.isArabic ? 'إضافة دواء غير موجود بالقائمة' : 'Add a drug that is not in the list',
+                        onPressed: context.watch<PermissionProvider>().canModifyData
+                            ? () {
+                                final typed = _autocompleteController?.text.trim() ?? '';
+                                _autocompleteController?.clear();
+                                _addCustomDrug(typed);
+                              }
+                            : null,
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -633,6 +661,12 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
         ),
       ),
     );
+  }
+
+  String _patientAllergies() {
+    final id = context.read<PrescriptionProvider>().patientId;
+    if (id == null) return '';
+    return Provider.of<PatientProvider>(context, listen: false).getPatientById(id)?.allergies ?? '';
   }
 
   List<String> _checkSafetyConflicts(Drug drug) {
