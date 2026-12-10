@@ -79,6 +79,31 @@ begin
   Result := '';
 end;
 
+// The panel's self-update runs this installer with /VERYSILENT /AZOUPDATE /AZOLAUNCH=tray|show.
+function IsAzoUpdate(): Boolean;
+begin
+  Result := Pos('/AZOUPDATE', Uppercase(GetCmdTail)) > 0;
+end;
+
+// After a self-update, start the panel again (it starts the server), whether the update worked
+// or not: on failure Inno has rolled back, and the earlier panel reports the failed update.
+// As the signed-in user, never elevated, even when this installer ran as administrator.
+procedure DeinitializeSetup();
+var
+  Code: Integer;
+  Dir, Exe: String;
+begin
+  if not IsAzoUpdate() then Exit;
+  try
+    Dir := ExpandConstant('{app}');
+  except
+    Dir := ExpandConstant('{param:DIR|}');
+  end;
+  Exe := AddBackslash(Dir) + '{#ExeName}';
+  if FileExists(Exe) then
+    ExecAsOriginalUser(Exe, '--updated=' + ExpandConstant('{param:AZOLAUNCH|tray}'), Dir, SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
 function InitializeUninstall(): Boolean;
 begin
   StopServer();

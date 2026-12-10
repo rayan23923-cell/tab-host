@@ -13,6 +13,30 @@ class SystemUsersScreen extends StatefulWidget {
 }
 
 class _SystemUsersScreenState extends State<SystemUsersScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // Pull accounts added on other devices and send any still waiting on this one.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<PermissionProvider>().refreshUsersFromServer();
+    });
+  }
+
+  String _addUserMessage(String code, bool ar) {
+    switch (code) {
+      case kUserSavedOffline:
+        return ar
+            ? 'لا يوجد اتصال بالسيرفر، حُفظ المستخدم على هذا الجهاز وسيُرسل تلقائياً عند عودة الاتصال'
+            : 'No server connection; the user is saved on this device and will be sent automatically';
+      case 'USERNAME_TAKEN':
+        return ar ? 'اسم المستخدم مستخدم مسبقاً، اختر اسماً آخر' : 'This username is already in use';
+      case 'EMAIL_TAKEN':
+        return ar ? 'البريد الإلكتروني مستخدم مسبقاً' : 'This email is already in use';
+      default:
+        return ar ? 'لم يُحفظ المستخدم في السيرفر ($code)' : 'The server did not save the user ($code)';
+    }
+  }
+
   void _showUserDialog([ClinicUser? user]) {
     final permissions = context.read<PermissionProvider>();
     final l10n = context.read<L10nProvider>();
@@ -167,7 +191,14 @@ class _SystemUsersScreenState extends State<SystemUsersScreen> {
                   permissions.updateUser(newUser);
                   debugPrint('Updated user: ${newUser.username} with ${newUser.permissions.length} permissions');
                 } else {
-                  permissions.addUser(newUser);
+                  final messenger = ScaffoldMessenger.of(this.context);
+                  final ar = l10n.isArabic;
+                  permissions.addUser(newUser).then((code) {
+                    final text = code == null
+                        ? (ar ? 'تم حفظ المستخدم في السيرفر' : 'User saved on the server')
+                        : _addUserMessage(code, ar);
+                    messenger.showSnackBar(SnackBar(content: Text(text)));
+                  });
                   debugPrint('Added user: ${newUser.username} with ${newUser.permissions.length} permissions');
                 }
 

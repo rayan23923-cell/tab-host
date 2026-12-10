@@ -39,6 +39,13 @@ class ExposedClinicUserRepository(private val database: Database) : ClinicUserRe
 
     override suspend fun findByEmail(email: String): ClinicUser? = query {
         ClinicUsersTable.selectAll().where { ClinicUsersTable.email eq email }.map(::toUser).singleOrNull()
+            // Emails typed on a phone keyboard often arrive capitalised ("Ali@clinic.com");
+            // fall back to a case-insensitive match so they still resolve.
+            ?: ClinicUsersTable.selectAll().map(::toUser).filter { it.email.equals(email, ignoreCase = true) }.singleOrNull()
+    }
+
+    override suspend fun findByUsername(username: String): List<ClinicUser> = query {
+        ClinicUsersTable.selectAll().map(::toUser).filter { it.username.trim().equals(username.trim(), ignoreCase = true) }
     }
 
     override suspend fun listForClinic(clinicId: String): List<ClinicUser> = query {
