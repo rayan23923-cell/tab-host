@@ -13,7 +13,6 @@ class QRScannerDialog extends StatefulWidget {
 
 class _QRScannerDialogState extends State<QRScannerDialog> {
   final MobileScannerController controller = MobileScannerController();
-  bool _isTorchOn = false;
   bool _done = false;
 
   final TextEditingController _manual = TextEditingController();
@@ -50,20 +49,7 @@ class _QRScannerDialogState extends State<QRScannerDialog> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                if (!kIsWeb)
-                  IconButton(
-                    icon: Icon(
-                      _isTorchOn ? Icons.flash_on : Icons.flash_off,
-                      color: _isTorchOn ? Colors.amber : Colors.grey,
-                    ),
-                    onPressed: () {
-                      controller.toggleTorch();
-                      setState(() {
-                        _isTorchOn = !_isTorchOn;
-                      });
-                    },
-                    tooltip: 'Toggle Flash',
-                  ),
+                TorchToggleButton(controller: controller),
                 IconButton(
                   icon: const Icon(Icons.cameraswitch),
                   onPressed: () => controller.switchCamera(),

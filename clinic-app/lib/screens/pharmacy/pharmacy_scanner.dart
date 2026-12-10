@@ -97,8 +97,7 @@ class _PharmacyScannerPageState extends State<PharmacyScannerPage> {
         foregroundColor: Colors.white,
         title: Text(widget.title ?? ph(context, 'scan_box')),
         actions: [
-          if (phCameraAvailable && !kIsWeb)
-            IconButton(icon: const Icon(Icons.flash_on), onPressed: () => _controller.toggleTorch()),
+          if (phCameraAvailable) TorchToggleButton(controller: _controller, color: Colors.white),
           if (phCameraAvailable)
             IconButton(icon: const Icon(Icons.cameraswitch), onPressed: () => _controller.switchCamera()),
         ],
