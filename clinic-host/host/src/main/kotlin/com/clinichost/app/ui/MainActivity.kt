@@ -217,7 +217,10 @@ private fun ClinicHostScreen(
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 SimpleDashboard(
                     status = status,
+                    hotspotStatus = hotspotStatus,
                     settings = settings,
+                    onStartHotspot = onStartHotspot,
+                    onStopHotspot = onStopHotspot,
                     onRequestBatteryExemption = onRequestBatteryExemption,
                 )
             }
@@ -832,7 +835,10 @@ private fun PowerSettingsSection(onRequestBatteryExemption: () -> Unit) {
 @Composable
 private fun SimpleDashboard(
     status: ServerStatus,
+    hotspotStatus: HotspotState,
     settings: ServerSettingsStore,
+    onStartHotspot: () -> Unit,
+    onStopHotspot: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -902,9 +908,21 @@ private fun SimpleDashboard(
 
         ServerLinksCard(status = status, settings = settings, arabic = true)
 
+        SimpleHotspotCard(
+            hotspotStatus = hotspotStatus,
+            status = status,
+            settings = settings,
+            onStart = onStartHotspot,
+            onStop = onStopHotspot,
+        )
+
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("الطابعات", fontWeight = FontWeight.Bold)
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    EmojiBadge("🖨️", Color(0xFF007AFF))
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text("الطابعات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
                 PrintersSection(arabic = true)
             }
         }
