@@ -566,11 +566,11 @@ class _LoginScreenState extends State<LoginScreen> {
                                       // Wi-Fi/mobile data is off, even though loopback to
                                       // localhost works fine — apiLogin has its own timeout and
                                       // returns null on any failure, so it's always safe to try.
-                                      // clinic-system logs in by email; a bare username typed here
-                                      // (e.g. "admin") won't resolve — the field still accepts either
-                                      // visually, but only an email reaches the server.
+                                      // clinic-system logs in by email or by a unique username, so
+                                      // staff added with a username only (e.g. a pharmacist) can sign
+                                      // in on any device, not just the one they were added on.
                                       ClinicUser? cloudProfile;
-                                      if (_userController.text.contains('@')) {
+                                      if (_userController.text.trim().isNotEmpty) {
                                         cloudProfile = await authService.apiLogin(
                                           _userController.text.trim(),
                                           _passController.text,
