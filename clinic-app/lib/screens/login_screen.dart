@@ -14,6 +14,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../widgets/health_beauty_loading.dart';
 import '../widgets/server_discovery_dialog.dart';
+import '../services/https_setup.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -67,7 +68,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     showDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('forgot_password')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -193,7 +194,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final result = await showDialog<String>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
+        builder: (context, setState) => AlertDialog(scrollable: true, 
           title: Row(
             children: [
               CircleAvatar(
@@ -566,11 +567,11 @@ class _LoginScreenState extends State<LoginScreen> {
                                       // Wi-Fi/mobile data is off, even though loopback to
                                       // localhost works fine — apiLogin has its own timeout and
                                       // returns null on any failure, so it's always safe to try.
-                                      // clinic-system logs in by email; a bare username typed here
-                                      // (e.g. "admin") won't resolve — the field still accepts either
-                                      // visually, but only an email reaches the server.
+                                      // clinic-system logs in by email or by a unique username, so
+                                      // staff added with a username only (e.g. a pharmacist) can sign
+                                      // in on any device, not just the one they were added on.
                                       ClinicUser? cloudProfile;
-                                      if (_userController.text.contains('@')) {
+                                      if (_userController.text.trim().isNotEmpty) {
                                         cloudProfile = await authService.apiLogin(
                                           _userController.text.trim(),
                                           _passController.text,
@@ -647,6 +648,21 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                   ),
+                  if (kIsWeb)
+                    Center(
+                      child: TextButton.icon(
+                        onPressed: () => HttpsSetup.open(),
+                        icon: Icon(
+                          HttpsSetup.webIsInsecure ? Icons.lock_open_rounded : Icons.verified_user_outlined,
+                          size: 18,
+                          color: HttpsSetup.webIsInsecure ? Colors.orange.shade800 : Colors.green.shade700,
+                        ),
+                        label: Text(
+                          l10n.isArabic ? 'تنزيل شهادة الاتصال الآمن' : 'Download the secure connection certificate',
+                          style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),

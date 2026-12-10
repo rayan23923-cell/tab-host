@@ -97,7 +97,7 @@ class _StockCountScreenState extends State<StockCountScreen> {
     final units = TextEditingController(text: '${now % upp}');
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: Text(d.name),
         content: Row(children: [
           Expanded(

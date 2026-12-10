@@ -71,7 +71,7 @@ Future<void> sendOnWhatsAppAsking(BuildContext context, String text, {String? in
   final ctrl = TextEditingController(text: initial ?? '');
   final ok = await showDialog<bool>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => AlertDialog(scrollable: true, 
       title: Text(ph(ctx, 'send_whatsapp')),
       content: TextField(
         controller: ctrl,

@@ -171,7 +171,7 @@ class _CustomerStatementScreenState extends State<CustomerStatementScreen> {
     final note = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: Text(ph(ctx, 'add_payment')),
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           Text('${ph(ctx, 'balance')}: ${phMoney(ctx, c.balance)}'),

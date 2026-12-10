@@ -108,7 +108,7 @@ class PharmacyNameListScreen extends StatelessWidget {
     final existing = _items(pharmacy).map((e) => e.toLowerCase()).toSet();
     final result = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: Text(current == null ? ph(ctx, 'add') : ph(ctx, 'edit')),
         content: Form(
           key: formKey,

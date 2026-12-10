@@ -188,6 +188,40 @@ class AuthAndClinicRouteTest {
     }
 
     @Test
+    fun `username-only staff are all stored, listed, and can log in by username`() = testApplication {
+        installTestApp(dbFile)
+        val admin = client.login(TestSupport.ADMIN_EMAIL, TestSupport.ADMIN_PASSWORD)
+        val clinicId = admin.user.clinicId
+
+        suspend fun create(username: String): HttpResponse = client.post("/api/v1/clinics/$clinicId/users") {
+            header(HttpHeaders.Authorization, "Bearer ${admin.accessToken}")
+            contentType(ContentType.Application.Json)
+            setBody(
+                json.encodeToString(
+                    CreateClinicUserRequest.serializer(),
+                    CreateClinicUserRequest(username, email = "", password = "pw123456", defaultRole = "PHARMACIST", permissions = listOf("pharmacy")),
+                ),
+            )
+        }
+
+        // Two users with no email used to collide on the unique email column (EMAIL_TAKEN).
+        assertEquals(HttpStatusCode.Created, create("pharmacy").status)
+        assertEquals(HttpStatusCode.Created, create("pharmacy2").status)
+        assertEquals(HttpStatusCode.Conflict, create(" Pharmacy ").status)
+
+        val listResponse = client.get("/api/v1/clinics/$clinicId/users") {
+            header(HttpHeaders.Authorization, "Bearer ${admin.accessToken}")
+        }
+        val users = json.decodeFromString(serializer<List<ClinicUserResponse>>(), listResponse.bodyAsText())
+        assertTrue(users.any { it.username == "pharmacy" && it.defaultRole == "PHARMACIST" })
+        assertTrue(users.any { it.username == "pharmacy2" })
+
+        val token = client.login("Pharmacy", "pw123456")
+        assertEquals("pharmacy", token.user.username)
+        assertEquals("PHARMACIST", token.user.defaultRole)
+    }
+
+    @Test
     fun `a staff user without system_users permission gets 403 managing users`() = testApplication {
         installTestApp(dbFile)
         val superAdminToken = client.login(TestSupport.ADMIN_EMAIL, TestSupport.ADMIN_PASSWORD)

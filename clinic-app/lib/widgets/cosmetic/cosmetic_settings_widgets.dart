@@ -391,7 +391,7 @@ class ListSettingsTab extends StatelessWidget {
     final l10n = context.read<L10nProvider>();
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: Text(hint),
         content: TextField(
           controller: controller,

@@ -279,7 +279,7 @@ class _AddPatientScreenState extends State<AddPatientScreen> {
                               if (mounted) {
                                 final notes = await showDialog<String>(
                                   context: context,
-                                  builder: (ctx) => AlertDialog(
+                                  builder: (ctx) => AlertDialog(scrollable: true, 
                                     title: const Text('Add Appointment Notes'),
                                     content: TextField(
                                       autofocus: true,

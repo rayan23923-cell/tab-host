@@ -203,7 +203,7 @@ class TemplateListScreen extends StatelessWidget {
     showDialog(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
+        builder: (context, setState) => AlertDialog(scrollable: true, 
           title: const Text('New Template'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -280,7 +280,7 @@ class TemplateListScreen extends StatelessWidget {
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: const Text('Rename Template'),
         content: TextField(
           controller: controller,

@@ -708,7 +708,7 @@ Widget _buildFilterSection(BuildContext context, L10nProvider l10n) {
     return showDialog(
       context: context,
       builder: (context) {
-        return AlertDialog(
+        return AlertDialog(scrollable: true, 
           title: Text(status == 'paid' 
             ? (Provider.of<L10nProvider>(context).translate('confirm_full_payment') ?? 'Confirm Full Payment') 
             : (Provider.of<L10nProvider>(context).translate('enter_partial_payment') ?? 'Enter Partial Payment')),

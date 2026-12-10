@@ -247,7 +247,7 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
     final ctrl = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: Text(ph(ctx, 'price_in_usd')),
         content: TextField(
           controller: ctrl,

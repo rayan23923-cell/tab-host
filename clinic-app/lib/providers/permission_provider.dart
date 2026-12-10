@@ -14,6 +14,10 @@ import '../services/clinic_system_api_service.dart';
 import '../services/firebase_guard.dart';
 import 'dart:async';
 
+/// Returned by [PermissionProvider.addUser] when the account was kept on this device because the
+/// server could not be reached; it is sent automatically on the next sync.
+const String kUserSavedOffline = 'SAVED_OFFLINE';
+
 enum UserRole { admin, doctor, reception, accountant, pharmacist, laboratory, cosmetic, xrayTechnician, dentist }
 
 class PermissionProvider with ChangeNotifier {
@@ -187,7 +191,11 @@ class PermissionProvider with ChangeNotifier {
 
   Future<void> _fetchUsersFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    // 'main_clinic' is the on-prem server's real clinic id (AdminBootstrap.DEFAULT_CLINIC_ID), so
+    // it syncs like any other. Skipping it used to keep every staff account added on the default
+    // clinic on this device only: the server never had it, so it could not be found or log in.
+    if (clinicId == null || !_api.isLoggedIn) return;
+    await _pushUnsyncedUsers(clinicId);
     try {
       final raw = await _api.listClinicUsers(clinicId);
       // Only active accounts are kept locally — a deactivated user (see [deleteUser]) should
@@ -218,6 +226,9 @@ class PermissionProvider with ChangeNotifier {
       debugPrint('PermissionProvider: Error fetching users: $e');
     }
   }
+
+  /// Re-reads the staff list from the server (and sends accounts still waiting on this device).
+  Future<void> refreshUsersFromServer() => _fetchUsersFromApi();
 
   void _updateSavedUsersFromList() {
     bool changed = false;
@@ -397,7 +408,7 @@ class PermissionProvider with ChangeNotifier {
 
   Future<String> syncWithCloudBidirectional() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic') return 'Sync Skipped: Clinic Not Ready';
+    if (clinicId == null) return 'Sync Skipped: Clinic Not Ready';
 
     _isSyncing = true;
     notifyListeners();
@@ -451,27 +462,71 @@ class PermissionProvider with ChangeNotifier {
   /// (unlike most other domains here, it never accepts a client-supplied one), so [user]'s
   /// locally-generated id is reconciled to the real one via [updateUserId] once the request
   /// succeeds.
-  Future<void> addUser(ClinicUser user) async {
+  ///
+  /// Returns null when the server stored the account. When the server refuses it (e.g. the
+  /// username or email is already used) the local copy is dropped again and the server's reason
+  /// is returned, so the screen can say why instead of showing a user that doesn't exist. When
+  /// the server can't be reached the account stays on this device and [kUserSavedOffline] is
+  /// returned; it is sent on the next successful sync ([_pushUnsyncedUsers]).
+  Future<String?> addUser(ClinicUser user) async {
     ClinicUser u = user.defaultRole == UserRole.admin ? user.copyWith(permissions: List.from(allFeatures)) : user;
-    _users.add(u); _hasLocalChanges = true; await _saveUsers();
+    u = u.copyWith(username: u.username.trim(), email: u.email.trim());
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    if (clinicId != 'main_clinic') {
-      try {
-        final created = await _api.createClinicUser(
-          clinicId: clinicId,
-          username: u.username,
-          email: u.email,
-          password: u.password,
-          defaultRole: u.defaultRole.name,
-          permissions: u.permissions,
-        );
-        final serverId = created['id'] as String;
-        if (serverId != u.id) await updateUserId(u.id, serverId);
-      } catch (e) {
-        debugPrint('PermissionProvider: create user failed for ${u.username}: $e');
+    final dup = _users.any((x) => x.id != u.id && x.username.trim().toLowerCase() == u.username.toLowerCase());
+    if (dup) return 'USERNAME_TAKEN';
+    _users.add(u); _hasLocalChanges = true; await _saveUsers();
+    notifyListeners();
+    String? result;
+    try {
+      await _createOnServer(clinicId, u);
+    } on ClinicSystemApiException catch (e) {
+      debugPrint('PermissionProvider: create user failed for ${u.username}: $e');
+      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500 && e.statusCode != 401) {
+        _users.removeWhere((x) => x.id == u.id);
+        await _saveUsers();
+        result = e.code;
+      } else {
+        result = kUserSavedOffline;
       }
+    } catch (e) {
+      debugPrint('PermissionProvider: create user failed for ${u.username}: $e');
+      result = kUserSavedOffline;
     }
     notifyListeners();
+    return result;
+  }
+
+  Future<void> _createOnServer(String clinicId, ClinicUser u) async {
+    final created = await _api.createClinicUser(
+      clinicId: clinicId,
+      username: u.username,
+      email: u.email,
+      password: u.password,
+      defaultRole: u.defaultRole.name,
+      permissions: u.permissions,
+    );
+    final serverId = created['id'] as String;
+    if (serverId != u.id) await updateUserId(u.id, serverId);
+    // The server fills in a placeholder email for username-only accounts; keep it in step.
+    final serverEmail = created['email'] as String?;
+    final idx = _users.indexWhere((x) => x.id == serverId);
+    if (idx != -1 && serverEmail != null && _users[idx].email != serverEmail) {
+      _users[idx] = _users[idx].copyWith(email: serverEmail);
+      await _saveUsers();
+    }
+  }
+
+  /// Accounts added while the server was unreachable (or by older builds that never sent
+  /// accounts of the default clinic) still carry the device-made numeric id. Send them now.
+  Future<void> _pushUnsyncedUsers(String clinicId) async {
+    final pending = _users.where((u) => !u.isSuperAdmin && u.password.isNotEmpty && RegExp(r'^\d+$').hasMatch(u.id)).toList();
+    for (final u in pending) {
+      try {
+        await _createOnServer(clinicId, u);
+      } catch (e) {
+        debugPrint('PermissionProvider: push of pending user ${u.username} failed: $e');
+      }
+    }
   }
 
   Future<void> updateUser(ClinicUser user) async {
@@ -483,7 +538,7 @@ class PermissionProvider with ChangeNotifier {
     if (_currentUser?.id == u.id) _currentUser = u;
     _hasLocalChanges = true; await _saveUsers();
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    if (clinicId != 'main_clinic') {
+    {
       try {
         await _api.updateClinicUser(
           clinicId: clinicId,
@@ -527,7 +582,7 @@ class PermissionProvider with ChangeNotifier {
     _hasLocalChanges = true;
     await _saveUsers();
     final clinicId = _currentUser?.clinicId ?? user.clinicId;
-    if (clinicId != 'main_clinic') {
+    {
       try {
         await _api.updateClinicUser(
           clinicId: clinicId,
@@ -695,7 +750,7 @@ class PermissionProvider with ChangeNotifier {
     _roleTemplates[role] = List.from(permissions);
     await _saveRoleTemplates();
     final clinicId = _currentUser?.clinicId;
-    if (clinicId != null && clinicId != 'main_clinic') {
+    if (clinicId != null) {
       try {
         await _api.upsertRoleTemplate(clinicId: clinicId, role: role.name, permissions: permissions);
       } catch (e) {
@@ -710,7 +765,7 @@ class PermissionProvider with ChangeNotifier {
   /// untouched for it. See `ClinicSystemApiService.listRoleTemplates`'s doc comment.
   Future<void> _fetchRoleTemplatesFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    if (clinicId == null || !_api.isLoggedIn) return;
     try {
       final raw = await _api.listRoleTemplates(clinicId);
       if (raw.isEmpty) return;

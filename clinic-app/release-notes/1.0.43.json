@@ -1,0 +1,5 @@
+{
+  "ar": "• المستخدمون: إصلاح عدم حفظ المستخدم الجديد (مثل حساب الصيدلية) في السيرفر، فكان لا يظهر عند البحث عنه ولا يستطيع الدخول من جهاز آخر. يُحفظ الآن في السيرفر مباشرة وتظهر رسالة تؤكد الحفظ أو توضّح السبب، والمستخدمون الذين أُضيفوا سابقاً على الجهاز فقط يُرسلون للسيرفر تلقائياً عند فتح صفحة المستخدمين. يمكن الدخول باسم المستخدم أو البريد.",
+  "en": "• Users: fixes new users (such as a pharmacy account) not being saved on the server, so they could not be found or sign in from another device. They are now saved on the server straight away with a message confirming it or giving the reason, and users added earlier on this device only are sent to the server when the users page opens. Sign in works with the username or the email.",
+  "mandatory": false
+}
