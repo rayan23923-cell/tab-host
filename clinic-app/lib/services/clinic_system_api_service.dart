@@ -133,6 +133,9 @@ class ClinicSystemApiService {
         if (_accessToken != null) 'Authorization': 'Bearer $_accessToken',
       };
 
+  /// Reads the saved tokens, so [isLoggedIn] is right from the first frame.
+  Future<void> loadSavedTokens() => _loadTokens();
+
   Future<void> _loadTokens() async {
     if (_tokensLoaded) return;
     final prefs = await SharedPreferences.getInstance();
