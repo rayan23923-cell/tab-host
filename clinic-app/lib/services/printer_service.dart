@@ -203,19 +203,35 @@ class PrinterService {
   // (ServerPrintService), which sends the same bytes to a printer attached to the server machine.
 
   /// A receipt picture (PNG) scaled to the paper and followed by a cut. Null if the PNG can't be read.
+  /// Built for printing through the clinic server. Uses raster mode (GS v 0) in strips rather
+  /// than column "bit image" mode: the latter relies on the printer honouring a zero line
+  /// spacing between 24-dot bands, and many printers don't, which prints white gaps through
+  /// the text. The width stays inside the printable area most 80 mm printers really have
+  /// (512 dots; 384 on 58 mm), so nothing is cut off at the edge.
   static Future<List<int>?> receiptImageBytes(Uint8List png, esc_pos.PaperSize paperSize) async {
     final profile = await esc_pos.CapabilityProfile.load();
     final generator = esc_pos.Generator(paperSize, profile);
-    final img.Image? image = img.decodeImage(png);
-    if (image == null) return null;
-    final targetWidth = paperSize == esc_pos.PaperSize.mm58 ? 370 : 570;
-    final resized = image.width > targetWidth ? img.copyResize(image, width: targetWidth) : image;
-    return [
-      ...generator.reset(),
-      ...generator.image(resized),
-      ...generator.feed(1),
-      ...generator.cut(),
-    ];
+    final img.Image? decoded = img.decodeImage(png);
+    if (decoded == null) return null;
+    final targetWidth = paperSize == esc_pos.PaperSize.mm58 ? 384 : 512;
+    final scaled = decoded.width != targetWidth
+        ? img.copyResize(decoded, width: targetWidth, interpolation: img.Interpolation.average)
+        : decoded;
+    // Transparent pixels would print black: put the picture on white paper first.
+    final image = img.Image(width: scaled.width, height: scaled.height, numChannels: 3);
+    img.fill(image, color: img.ColorRgb8(255, 255, 255));
+    img.compositeImage(image, scaled);
+
+    final bytes = <int>[...generator.reset()];
+    const stripHeight = 128;
+    for (var y = 0; y < image.height; y += stripHeight) {
+      final h = (y + stripHeight > image.height) ? image.height - y : stripHeight;
+      final strip = img.copyCrop(image, x: 0, y: y, width: image.width, height: h);
+      bytes.addAll(generator.imageRaster(strip, align: esc_pos.PosAlign.center));
+    }
+    bytes.addAll(generator.feed(2));
+    bytes.addAll(generator.cut());
+    return bytes;
   }
 
   static Future<List<int>> textBytes(List<String> lines, esc_pos.PaperSize paperSize) async {
