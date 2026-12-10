@@ -5,7 +5,6 @@ import 'package:uuid/uuid.dart';
 import '../../models/pharmacy_supplier.dart';
 import '../../providers/permission_provider.dart';
 import '../../providers/pharmacy_provider.dart';
-import '../../services/clinic_system_api_service.dart';
 import 'ph_strings.dart';
 
 enum PharmacyListKind { drugCategories, forms, boxes }
@@ -63,7 +62,7 @@ class PharmacyNameListScreen extends StatelessWidget {
     final canEdit = context.watch<PermissionProvider>().canModifyData;
     final items = _items(pharmacy);
 
-    return Scaffold(
+    return RefreshListsOnOpen(child: Scaffold(
       appBar: AppBar(title: Text(_title(context))),
       floatingActionButton: canEdit
           ? FloatingActionButton.extended(
@@ -99,7 +98,7 @@ class PharmacyNameListScreen extends StatelessWidget {
                 );
               },
             ),
-    );
+    ));
   }
 
   Future<void> _edit(BuildContext context, PharmacyProvider pharmacy, String? current) async {
@@ -179,7 +178,7 @@ class PharmacySuppliersScreen extends StatelessWidget {
     final canEdit = context.watch<PermissionProvider>().canModifyData;
     final suppliers = pharmacy.suppliers;
 
-    return Scaffold(
+    return RefreshListsOnOpen(child: Scaffold(
       appBar: AppBar(title: Text(ph(context, 'set_suppliers'))),
       floatingActionButton: canEdit
           ? FloatingActionButton.extended(
@@ -249,7 +248,7 @@ class PharmacySuppliersScreen extends StatelessWidget {
                 );
               },
             ),
-    );
+    ));
   }
 }
 
@@ -393,4 +392,27 @@ class _SupplierFormState extends State<_SupplierForm> {
       ),
     );
   }
+}
+
+/// Asks the server for the latest suppliers and name lists when a list screen opens: the web
+/// version keeps no copy between visits, and another device may have added some meanwhile.
+class RefreshListsOnOpen extends StatefulWidget {
+  final Widget child;
+  const RefreshListsOnOpen({super.key, required this.child});
+
+  @override
+  State<RefreshListsOnOpen> createState() => _RefreshListsOnOpenState();
+}
+
+class _RefreshListsOnOpenState extends State<RefreshListsOnOpen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<PharmacyProvider>().refreshLists().catchError((_) => <void>[]);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

@@ -139,6 +139,7 @@ class PharmacyProvider with ChangeNotifier {
       if (_currentUser != null) {
         unawaited(syncDrugsRemote().catchError((_) {}));
         unawaited(fetchCustomers().then((_) {}, onError: (_) {}));
+        unawaited(refreshLists().catchError((_) => <void>[]));
       }
     });
     // Cloud listeners init moved to updateCurrentUser to ensure filter is applied
@@ -187,7 +188,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> refreshPendingPrescriptions() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || !_api.isLoggedIn) return;
+    if (clinicId == null || !await _api.ensureSession()) return;
     try {
       final raw = await _api.listPrescriptions(clinicId);
       _pendingPrescriptions = raw
@@ -222,7 +223,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> _fetchFormCategoriesFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || !_api.isLoggedIn) return;
+    if (clinicId == null || !await _api.ensureSession()) return;
     try {
       final raw = await _api.listPharmacyCategories(clinicId: clinicId, type: 'form');
       if (raw.isNotEmpty) {
@@ -244,7 +245,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> _fetchDrugCategoriesFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || !_api.isLoggedIn) return;
+    if (clinicId == null || !await _api.ensureSession()) return;
     try {
       final raw = await _api.listPharmacyCategories(clinicId: clinicId, type: 'drug');
       if (raw.isNotEmpty) {
@@ -266,7 +267,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> _fetchBoxesFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || !_api.isLoggedIn) return;
+    if (clinicId == null || !await _api.ensureSession()) return;
     try {
       final raw = await _api.listPharmacyBoxes(clinicId);
       if (raw.isNotEmpty) {
@@ -283,7 +284,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> syncDrugsRemote() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || !_api.isLoggedIn) return;
+    if (clinicId == null || !await _api.ensureSession()) return;
 
     _isLoading = true;
     notifyListeners();
@@ -309,7 +310,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> syncWithCloudBidirectional() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || !_api.isLoggedIn) {
+    if (clinicId == null || !await _api.ensureSession()) {
       debugPrint('PharmacyProvider: Skipping Bidirectional Sync (Clinic not ready)');
       return;
     }
@@ -508,6 +509,15 @@ class PharmacyProvider with ChangeNotifier {
     // Handled by individual saveMasterData calls
   }
 
+  /// Re-reads suppliers, categories, forms and boxes from the server. The web version keeps
+  /// no local copy between visits, so its list screens call this when they open.
+  Future<void> refreshLists() => Future.wait([
+        _fetchSuppliersFromApi(),
+        _fetchDrugCategoriesFromApi(),
+        _fetchFormCategoriesFromApi(),
+        _fetchBoxesFromApi(),
+      ]);
+
   void _initSupplierCloudListener() {
     _supplierSub?.cancel();
     _fetchSuppliersFromApi();
@@ -515,7 +525,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> _fetchSuppliersFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || !_api.isLoggedIn) return;
+    if (clinicId == null || !await _api.ensureSession()) return;
     try {
       final raw = await _api.listPharmacySuppliers(clinicId);
       final fromServer = raw.map((item) => PharmacySupplier.fromMap(ClinicSystemApiService.pharmacySupplierResponseToJson(item))).toList();
@@ -559,7 +569,7 @@ class PharmacyProvider with ChangeNotifier {
     final clinicId = _clinicIdOrDefault;
     var saved = supplier;
     var synced = false;
-    if (_canUseServer) {
+    if (await _serverReady()) {
       try {
         final raw = await _api.createPharmacySupplier(clinicId: clinicId, supplierJson: supplier.toMap());
         saved = PharmacySupplier.fromMap(ClinicSystemApiService.pharmacySupplierResponseToJson(raw));
@@ -580,7 +590,7 @@ class PharmacyProvider with ChangeNotifier {
   Future<void> updateSupplier(PharmacySupplier supplier) async {
     final clinicId = _clinicIdOrDefault;
     var synced = false;
-    if (_canUseServer) {
+    if (await _serverReady()) {
       try {
         await _api.updatePharmacySupplier(clinicId: clinicId, supplierId: supplier.id, supplierJson: supplier.toMap());
         synced = true;
@@ -609,7 +619,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> deleteSupplier(String id) async {
     final clinicId = _clinicIdOrDefault;
-    if (_canUseServer) {
+    if (await _serverReady()) {
       try {
         await _api.deletePharmacySupplier(clinicId: clinicId, supplierId: id);
       } on ClinicSystemApiException catch (e) {
@@ -1145,7 +1155,7 @@ class PharmacyProvider with ChangeNotifier {
 
   String get _clinicIdOrDefault => _currentUser?.clinicId ?? 'main_clinic';
 
-  bool get _canUseServer => _api.isLoggedIn;
+  Future<bool> _serverReady() => _api.ensureSession();
 
   static bool _isOffline(Object e) => e is! ClinicSystemApiException || e.statusCode == null || e.statusCode! >= 500;
 
@@ -1369,7 +1379,7 @@ class PharmacyProvider with ChangeNotifier {
       if (paidNow > 0) 'paidNow': paidNow,
       if (redeemPoints > 0) 'redeemPoints': redeemPoints,
     };
-    if (_canUseServer) {
+    if (await _serverReady()) {
       try {
         final result = await _withDrugsOnServer(items.where((i) => !i.isAdHoc).map((i) => i.drugId), () => _api.createPharmacySale(clinicId: clinicId, body: body));
         _applyOperationResult(result);
@@ -1451,7 +1461,7 @@ class PharmacyProvider with ChangeNotifier {
         };
       }).toList(),
     };
-    if (_canUseServer) {
+    if (await _serverReady()) {
       try {
         final result = await _withDrugsOnServer(lines.map((l) => l.drugId), () => _api.createPharmacyReceipt(clinicId: clinicId, body: body));
         _applyOperationResult(result);
@@ -1898,7 +1908,7 @@ class PharmacyProvider with ChangeNotifier {
       final local = _drugs.where((d) => d.barcode == c || d.code == c).firstOrNull;
       if (local != null) return local;
     }
-    if (!_canUseServer) return null;
+    if (!await _serverReady()) return null;
     for (final c in codes) {
       try {
         final raw = await _api.lookupPharmacyBarcode(clinicId: _clinicIdOrDefault, barcode: c);
@@ -1961,7 +1971,7 @@ class PharmacyProvider with ChangeNotifier {
   /// Reloads transactions from the server (sales, deliveries, returns) and keeps any still
   /// waiting in the offline queue.
   Future<void> refreshTransactions() async {
-    if (!_canUseServer) return;
+    if (!await _serverReady()) return;
     try {
       final raw = await _api.listPharmacyTransactions(_clinicIdOrDefault);
       final server = raw.map((m) => PharmacyTransaction.fromMap(ClinicSystemApiService.pharmacyTransactionResponseToJson(m))).toList();
