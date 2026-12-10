@@ -6,6 +6,12 @@ import com.clinicsystem.api.realtime.RealtimeHub
 import com.clinicsystem.core.error.AppException
 import com.clinicsystem.identity.auth.JwtService
 import com.clinicsystem.identity.user.ClinicUserRepository
+import com.clinicsystem.api.realtime.sendNotification
+import io.ktor.http.HttpHeaders
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.routing.post
+import kotlinx.serialization.Serializable
 import io.ktor.server.routing.Route
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.CloseReason
@@ -21,7 +27,50 @@ private val logger = LoggerFactory.getLogger("RealtimeRoutes")
  * upgraded to a WebSocket, so auth failures here are reported as a WebSocket close instead of an
  * HTTP status.
  */
+@Serializable
+data class SendNotificationRequest(
+    val title: String,
+    val body: String = "",
+    val kind: String? = null,
+    /** Null/empty = every device of the clinic; otherwise only these users' devices. */
+    val userIds: List<String>? = null,
+)
+
+@Serializable
+data class SendNotificationResponse(val delivered: Int, val connected: Int)
+
 fun Route.realtimeRoutes(clinicUsers: ClinicUserRepository, jwtService: JwtService) {
+    /**
+     * Lets the server (and any staff device, e.g. an admin) push a notification to the clinic's
+     * open devices — the app on phones/PCs and the browser version alike — over the same realtime
+     * socket. Notifications are live only: a device that's offline right now doesn't get it later.
+     */
+    post("/api/v1/clinics/{clinicId}/notifications") {
+        val principal = call.authenticate(jwtService)
+        val account = clinicUsers.findById(principal.userId)
+            ?: throw AppException.Unauthorized(message = "Account no longer exists")
+        if (!account.isActive) {
+            throw AppException.Unauthorized(code = "ACCOUNT_DISABLED", message = "This account has been disabled")
+        }
+        val clinicId = call.parameters["clinicId"]
+            ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing clinic id")
+        call.requireClinicAccess(account, clinicId)
+        val request = call.receive<SendNotificationRequest>()
+        val title = request.title.trim()
+        if (title.isEmpty()) {
+            throw AppException.Validation(code = "INVALID_TITLE", message = "Notification title must not be blank")
+        }
+        val delivered = sendNotification(
+            clinicId = clinicId,
+            title = title.take(200),
+            body = request.body.trim().take(2000),
+            kind = request.kind,
+            targetUserIds = request.userIds,
+            sourceUserId = account.id,
+        )
+        call.respond(SendNotificationResponse(delivered = delivered, connected = RealtimeHub.countConnected(clinicId)))
+    }
+
     webSocket("/api/v1/clinics/{clinicId}/realtime") {
         val clinicId = call.parameters["clinicId"]
         if (clinicId == null) {
@@ -30,7 +79,16 @@ fun Route.realtimeRoutes(clinicUsers: ClinicUserRepository, jwtService: JwtServi
         }
 
         val user = try {
-            val principal = call.authenticate(jwtService)
+            // Browsers can't put an Authorization header on a WebSocket handshake, so the web
+            // build passes its access token as `?token=` instead (only the path is logged — see
+            // Logging.kt — so the token never reaches a log file).
+            val queryToken = call.request.queryParameters["token"]
+            val principal = if (call.request.headers[HttpHeaders.Authorization] == null && !queryToken.isNullOrBlank()) {
+                jwtService.verifyAccessToken(queryToken)
+                    ?: throw AppException.Unauthorized(message = "Access token is invalid or expired")
+            } else {
+                call.authenticate(jwtService)
+            }
             val account = clinicUsers.findById(principal.userId)
                 ?: throw AppException.Unauthorized(message = "Account no longer exists")
             if (!account.isActive) {

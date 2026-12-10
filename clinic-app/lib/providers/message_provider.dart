@@ -51,7 +51,17 @@ class MessageProvider with ChangeNotifier {
   }
 
   void updateCurrentUser(ClinicUser? user) {
-    if (_currentUser?.id == user?.id && _currentUser?.clinicId == user?.clinicId) return;
+    if (_currentUser?.id == user?.id && _currentUser?.clinicId == user?.clinicId) {
+      // Same user — but on a restored session (app/page reopened) the user is known before the
+      // server session is, so the realtime socket wasn't opened the first time. Open it now.
+      if (user != null && _realtimeSub == null && _api.isLoggedIn) {
+        _realtimeSub = _realtime.events.listen(_onRealtimeEvent);
+        _realtime.connect(clinicId: user.clinicId);
+        unawaited(refresh());
+        unawaited(flushOutbox());
+      }
+      return;
+    }
     _currentUser = user;
     _realtimeSub?.cancel();
     _realtimeSub = null;
