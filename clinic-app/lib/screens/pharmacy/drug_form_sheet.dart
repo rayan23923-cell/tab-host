@@ -6,6 +6,7 @@ import '../../models/pharmacy_drug.dart';
 import '../../providers/pharmacy_provider.dart';
 import 'pharmacy_scanner.dart';
 import '../../services/clinic_system_api_service.dart';
+import 'ph_count_field.dart';
 import 'ph_strings.dart';
 
 /// Product details of a drug: names, form, pack size, prices, shelf and barcode. Stock itself is
@@ -251,20 +252,16 @@ class _DrugFormPageState extends State<DrugFormPage> {
             const SizedBox(height: 12),
             TextFormField(controller: _manufacturer, decoration: InputDecoration(labelText: ph(context, 'manufacturer'))),
             const Divider(height: 32),
-            Row(children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _unitsPerPack,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: const [PhNumberFormatter(decimal: false)],
-                  decoration: InputDecoration(labelText: ph(context, 'units_per_pack')),
-                  validator: (v) => (phParseInt(v) ?? 0) < 1 ? '≥ 1' : null,
-                  onChanged: (_) => setState(() {}),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: TextFormField(controller: _unitName, decoration: InputDecoration(labelText: ph(context, 'unit_name')))),
-            ]),
+            // Full width: the − / + buttons need room, and the label must stay readable.
+            PhCountField(
+              controller: _unitsPerPack,
+              label: ph(context, 'units_per_pack'),
+              min: 1,
+              validator: (v) => (phParseInt(v) ?? 0) < 1 ? '≥ 1' : null,
+              onChanged: (_) => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(controller: _unitName, decoration: InputDecoration(labelText: ph(context, 'unit_name'))),
             const SizedBox(height: 12),
             Row(children: [
               Expanded(
@@ -315,16 +312,12 @@ class _DrugFormPageState extends State<DrugFormPage> {
               ]),
             ],
             const SizedBox(height: 12),
+            PhCountField(
+              controller: _reorder,
+              label: ph(context, 'reorder_level'),
+            ),
+            const SizedBox(height: 12),
             Row(children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _reorder,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: const [PhNumberFormatter(decimal: false)],
-                  decoration: InputDecoration(labelText: ph(context, 'reorder_level')),
-                ),
-              ),
-              const SizedBox(width: 12),
               Expanded(
                 child: DropdownButtonFormField<String>(
                   initialValue: boxes.contains(_box) ? _box : null,
