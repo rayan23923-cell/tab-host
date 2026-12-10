@@ -21,6 +21,7 @@ class _ServerPrintersScreenState extends State<ServerPrintersScreen> {
   final _server = ServerPrintService.instance;
   bool _loading = true;
   String? _busyId;
+  int? _pendingFeed;
 
   @override
   void initState() {
@@ -77,72 +78,216 @@ class _ServerPrintersScreenState extends State<ServerPrintersScreen> {
   Widget build(BuildContext context) {
     context.watch<L10nProvider>();
     final canEdit = context.watch<PermissionProvider>().canAccess('printers');
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_t('طابعات السيرفر', 'Server printers')),
-        actions: [IconButton(onPressed: _loading ? null : _reload, icon: const Icon(Icons.refresh), tooltip: _t('تحديث', 'Refresh'))],
-      ),
-      floatingActionButton: canEdit
-          ? FloatingActionButton.extended(
-              onPressed: () => _openEditor(null),
-              icon: const Icon(Icons.add),
-              label: Text(_t('إضافة طابعة', 'Add printer')),
-            )
-          : null,
-      body: RefreshIndicator(
-        onRefresh: _reload,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-          children: [
-            Card(
-              child: SwitchListTile(
-                value: _server.enabled,
-                onChanged: (v) => _server.setEnabled(v),
-                title: Text(_t('الطباعة عبر السيرفر', 'Print through the server')),
-                subtitle: Text(_t(
-                  kIsWeb
-                      ? 'الوصفات والإيصالات تُرسل إلى السيرفر فيطبعها على طابعته. أطفئها لاستخدام مربع الطباعة في المتصفح.'
-                      : 'ترسل هذا الجهاز طبعاته إلى طابعة السيرفر بدل الطابعة الموصولة به.',
-                  kIsWeb
-                      ? 'Prescriptions and receipts are sent to the server, which prints them. Turn off to use the browser print dialog.'
-                      : 'This device sends its prints to the server printer instead of its own printer.',
-                )),
-                secondary: const Icon(Icons.dns_outlined),
-              ),
+    return DefaultTabController(
+      length: 4,
+      initialIndex: 1,
+      child: Builder(builder: (context) {
+        final tabs = DefaultTabController.of(context);
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(_t('طابعات السيرفر', 'Server printers')),
+            actions: [IconButton(onPressed: _loading ? null : _reload, icon: const Icon(Icons.refresh), tooltip: _t('تحديث', 'Refresh'))],
+            bottom: TabBar(
+              isScrollable: true,
+              tabs: [
+                Tab(icon: const Icon(Icons.tune), text: _t('عام', 'General')),
+                Tab(icon: const Icon(Icons.receipt_long), text: _t('الحرارية', 'Thermal')),
+                Tab(icon: const Icon(Icons.description_outlined), text: 'A4 / A5'),
+                Tab(icon: const Icon(Icons.history), text: _t('السجل', 'History')),
+              ],
             ),
-            const SizedBox(height: 8),
-            if (_loading) const LinearProgressIndicator(),
-            if (_server.lastError != null && !_loading)
-              Card(
-                color: Colors.red.shade50,
-                child: ListTile(
-                  leading: Icon(Icons.error_outline, color: Colors.red.shade700),
-                  title: Text(_t('تعذر الاتصال بالسيرفر', 'Could not reach the server')),
-                  subtitle: Text(_server.lastError!),
+          ),
+          floatingActionButton: canEdit
+              ? AnimatedBuilder(
+                  animation: tabs,
+                  builder: (_, __) => tabs.index == 1 || tabs.index == 2
+                      ? FloatingActionButton.extended(
+                          onPressed: () => _openEditor(null, role: tabs.index == 2 ? ServerPrintService.roleDocument : ServerPrintService.roleReceipt),
+                          icon: const Icon(Icons.add),
+                          label: Text(_t('إضافة طابعة', 'Add printer')),
+                        )
+                      : const SizedBox.shrink(),
+                )
+              : null,
+          body: Column(
+            children: [
+              if (_loading) const LinearProgressIndicator(),
+              Expanded(
+                child: TabBarView(
+                  children: [
+                    _generalTab(),
+                    _roleTab(ServerPrintService.roleReceipt, canEdit),
+                    _roleTab(ServerPrintService.roleDocument, canEdit),
+                    _historyTab(),
+                  ],
                 ),
               ),
-            _section(_t('طابعة الإيصالات (الحرارية)', 'Receipt printer (thermal)'), ServerPrintService.roleReceipt, canEdit),
-            _section(_t('طابعة المستندات A4 / A5', 'A4 / A5 document printer'), ServerPrintService.roleDocument, canEdit),
-            if (_server.recentJobs.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              Text(_t('آخر الطبعات على السيرفر', 'Recent prints on the server'), style: const TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: 4),
-              ..._server.recentJobs.take(8).map((j) => ListTile(
-                    dense: true,
-                    leading: Icon(j.ok ? Icons.check_circle : Icons.error, color: j.ok ? Colors.green : Colors.red),
-                    title: Text('${j.title} · ${j.printerName}'),
-                    subtitle: Text([j.at, if (j.by != null) j.by!, if (j.message != null) j.message!].join(' · ')),
-                  )),
             ],
-            const SizedBox(height: 16),
-            Text(
-              _t(
-                'تلميح: طابعة البلوتوث تُقرن أولاً بجهاز السيرفر من إعدادات البلوتوث. على ويندوز تظهر كمنفذ COM، وطابعة USB الحرارية تُثبّت كطابعة "Generic / Text Only" إن لم يكن لها تعريف.',
-                'Tip: pair a Bluetooth printer with the server device first. On Windows it shows up as a COM port; a USB receipt printer without a driver can be added as a "Generic / Text Only" printer.',
-              ),
-              style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+          ),
+        );
+      }),
+    );
+  }
+
+  Widget _generalTab() {
+    return RefreshIndicator(
+      onRefresh: _reload,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: SwitchListTile(
+              value: _server.enabled,
+              onChanged: (v) => _server.setEnabled(v),
+              title: Text(_t('الطباعة عبر السيرفر', 'Print through the server')),
+              subtitle: Text(_t(
+                kIsWeb
+                    ? 'الوصفات والإيصالات تُرسل إلى السيرفر فيطبعها على طابعته. أطفئها لاستخدام مربع الطباعة في المتصفح.'
+                    : 'ترسل هذا الجهاز طبعاته إلى طابعة السيرفر بدل الطابعة الموصولة به.',
+                kIsWeb
+                    ? 'Prescriptions and receipts are sent to the server, which prints them. Turn off to use the browser print dialog.'
+                    : 'This device sends its prints to the server printer instead of its own printer.',
+              )),
+              secondary: const Icon(Icons.dns_outlined),
             ),
-          ],
+          ),
+          if (_server.lastError != null && !_loading)
+            Card(
+              color: Colors.red.shade50,
+              child: ListTile(
+                leading: Icon(Icons.error_outline, color: Colors.red.shade700),
+                title: Text(_t('تعذر الاتصال بالسيرفر', 'Could not reach the server')),
+                subtitle: Text(_server.lastError!),
+              ),
+            ),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.receipt_long),
+                  title: Text(_t('طابعة الإيصالات', 'Receipt printer')),
+                  subtitle: Text(_server.receiptPrinter == null
+                      ? _t('غير محددة — تُطبع الإيصالات كـ PDF', 'None — receipts print as a PDF')
+                      : '${_server.receiptPrinter!.name} · ${_server.receiptPrinter!.paperWidth} mm'),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.description_outlined),
+                  title: Text(_t('طابعة المستندات', 'Document printer')),
+                  subtitle: Text(_server.documentPrinter?.name ?? _t('غير محددة — يفتح مربع الطباعة في المتصفح', 'None — the browser print dialog opens')),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            _t(
+              'تلميح: طابعة البلوتوث تُقرن أولاً بجهاز السيرفر من إعدادات البلوتوث. على ويندوز تظهر كمنفذ COM، وطابعة USB الحرارية تُثبّت كطابعة "Generic / Text Only" إن لم يكن لها تعريف.',
+              'Tip: pair a Bluetooth printer with the server device first. On Windows it shows up as a COM port; a USB receipt printer without a driver can be added as a "Generic / Text Only" printer.',
+            ),
+            style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _historyTab() {
+    if (_server.recentJobs.isEmpty) {
+      return Center(child: Text(_t('لا توجد طبعات بعد', 'No prints yet'), style: TextStyle(color: Colors.grey.shade600)));
+    }
+    return RefreshIndicator(
+      onRefresh: _reload,
+      child: ListView(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        children: _server.recentJobs
+            .map((j) => ListTile(
+                  leading: Icon(j.ok ? Icons.check_circle : Icons.error, color: j.ok ? Colors.green : Colors.red),
+                  title: Text('${j.title} · ${j.printerName}'),
+                  subtitle: Text([j.at, if (j.by != null) j.by!, if (j.message != null) j.message!].join(' · ')),
+                ))
+            .toList(),
+      ),
+    );
+  }
+
+  Widget _roleTab(String role, bool canEdit) {
+    final isReceipt = role == ServerPrintService.roleReceipt;
+    final def = isReceipt ? _server.receiptPrinter : _server.documentPrinter;
+    return RefreshIndicator(
+      onRefresh: _reload,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+        children: [
+          _section(isReceipt ? _t('طابعات الإيصالات والوصفات الحرارية', 'Receipt / thermal printers') : _t('طابعات المستندات A4 / A5', 'A4 / A5 document printers'), role, canEdit),
+          if (isReceipt && def != null) _receiptSettings(def, canEdit),
+          if (!isReceipt)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                _t('حجم الورق (A4 أو A5) يُختار من إعدادات الطباعة للوصفة نفسها، والطابعة تطبع بالحجم المرسل.',
+                    'The paper size (A4 or A5) comes from the prescription print settings; the printer uses the size sent.'),
+                style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Settings of the default receipt printer: paper width and blank space before the cut.
+  Widget _receiptSettings(ServerPrinterInfo p, bool canEdit) {
+    Future<void> save(ServerPrinterInfo next, String done) => _run(p.id, () => _server.savePrinter(next), done);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_t('إعدادات ${p.name}', 'Settings of ${p.name}'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              const SizedBox(height: 12),
+              Text(_t('عرض الورق', 'Paper width')),
+              const SizedBox(height: 6),
+              SegmentedButton<int>(
+                segments: [
+                  ButtonSegment(value: 58, label: Text(_t('58 مم', '58 mm'))),
+                  ButtonSegment(value: 80, label: Text(_t('80 مم', '80 mm'))),
+                ],
+                selected: {p.paperWidth <= 60 ? 58 : 80},
+                onSelectionChanged: !canEdit || _busyId != null
+                    ? null
+                    : (v) => save(p.copyWith(paperWidth: v.first), _t('تم حفظ عرض الورق', 'Paper width saved')),
+              ),
+              const SizedBox(height: 16),
+              Text(_t('مسافة فارغة بعد انتهاء الطباعة: ${_pendingFeed ?? p.feedLines} أسطر', 'Blank space after printing: ${_pendingFeed ?? p.feedLines} lines')),
+              Slider(
+                value: (_pendingFeed ?? p.feedLines).toDouble().clamp(0, 10),
+                min: 0,
+                max: 10,
+                divisions: 10,
+                label: '${_pendingFeed ?? p.feedLines}',
+                onChanged: canEdit ? (v) => setState(() => _pendingFeed = v.round()) : null,
+                onChangeEnd: canEdit
+                    ? (v) => save(p.copyWith(feedLines: v.round()), _t('تم حفظ المسافة', 'Spacing saved')).then((_) => _pendingFeed = null)
+                    : null,
+              ),
+              Text(
+                _t('تُضاف قبل القص حتى لا تنقطع نهاية الوصفة عند تمزيق الورقة.', 'Added before the cut so the end of the receipt is not torn off.'),
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: OutlinedButton.icon(
+                  onPressed: _busyId != null ? null : () => _run(p.id, () => _server.testPrint(p.id), _t('تم إرسال صفحة التجربة', 'Test page sent')),
+                  icon: const Icon(Icons.print_outlined),
+                  label: Text(_t('طباعة تجربة', 'Test print')),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -211,7 +356,7 @@ class _ServerPrintersScreenState extends State<ServerPrintersScreen> {
     );
   }
 
-  Future<void> _openEditor(ServerPrinterInfo? existing) async {
+  Future<void> _openEditor(ServerPrinterInfo? existing, {String? role}) async {
     if (_server.transports.isEmpty) {
       await _server.refresh(force: true);
       if (!mounted) return;
@@ -220,7 +365,7 @@ class _ServerPrintersScreenState extends State<ServerPrintersScreen> {
         return;
       }
     }
-    final saved = await showDialog<bool>(context: context, builder: (_) => _PrinterEditor(existing: existing, ar: _ar));
+    final saved = await showDialog<bool>(context: context, builder: (_) => _PrinterEditor(existing: existing, ar: _ar, role: role));
     if (saved == true && mounted) _say(_t('تم حفظ الطابعة، جرّب "طباعة تجربة"', 'Printer saved. Try "Test print"'));
   }
 }
@@ -228,7 +373,8 @@ class _ServerPrintersScreenState extends State<ServerPrintersScreen> {
 class _PrinterEditor extends StatefulWidget {
   final ServerPrinterInfo? existing;
   final bool ar;
-  const _PrinterEditor({this.existing, required this.ar});
+  final String? role;
+  const _PrinterEditor({this.existing, required this.ar, this.role});
 
   @override
   State<_PrinterEditor> createState() => _PrinterEditorState();
@@ -260,8 +406,12 @@ class _PrinterEditorState extends State<_PrinterEditor> {
     super.initState();
     final e = widget.existing;
     final kinds = _server.transports.map((t) => t.kind).toList();
-    _kind = e?.kind ?? (kinds.contains('system') ? 'system' : kinds.contains('bluetooth') ? 'bluetooth' : kinds.first);
-    _role = e?.role ?? ServerPrintService.roleReceipt;
+    _role = e?.role ?? widget.role ?? ServerPrintService.roleReceipt;
+    final pdfKinds = _server.transports.where((t) => t.supportsPdf).map((t) => t.kind).toList();
+    _kind = e?.kind ??
+        (_role == ServerPrintService.roleDocument && pdfKinds.isNotEmpty
+            ? (pdfKinds.contains('system') ? 'system' : pdfKinds.first)
+            : (kinds.contains('system') ? 'system' : kinds.contains('bluetooth') ? 'bluetooth' : kinds.first));
     _width = e?.paperWidth ?? 80;
     _name = TextEditingController(text: e?.name ?? '');
     _address = TextEditingController(text: e?.address ?? '');
@@ -311,6 +461,7 @@ class _PrinterEditorState extends State<_PrinterEditor> {
         address: _address.text.trim(),
         role: _role,
         paperWidth: _width,
+        feedLines: widget.existing?.feedLines ?? 3,
       ));
       if (mounted) Navigator.pop(context, true);
     } catch (e) {

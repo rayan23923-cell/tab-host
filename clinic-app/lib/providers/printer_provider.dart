@@ -293,7 +293,7 @@ class PrinterProvider with ChangeNotifier {
 
   Future<void> printText(List<String> lines) async {
     if (viaServer) {
-      await _viaServer(() async => ServerPrintService.instance.sendEscPos(await PrinterService.textBytes(lines, paperSize), title: 'Text'));
+      await _viaServer(() async => ServerPrintService.instance.sendEscPos(await PrinterService.textBytes(lines, paperSize, feedLines: ServerPrintService.instance.receiptPrinter?.feedLines ?? 2), title: 'Text'));
       return;
     }
     if (!isConnected) {
@@ -306,7 +306,7 @@ class PrinterProvider with ChangeNotifier {
 
   Future<void> printDrugLabel(String name, double price, String? barcodeData) async {
     if (viaServer) {
-      await _viaServer(() async => ServerPrintService.instance.sendEscPos(await PrinterService.drugLabelBytes(name, price, barcodeData, paperSize), title: 'Label'));
+      await _viaServer(() async => ServerPrintService.instance.sendEscPos(await PrinterService.drugLabelBytes(name, price, barcodeData, paperSize, feedLines: ServerPrintService.instance.receiptPrinter?.feedLines ?? 2), title: 'Label'));
       return;
     }
     if (!isConnected) {
