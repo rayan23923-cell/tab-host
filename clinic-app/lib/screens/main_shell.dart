@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'dashboard_screen.dart';
+import '../widgets/dashboard_widgets.dart' show DashTheme;
 import 'settings_screen.dart';
 import 'package:provider/provider.dart';
 import '../providers/l10n_provider.dart';
 import '../widgets/clinic_archive_banner.dart';
+import '../widgets/update_banner.dart';
+import '../providers/menu_prefs_provider.dart';
+import 'menu_setup_screen.dart';
 import '../widgets/side_push_menu.dart';
 import '../widgets/shell_menu_scope.dart';
 
@@ -36,8 +40,19 @@ class _MainShellState extends State<MainShell> {
     _settingsMenuKey.currentState?.openMenu();
   }
 
+  /// First login: ask which home-screen sections to show (once per user on this device). The
+  /// "already shown" flag lives in the provider, so a rebuilt shell can't open it a second time.
+  void _maybeShowMenuWizard(MenuPrefsProvider menu) {
+    if (!menu.claimWizard()) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MenuSetupScreen(firstRun: true)));
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    _maybeShowMenuWizard(context.watch<MenuPrefsProvider>());
     final l10n = context.watch<L10nProvider>();
 
     return PopScope(
@@ -65,10 +80,11 @@ class _MainShellState extends State<MainShell> {
           body: ShellMenuScope(
             openSettings: _openSettings,
             child: Container(
-              color: const Color(0xFFF3FAF8),
+              color: DashTheme.background,
               child: Column(
                 children: [
                   const ClinicArchiveBanner(),
+                  const UpdateBanner(),
                   Expanded(
                     child: MediaQuery(
                       data: MediaQuery.of(context).copyWith(
@@ -113,8 +129,9 @@ class _MainShellState extends State<MainShell> {
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         child: Container(
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: DashTheme.card,
             borderRadius: BorderRadius.circular(28),
+            border: DashTheme.cardBorder,
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withOpacity(0.1),
@@ -147,15 +164,15 @@ class _MainShellState extends State<MainShell> {
                       children: [
                         Icon(
                           item.isActive ? item.activeIcon : item.icon,
-                          color: item.isActive ? Colors.white : Colors.grey,
+                          color: item.isActive ? Theme.of(context).colorScheme.onPrimary : DashTheme.textMuted,
                           size: 24,
                         ),
                         if (item.isActive) ...[
                           const SizedBox(width: 8),
                           Text(
                             item.label,
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.onPrimary,
                               fontWeight: FontWeight.bold,
                               fontSize: 12,
                             ),

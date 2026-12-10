@@ -1,0 +1,5 @@
+{
+  "ar": "• تسجيل الدخول يبقى محفوظاً: لم يعد التطبيق أو نسخة الويب يطلب كلمة المرور عند كل فتح. كان حساب المدير يُحذف من الجهاز عند كل تشغيل إذا كانت كلمة مروره من كلمتين قديمتين محجوزتين، فيعود التطبيق لشاشة الدخول.",
+  "en": "• Stay signed in: the app and the web version no longer ask for the password every time they are opened. The admin account was being removed from the device on each start when its password matched one of two old reserved passwords, which sent the app back to the login screen.",
+  "mandatory": false
+}

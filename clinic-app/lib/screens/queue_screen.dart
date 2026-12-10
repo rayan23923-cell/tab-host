@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
@@ -73,7 +74,7 @@ class _QueueScreenState extends State<QueueScreen> {
 
   Future<void> _initTts() async {
     try {
-      if (Theme.of(context).platform == TargetPlatform.android) {
+      if (!kIsWeb && Theme.of(context).platform == TargetPlatform.android) {
         _engines = (await _flutterTts.getEngines) ?? [];
         
         // Use user selected engine if available, otherwise default
@@ -123,6 +124,8 @@ class _QueueScreenState extends State<QueueScreen> {
 
     try {
       final provider = context.read<QueueProvider>();
+      // Remember it, so the same call coming back from the server isn't spoken twice here.
+      provider.noteAnnouncement(name, number, force: true);
       
       // 1. Play offline alert if enabled
       if (provider.ringtone != 'none') {
@@ -345,7 +348,15 @@ class _QueueScreenState extends State<QueueScreen> {
                   value: provider.isReceiverMode,
                   onChanged: (val) => provider.setReceiverMode(val),
                 ),
-                if (provider.isReceiverMode)
+                if (provider.isReceiverMode && kIsWeb)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      l10n.translate('web_receiver_hint'),
+                      style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                if (provider.isReceiverMode && !kIsWeb)
                    FutureBuilder<String?>(
                      future: provider.getLocalIp(),
                      builder: (context, snapshot) => Padding(
@@ -547,10 +558,61 @@ class _QueueScreenState extends State<QueueScreen> {
     final queueProvider = Provider.of<QueueProvider>(context);
 
     if (queueProvider.isReceiverMode && (queueProvider.isWaitingMode || queueProvider.currentAnnouncing != null)) {
-      return Scaffold(
-        body: _buildFullscreenReceiver(context, queueProvider),
+      return _withWebSoundUnlock(
+        queueProvider,
+        l10n,
+        Scaffold(
+          body: _buildFullscreenReceiver(context, queueProvider),
+        ),
       );
     }
+
+    return _withWebSoundUnlock(queueProvider, l10n, _buildMainScaffold(context, l10n, queueProvider));
+  }
+
+  /// Browsers only let a page speak after someone has clicked in it. After a reload, a browser
+  /// left as the call speaker would stay silent until then, so it shows a button until the
+  /// first tap anywhere on the page.
+  static bool _webSoundUnlocked = false;
+
+  Widget _withWebSoundUnlock(QueueProvider provider, L10nProvider l10n, Widget child) {
+    if (!kIsWeb || !provider.isReceiverMode || _webSoundUnlocked) return child;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => _unlockWebSound(),
+      child: Stack(
+        children: [
+          child,
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 24,
+            child: Center(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                  textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                icon: const Icon(Icons.volume_up_rounded),
+                label: Text(l10n.translate('web_tap_to_enable_sound')),
+                onPressed: _unlockWebSound,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _unlockWebSound() {
+    if (_webSoundUnlocked) return;
+    _webSoundUnlocked = true;
+    // Speaking something inside the tap is what unlocks speech for the rest of the visit.
+    unawaited(_flutterTts.speak(context.read<L10nProvider>().translate('web_sound_enabled')));
+    if (mounted) setState(() {});
+  }
+
+  Widget _buildMainScaffold(BuildContext context, L10nProvider l10n, QueueProvider queueProvider) {
 
     return Scaffold(
       appBar: AppBar(
@@ -934,7 +996,7 @@ class _QueueScreenState extends State<QueueScreen> {
     final controller = TextEditingController();
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('add_window')),
         content: TextField(
           controller: controller,
@@ -954,7 +1016,7 @@ class _QueueScreenState extends State<QueueScreen> {
     final controller = TextEditingController(text: window.name);
     final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('rename')),
         content: TextField(controller: controller, autofocus: true),
         actions: [

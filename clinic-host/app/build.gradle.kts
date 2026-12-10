@@ -14,8 +14,10 @@ android {
         applicationId = "com.clinichost.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // CI passes the server's own version (app version + build number, the same as the Windows
+        // server's) and a growing code, so ServerUpdater can tell a newer build apart.
+        versionCode = (findProperty("hostVersionCode") as String?)?.toInt() ?: 1
+        versionName = (findProperty("hostVersionName") as String?) ?: "1.0"
     }
 
     compileOptions {
@@ -28,6 +30,11 @@ android {
     // httpclient5/httpcore5/httpcore5-h2 (pulled in transitively by :ai's Anthropic SDK) likewise
     // all ship META-INF/DEPENDENCIES — same class of collision, same fix: drop it from the APK,
     // it's just dependency-attribution text, not anything the app reads at runtime.
+    // Release builds come from CI (clinic-host-windows.yml) and are signed there with the clinic key.
+    lint {
+        checkReleaseBuilds = false
+    }
+
     packaging {
         resources.excludes.add("META-INF/INDEX.LIST")
         resources.excludes.add("META-INF/DEPENDENCIES")

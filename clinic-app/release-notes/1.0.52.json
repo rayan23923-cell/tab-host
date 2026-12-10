@@ -1,0 +1,5 @@
+{
+  "ar": "• الوصفة: عند كتابة دواء غير موجود بالقائمة يظهر خيار «إضافة» يفتح اقتراحات للنوع (حبوب، كبسول، شراب، معلق، قطرة، بخاخ، كريم، مرهم، جل، غسول، تحاميل، حقن، أكياس) والجرعة ومرات الأخذ والتوقيت والمدة، وتُكتب طريقة الاستعمال تلقائياً ويمكن تعديلها، مع خيار حفظه في قائمة الأدوية.\n• اضغط على أي دواء في الوصفة لتعديل جرعته ومرات أخذه بنفس الطريقة.",
+  "en": "• Prescription: typing a drug that isn't in any list now offers \"Add\", with one-tap suggestions for the form (tablet, capsule, syrup, suspension, drops, spray, cream, ointment, gel, mouthwash, suppository, injection, sachet), dose, how often, timing and duration; the directions are written for you and stay editable, and you can save the drug to the list.\n• Tap any drug on the prescription to change its dose and frequency the same way.",
+  "mandatory": false
+}

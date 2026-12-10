@@ -1,0 +1,5 @@
+{
+  "ar": "• نسخة الويب (المتصفح): أصبح بالإمكان رفع صور المريض وصور الأشعة من المتصفح، من الكاميرا أو المعرض أو ملف، وتظهر الصور المرفوعة في ملف المريض على كل الأجهزة. يظهر شريط «جارٍ رفع الصورة» ثم رسالة النجاح أو سبب الفشل.\n• نسخة الويب: حفظ تعديلات المريض لم يعد يتوقف بسبب عدم وجود قاعدة بيانات محلية في المتصفح.\n• يتضمن كل إصلاحات الطباعة وتصميم الوصفة الجديد من الإصدار 1.0.32.",
+  "en": "• Web version (browser): patient photos and radiographs can now be uploaded from the browser (camera, gallery or file), and uploaded pictures show in the patient's file on every device. An \"Uploading...\" bar shows, then success or the reason it failed.\n• Web version: saving a patient change no longer stops because the browser has no local database.\n• Includes all the printing fixes and the new prescription design from 1.0.32.",
+  "mandatory": false
+}

@@ -1,5 +1,7 @@
 package com.clinicsystem.api.routes
 
+import com.clinicsystem.api.realtime.notifyNewRequest
+import com.clinicsystem.api.realtime.notifyResultReady
 import com.clinicsystem.api.dto.CreatePrescriptionRequest
 import com.clinicsystem.api.dto.PrescriptionResponse
 import com.clinicsystem.api.dto.UpdatePrescriptionStatusRequest
@@ -61,6 +63,7 @@ fun Route.prescriptionRoutes(prescriptions: PrescriptionService, clinicUsers: Cl
                 createdById = caller.id,
                 id = request.id,
             )
+            notifyNewRequest(clinicId, "pharmacy_request", "وصفة جديدة", prescription.patientName, caller.id)
             call.respond(HttpStatusCode.Created, prescription.toResponse())
         }
 
@@ -75,10 +78,12 @@ fun Route.prescriptionRoutes(prescriptions: PrescriptionService, clinicUsers: Cl
             val caller = call.requirePermission(jwtService, clinicUsers, PERMISSION_PRESCRIPTIONS)
             val clinicId = call.clinicId()
             call.requireClinicAccess(caller, clinicId)
-            call.findPrescriptionInClinic(prescriptions, clinicId)
+            val existing = call.findPrescriptionInClinic(prescriptions, clinicId)
             val request = call.receive<UpdatePrescriptionStatusRequest>()
             val id = call.parameters["id"] ?: throw AppException.Validation(code = "MISSING_ID", message = "Missing prescription id")
-            call.respond(prescriptions.updateStatus(id, request.status).toResponse())
+            val updated = prescriptions.updateStatus(id, request.status)
+            notifyResultReady(clinicId, "الوصفة جاهزة", updated.patientName, existing.status, updated.status, updated.requestedByDoctorId, caller.id)
+            call.respond(updated.toResponse())
         }
 
         delete("/{id}") {

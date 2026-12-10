@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/queue_item.dart';
@@ -163,7 +164,47 @@ class QueueProvider with ChangeNotifier {
     _cloudSub?.cancel();
     _cloudSub = _realtime.events.listen((event) {
       if (event['type'] == 'queue_updated') _fetchQueue();
+      if (event['type'] == 'queue_called') _onServerCall(event);
     });
+  }
+
+  /// When an announcement for the same ticket was last made on this device, keyed by
+  /// "number|name" — a call can reach a receiver twice (the server's `queue_called` push and the
+  /// LAN RemoteSyncService command), and should only be spoken once.
+  final Map<String, DateTime> _recentAnnouncements = {};
+
+  /// Records an announcement being made; false if the same ticket was already announced in the
+  /// last few seconds (the call is then a duplicate arriving by the other path).
+  bool noteAnnouncement(String name, int number, {bool force = false}) {
+    final now = DateTime.now();
+    _recentAnnouncements.removeWhere((_, at) => now.difference(at) > const Duration(seconds: 20));
+    final key = '$number|$name';
+    final last = _recentAnnouncements[key];
+    _recentAnnouncements[key] = now;
+    if (force) return true;
+    return last == null || now.difference(last) > const Duration(seconds: 8);
+  }
+
+  /// clinic-system pushes `queue_called` whenever any device calls a ticket (see QueueRoutes.kt).
+  /// A device set to "receive announcements" — the waiting-room TV, a tablet, or a browser —
+  /// speaks it and shows it full screen. This needs no LAN pairing, so it is how the browser
+  /// version receives calls.
+  void _onServerCall(Map<String, dynamic> event) {
+    if (!_isReceiverMode) return;
+    final name = (event['patientName'] as String?) ?? '';
+    final number = (event['sequenceNumber'] as num?)?.toInt();
+    if (number == null) return;
+    final entryId = (event['entryId'] as String?) ?? 'remote';
+    if (!noteAnnouncement(name, number)) return;
+
+    final index = _queue.indexWhere((q) => q.id == entryId);
+    if (index != -1) _queue[index].isCalled = true;
+    _currentAnnouncing = index != -1
+        ? _queue[index]
+        : QueueItem(id: entryId, patientName: name, serviceType: '', timestamp: DateTime.now(), sequenceNumber: number);
+    _isWaitingMode = true;
+    notifyListeners();
+    onRemoteAnnounce?.call(entryId, name, number, _repeatCount);
   }
 
   Future<void> fetchInitialQueue() async {
@@ -243,7 +284,7 @@ class QueueProvider with ChangeNotifier {
         _isWaitingMode = true;
         notifyListeners();
         
-        onRemoteAnnounce?.call('remote', name, number, repeatCount);
+        if (noteAnnouncement(name, number)) onRemoteAnnounce?.call('remote', name, number, repeatCount);
       } else if (command.type == RemoteCommandType.volume) {
         final volume = (command.data['level'] as num).toDouble();
         onVolumeChanged?.call(volume);
@@ -369,6 +410,11 @@ class QueueProvider with ChangeNotifier {
   }
 
   Future<void> playSavedAudio(QueueItem item) async {
+    if (kIsWeb) {
+      // No stored audio files in a browser: speak it again live (QueueScreen's TTS).
+      onRemoteAnnounce?.call(item.id, item.patientName, item.sequenceNumber, 1);
+      return;
+    }
     try {
       String? audioData = item.base64Audio;
       // If it's not in memory, check SQLite
@@ -523,18 +569,22 @@ class QueueProvider with ChangeNotifier {
 
     debugPrint('QueueProvider: Settings loaded. ReceiverMode: $_isReceiverMode');
 
-    if (_isReceiverMode) {
-      await _remoteService.startServer();
-    } else if (_remoteReceiverIp.isNotEmpty) {
-      _remoteService.connectToReceiver(_remoteReceiverIp).catchError((e) {
-        debugPrint('Auto-connect to receiver failed: $e');
-      });
+    // The LAN receiver link (RemoteSyncService) uses raw sockets a browser doesn't have; the web
+    // version gets calls from the server's realtime socket instead (see _onServerCall).
+    if (!kIsWeb) {
+      if (_isReceiverMode) {
+        await _remoteService.startServer();
+      } else if (_remoteReceiverIp.isNotEmpty) {
+        _remoteService.connectToReceiver(_remoteReceiverIp).catchError((e) {
+          debugPrint('Auto-connect to receiver failed: $e');
+        });
+      }
+
+      debugPrint('QueueProvider: Starting discovery...');
+      // Start discovery (now Windows-safe with try-catch in RemoteSyncService)
+      await _remoteService.startDiscovery(_deviceName, _isReceiverMode);
+      debugPrint('QueueProvider: Discovery started');
     }
-    
-    debugPrint('QueueProvider: Starting discovery...');
-    // Start discovery (now Windows-safe with try-catch in RemoteSyncService)
-    await _remoteService.startDiscovery(_deviceName, _isReceiverMode);
-    debugPrint('QueueProvider: Discovery started');
 
     _isLoading = false;
     notifyListeners();
@@ -630,8 +680,9 @@ class QueueProvider with ChangeNotifier {
       windowId: windowId,
     );
 
-    // Generate audio immediately when adding to queue
-    try {
+    // Generate audio immediately when adding to queue (not in a browser: no files or native
+    // TTS there — the browser speaks calls live instead).
+    if (!kIsWeb) try {
       debugPrint("Generating audio for new queue item: $name (#$nextSeq)");
       
       // Construct announce text
@@ -861,6 +912,15 @@ class QueueProvider with ChangeNotifier {
     _isReceiverMode = enabled;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('queue_is_receiver', enabled);
+    if (kIsWeb) {
+      // Browser: calls arrive from the server (no LAN sockets) — nothing else to start.
+      if (!enabled) {
+        _isWaitingMode = false;
+        _currentAnnouncing = null;
+      }
+      notifyListeners();
+      return;
+    }
     
     if (enabled) {
       await _remoteService.disconnect();
@@ -891,6 +951,10 @@ class QueueProvider with ChangeNotifier {
     _deviceName = name;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('queue_device_name', name);
+    if (kIsWeb) {
+      notifyListeners();
+      return;
+    }
     
     // Restart discovery with new name
     await _remoteService.startDiscovery(_deviceName, _isReceiverMode);
@@ -936,6 +1000,7 @@ class QueueProvider with ChangeNotifier {
   }
 
   Future<String?> getLocalIp() async {
+    if (kIsWeb) return null;
     return await _remoteService.getLocalIp();
   }
 
@@ -957,6 +1022,7 @@ class QueueProvider with ChangeNotifier {
   }
 
   Future<String?> _synthesizeAudio(String text) async {
+    if (kIsWeb) return null;
     try {
       debugPrint("Synthesizing audio START for: $text");
       

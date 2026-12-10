@@ -33,6 +33,10 @@ class StockScreen extends StatelessWidget {
             ),
           ],
           bottom: const TabBar(
+            labelColor: Colors.white,
+            unselectedLabelColor: Colors.white70,
+            indicatorColor: Colors.white,
+            dividerColor: Colors.transparent,
             tabs: [
               Tab(text: 'All Materials'),
               Tab(text: 'Alerts (Low/Expiring)'),
@@ -67,7 +71,7 @@ class StockScreen extends StatelessWidget {
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => AlertDialog(scrollable: true, 
         title: const Text('Stock Settings'),
         content: Column(
           mainAxisSize: MainAxisSize.min,

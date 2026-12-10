@@ -362,7 +362,7 @@ class _LabGroupsTabState extends State<LabGroupsTab> with AutomaticKeepAliveClie
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('xr_external_patient_name') ?? 'External Patient Name'),
         content: TextField(
           controller: nameController,

@@ -21,6 +21,8 @@ dependencies {
     // Pure-Java mDNS responder — advertises this machine as clinic-host.local (see
     // MdnsAdvertiser). No native Bonjour/Avahi binding needed.
     implementation("org.jmdns:jmdns:3.5.9")
+    // Prints the browser's A4/A5 prescriptions (PDF) on the printers installed in Windows.
+    implementation("org.apache.pdfbox:pdfbox:3.0.8")
     runtimeOnly("ch.qos.logback:logback-classic:1.6.3")
 
     testImplementation(kotlin("test"))

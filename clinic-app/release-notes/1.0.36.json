@@ -1,0 +1,5 @@
+{
+  "ar": "• الطباعة من الويب عبر السيرفر: يمكن ربط طابعة بجهاز السيرفر (USB أو بلوتوث أو شبكة) فتُرسل نسخة الويب الوصفات والإيصالات إليه ليطبعها. الإعداد من: الإعدادات ← الطباعة ← طابعات السيرفر، أو من تطبيق السيرفر في الوضع البسيط والمتقدم.\n• الوصفات بتصاميمها الجديدة (حرارية و A4/A5) تُطبع على طابعة السيرفر مباشرة بدون مربع الطباعة.\n• نسخة الويب: تظهر شاشة تحميل فوراً عند فتح الصفحة بدل الشاشة البيضاء.",
+  "en": "• Printing from the web through the server: attach a printer to the server device (USB, Bluetooth or network) and the web version sends prescriptions and receipts to it. Set up in Settings > Printing > Server printers, or in the server app (simple and advanced mode).\n• Prescriptions in the new layouts (thermal and A4/A5) print on the server printer directly, without the print dialog.\n• Web version: a loading screen shows at once instead of a blank white page.",
+  "mandatory": false
+}

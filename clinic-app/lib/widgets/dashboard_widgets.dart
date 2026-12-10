@@ -1,24 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/patient.dart';
+import '../theme/app_theme.dart';
 
-/// The dashboard's own accent palette — a soft clinical teal, distinct from [AppTheme.primaryColor]
-/// (the app's MikroTik-blue brand color used elsewhere) so this redesign stays scoped to the
-/// dashboard screen instead of recoloring the whole app.
+/// Home-screen colours. They follow the appearance chosen in Settings (accent colour and
+/// light/dark), so the home screen matches the rest of the app.
 class DashTheme {
-  static const primary = Color(0xFF0F6E5C);
-  static const primaryLight = Color(0xFFE3F3EF);
-  static const textDark = Color(0xFF1F2A24);
-  static const textMuted = Color(0xFF6B7A75);
+  static Color get primary => AppTheme.palette.primary;
+  static Color get primaryLight => AppTheme.palette.primarySoft;
+  static Color get textDark => AppTheme.palette.text;
+  static Color get textMuted => AppTheme.palette.textMuted;
+  static Color get background => AppTheme.palette.background;
+  static Color get card => AppTheme.palette.card;
+  static Color get border => AppTheme.palette.border;
 
   /// One radius for every dashboard card — metric, appointment, action tile and
   /// recent-patient cards all share it so the grid reads as one consistent system
   /// instead of a mix of ad-hoc corner values.
   static const double cardRadius = 18.0;
 
-  static List<BoxShadow> cardShadow({double opacity = 0.05, double blur = 16, double dy = 6}) => [
-        BoxShadow(color: Colors.black.withOpacity(opacity), blurRadius: blur, offset: Offset(0, dy)),
-      ];
+  /// Soft shadow in light mode; in dark mode shadows don't show, so cards get a hairline
+  /// border instead (see [cardBorder]).
+  static List<BoxShadow> cardShadow({double opacity = 0.05, double blur = 16, double dy = 6}) =>
+      AppTheme.palette.isDark
+          ? const []
+          : [BoxShadow(color: Colors.black.withOpacity(opacity), blurRadius: blur, offset: Offset(0, dy))];
+
+  static Border? get cardBorder => AppTheme.palette.isDark ? Border.all(color: border) : null;
 }
 
 class DashboardMetricCard extends StatelessWidget {
@@ -26,6 +34,7 @@ class DashboardMetricCard extends StatelessWidget {
   final String value;
   final IconData icon;
   final Color color;
+  final VoidCallback? onTap;
 
   const DashboardMetricCard({
     super.key,
@@ -33,16 +42,18 @@ class DashboardMetricCard extends StatelessWidget {
     required this.value,
     required this.icon,
     required this.color,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final card = Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: DashTheme.card,
         borderRadius: BorderRadius.circular(DashTheme.cardRadius),
         boxShadow: DashTheme.cardShadow(),
+        border: DashTheme.cardBorder,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -59,17 +70,22 @@ class DashboardMetricCard extends StatelessWidget {
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: DashTheme.textDark, height: 1.1),
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: DashTheme.textDark, height: 1.1),
           ),
           const SizedBox(height: 3),
           Text(
             title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11, color: Colors.grey.shade600, fontWeight: FontWeight.w500, height: 1.1),
+            style: TextStyle(fontSize: 11, color: DashTheme.textMuted, fontWeight: FontWeight.w500, height: 1.1),
           ),
         ],
       ),
+    );
+    if (onTap == null) return card;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(borderRadius: BorderRadius.circular(DashTheme.cardRadius), onTap: onTap, child: card),
     );
   }
 }
@@ -109,15 +125,15 @@ class NextAppointmentCard extends StatelessWidget {
         child: visit == null
             ? Row(
                 children: [
-                  const Icon(Icons.event_available_outlined, color: DashTheme.primary),
+                  Icon(Icons.event_available_outlined, color: DashTheme.primary),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       emptyLabel,
-                      style: const TextStyle(color: DashTheme.primary, fontWeight: FontWeight.w600, fontSize: 13),
+                      style: TextStyle(color: DashTheme.primary, fontWeight: FontWeight.w600, fontSize: 13),
                     ),
                   ),
-                  const Icon(Icons.chevron_right, color: DashTheme.primary, size: 18),
+                  Icon(Icons.chevron_right, color: DashTheme.primary, size: 18),
                 ],
               )
             : Column(
@@ -125,7 +141,7 @@ class NextAppointmentCard extends StatelessWidget {
                 children: [
                   Text(
                     titleLabel.toUpperCase(),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.bold,
                       color: DashTheme.primary,
@@ -142,13 +158,13 @@ class NextAppointmentCard extends StatelessWidget {
                           children: [
                             Text(
                               visit.name,
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: DashTheme.textDark),
+                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: DashTheme.textDark),
                             ),
                             if (visit.appointmentDoctor.isNotEmpty) ...[
                               const SizedBox(height: 2),
                               Text(
                                 visit.appointmentDoctor,
-                                style: const TextStyle(fontSize: 12.5, color: DashTheme.textMuted),
+                                style: TextStyle(fontSize: 12.5, color: DashTheme.textMuted),
                               ),
                             ],
                           ],
@@ -157,26 +173,26 @@ class NextAppointmentCard extends StatelessWidget {
                       Container(
                         padding: const EdgeInsets.all(10),
                         decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                        child: const Icon(Icons.calendar_month, color: DashTheme.primary, size: 18),
+                        child: Icon(Icons.calendar_month, color: DashTheme.primary, size: 18),
                       ),
                     ],
                   ),
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      const Icon(Icons.access_time_rounded, size: 14, color: DashTheme.textMuted),
+                      Icon(Icons.access_time_rounded, size: 14, color: DashTheme.textMuted),
                       const SizedBox(width: 4),
                       Text(
                         DateFormat('d MMM, h:mm a').format(visit.nextVisit!),
-                        style: const TextStyle(fontSize: 12.5, color: DashTheme.textMuted),
+                        style: TextStyle(fontSize: 12.5, color: DashTheme.textMuted),
                       ),
                       const Spacer(),
                       Text(
                         viewLabel,
-                        style: const TextStyle(color: DashTheme.primary, fontWeight: FontWeight.bold, fontSize: 12.5),
+                        style: TextStyle(color: DashTheme.primary, fontWeight: FontWeight.bold, fontSize: 12.5),
                       ),
                       const SizedBox(width: 2),
-                      const Icon(Icons.arrow_forward_rounded, size: 14, color: DashTheme.primary),
+                      Icon(Icons.arrow_forward_rounded, size: 14, color: DashTheme.primary),
                     ],
                   ),
                 ],
@@ -219,7 +235,7 @@ class DashboardActionTile extends StatelessWidget {
       clipBehavior: Clip.none,
       children: [
         Material(
-          color: Colors.white,
+          color: DashTheme.card,
           borderRadius: BorderRadius.circular(DashTheme.cardRadius),
           shadowColor: Colors.transparent,
           child: Container(
@@ -227,6 +243,7 @@ class DashboardActionTile extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(DashTheme.cardRadius),
               boxShadow: DashTheme.cardShadow(),
+              border: DashTheme.cardBorder,
             ),
             child: InkWell(
               onTap: onTap,
@@ -246,7 +263,7 @@ class DashboardActionTile extends StatelessWidget {
                     title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: DashTheme.textDark, height: 1.15),
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: DashTheme.textDark, height: 1.15),
                   ),
                 ],
               ),
@@ -295,7 +312,7 @@ class DashboardSectionHeader extends StatelessWidget {
           ],
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 17,
               fontWeight: FontWeight.bold,
               color: DashTheme.textDark,

@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../utils/widget_capture.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -22,6 +23,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart' as esc;
 import '../widgets/dental_chart_widget.dart';
 import '../utils/pdf_utils.dart';
+import '../utils/app_printing.dart';
 
 class PatientReportScreen extends StatefulWidget {
   final String patientId;
@@ -381,7 +383,7 @@ class _PatientReportScreenState extends State<PatientReportScreen> {
       final doc = await _buildPdfDocument(patient);
       Navigator.of(context).pop(); // Close loading dialog
       
-      await Printing.layoutPdf(
+      await AppPrinting.layoutPdf(
         onLayout: (PdfPageFormat format) async => doc.save(),
         name: 'Report_${patient.id.isNotEmpty ? PdfUtils.safeGetEnd(patient.id, 8) : DateTime.now().millisecondsSinceEpoch}',
       );
@@ -430,30 +432,14 @@ class _PatientReportScreenState extends State<PatientReportScreen> {
 
     if (includeDentalChart) {
       // Capture Adult Chart
-      if (_adultChartKey.currentContext != null) {
-        try {
-          await Future.delayed(const Duration(milliseconds: 100));
-          RenderRepaintBoundary boundary = _adultChartKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-          if (!boundary.debugNeedsPaint) {
-            ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-            ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-            adultChartBytes = byteData?.buffer.asUint8List();
-          }
-        } catch (e) { debugPrint('Error adult chart: $e'); }
-      }
+      try {
+        adultChartBytes = await captureBoundaryPng(_adultChartKey, settle: const Duration(milliseconds: 100));
+      } catch (e) { debugPrint('Error adult chart: $e'); }
       
       // Capture Child Chart
-      if (_childChartKey.currentContext != null) {
-        try {
-          await Future.delayed(const Duration(milliseconds: 100));
-          RenderRepaintBoundary boundary = _childChartKey.currentContext!.findRenderObject() as RenderRepaintBoundary;
-          if (!boundary.debugNeedsPaint) {
-            ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-            ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-            childChartBytes = byteData?.buffer.asUint8List();
-          }
-        } catch (e) { debugPrint('Error child chart: $e'); }
-      }
+      try {
+        childChartBytes = await captureBoundaryPng(_childChartKey, settle: const Duration(milliseconds: 100));
+      } catch (e) { debugPrint('Error child chart: $e'); }
     }
 
     final clinic = context.read<ClinicProvider>();

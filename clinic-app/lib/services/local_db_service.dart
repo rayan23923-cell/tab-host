@@ -13,7 +13,34 @@ class LocalDbService {
 
   Database? _database;
 
+  /// The browser has no SQLite (sqflite has no web backend), so on web every method below keeps
+  /// its rows in memory instead. On web the server is the source of truth and data is fetched
+  /// again on every load, so this cache only needs to last for the open page.
+  final _WebRows _web = _WebRows();
+
+  static Map<String, dynamic> _row(Map<String, dynamic> json, {required Object? clinicId, required bool isSynced}) => {
+        'id': json['id'],
+        if (json['name'] != null) 'name': json['name'],
+        if (json['type'] != null) 'type': json['type'],
+        if (json['patientId'] != null) 'patientId': json['patientId'],
+        'clinicId': clinicId,
+        'jsonContent': jsonEncode(json),
+        'lastUpdated': DateTime.now().toIso8601String(),
+        'isSynced': isSynced ? 1 : 0,
+      };
+
+  /// Names of the pharmacy's form ('form') or drug ('drug') categories kept on this device.
+  Future<List<String>> getPharmacyCategoryNames(String type) async {
+    if (kIsWeb) {
+      return _web.rows('pharmacy_categories').where((r) => r['type'] == type).map((r) => r['name'] as String).toList();
+    }
+    final db = await database;
+    final rows = await db.query('pharmacy_categories', where: 'type = ?', whereArgs: [type]);
+    return rows.map((e) => e['name'] as String).toList();
+  }
+
   Future<Database> get database async {
+    if (kIsWeb) throw UnsupportedError('No local SQLite database in the browser; use LocalDbService methods');
     if (_database != null) return _database!;
     _database = await _initDb();
     return _database!;
@@ -362,6 +389,18 @@ class LocalDbService {
 
   /// Save audio data and optionally save as WAV file to storage
   Future<void> saveAudio(QueueItem item, {bool saveToFile = true}) async {
+    if (kIsWeb) {
+      if (item.base64Audio == null) return;
+      _web.put('audio_cache', item.id, {
+        'id': item.id,
+        'patientName': item.patientName,
+        'sequenceNumber': item.sequenceNumber,
+        'base64Audio': item.base64Audio,
+        'filePath': null,
+        'timestamp': item.timestamp.toIso8601String(),
+      });
+      return;
+    }
     if (item.base64Audio == null) return;
     
     String? filePath;
@@ -401,6 +440,7 @@ class LocalDbService {
 
   /// Get audio data from database (returns base64)
   Future<String?> getAudio(String id) async {
+    if (kIsWeb) return _web.get('audio_cache', id)?['base64Audio'] as String?;
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
       'audio_cache',
@@ -416,6 +456,7 @@ class LocalDbService {
 
   /// Get audio file path from database
   Future<String?> getAudioFilePath(String id) async {
+    if (kIsWeb) return null;
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
       'audio_cache',
@@ -434,6 +475,11 @@ class LocalDbService {
 
   /// Clear cache older than specified hours (default 12 hours)
   Future<void> clearOldCache({int hours = 12}) async {
+    if (kIsWeb) {
+      final cutoff = DateTime.now().subtract(Duration(hours: hours)).toIso8601String();
+      _web.removeWhere('audio_cache', (r) => (r['timestamp'] as String).compareTo(cutoff) < 0);
+      return;
+    }
     final db = await database;
     final cutoffTime = DateTime.now().subtract(Duration(hours: hours)).toIso8601String();
     
@@ -472,6 +518,7 @@ class LocalDbService {
 
   /// Clean up orphaned files (files without database entries)
   Future<void> cleanupOrphanedFiles() async {
+    if (kIsWeb) return;
     try {
       final audioDir = await getAudioStorageDirectory();
       final db = await database;
@@ -500,6 +547,7 @@ class LocalDbService {
   // --- Patient Methods ---
 
   Future<void> savePatient(Map<String, dynamic> patientJson, {bool isSynced = false}) async {
+    if (kIsWeb) return _web.put('patients', patientJson['id'], _row(patientJson, clinicId: patientJson['clinicId'] ?? 'main_clinic', isSynced: isSynced));
     final db = await database;
     await db.insert(
       'patients',
@@ -516,6 +564,11 @@ class LocalDbService {
   }
 
   Future<List<Map<String, dynamic>>> getPatients() async {
+    if (kIsWeb) return _web.rows('patients').map((m) {
+        final pt = jsonDecode(m['jsonContent'] as String) as Map<String, dynamic>;
+        pt['isSynced'] = (m['isSynced'] as int) == 1;
+        return pt;
+      }).toList();
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query('patients');
     
@@ -530,6 +583,7 @@ class LocalDbService {
   }
 
   Future<void> deletePatient(String id) async {
+    if (kIsWeb) return _web.remove('patients', id);
     final db = await database;
     await db.delete(
       'patients',
@@ -539,6 +593,7 @@ class LocalDbService {
   }
 
   Future<bool> isTableEmpty(String table, {String? clinicId}) async {
+    if (kIsWeb) return !_web.rows(table).any((r) => clinicId == null || r['clinicId'] == clinicId);
     final db = await database;
     List<Map<String, dynamic>> res;
     if (clinicId != null) {
@@ -552,6 +607,7 @@ class LocalDbService {
   // --- Master Data Methods ---
 
   Future<void> saveMasterData(String table, Map<String, dynamic> json, {bool isSynced = false}) async {
+    if (kIsWeb) return _web.put(table, json['id'], _row(json, clinicId: json['clinicId'] ?? 'global', isSynced: isSynced));
     final db = await database;
     await db.insert(
       table,
@@ -567,6 +623,7 @@ class LocalDbService {
   }
 
   Future<List<Map<String, dynamic>>> getMasterData(String table, String clinicId) async {
+    if (kIsWeb) return _web.decoded(table, (r) => r['clinicId'] == clinicId || r['clinicId'] == 'global');
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
       table,
@@ -577,6 +634,7 @@ class LocalDbService {
   }
 
   Future<void> deleteMasterData(String table, String id) async {
+    if (kIsWeb) return _web.remove(table, id);
     final db = await database;
     await db.delete(table, where: 'id = ?', whereArgs: [id]);
   }
@@ -584,6 +642,10 @@ class LocalDbService {
   /// Ids of [table] rows (a clinic's own, or shared 'global' ones) still waiting to reach the
   /// server — the master-data counterpart of [getUnsyncedEntityIds].
   Future<Set<String>> getUnsyncedMasterDataIds(String table, String clinicId) async {
+    if (kIsWeb) return _web.rows(table)
+          .where((r) => (r['clinicId'] == clinicId || r['clinicId'] == 'global') && r['isSynced'] == 0)
+          .map((r) => r['id'] as String)
+          .toSet();
     final db = await database;
     final maps = await db.query(
       table,
@@ -595,6 +657,7 @@ class LocalDbService {
   }
 
   Future<void> updateMasterDataSyncStatus(String table, String id, bool isSynced) async {
+    if (kIsWeb) return _web.patch(table, id, isSynced);
     final db = await database;
     await db.update(
       table,
@@ -605,6 +668,7 @@ class LocalDbService {
   }
 
   Future<bool> isMasterDataEmpty(String table, String clinicId) async {
+    if (kIsWeb) return !_web.rows(table).any((r) => r['clinicId'] == clinicId || r['clinicId'] == 'global');
     final db = await database;
     final res = await db.query(
       table,
@@ -617,6 +681,7 @@ class LocalDbService {
 
   // Generic reconciliation for master data as well
   Future<void> reconcileMasterData(String table, String clinicId, List<String> currentCloudIds) async {
+    if (kIsWeb) return _web.removeWhere(table, (r) => r['clinicId'] == clinicId && r['isSynced'] == 1 && !currentCloudIds.contains(r['id']));
     final db = await database;
     if (currentCloudIds.isEmpty) {
       await db.delete(
@@ -635,6 +700,7 @@ class LocalDbService {
   }
 
   Future<void> updatePatientSyncStatus(String id, bool isSynced) async {
+    if (kIsWeb) return _web.patch('patients', id, isSynced);
     final db = await database;
     await db.update(
       'patients',
@@ -648,6 +714,7 @@ class LocalDbService {
 
   // X-Ray Requests
   Future<void> saveXRayRequest(Map<String, dynamic> json, {bool isSynced = false}) async {
+    if (kIsWeb) return _web.put('xray_requests', json['id'], _row(json, clinicId: json['clinicId'], isSynced: isSynced));
     final db = await database;
     await db.insert(
       'xray_requests',
@@ -664,6 +731,7 @@ class LocalDbService {
   }
 
   Future<List<Map<String, dynamic>>> getXRayRequests(String clinicId) async {
+    if (kIsWeb) return _web.decoded('xray_requests', (r) => r['clinicId'] == clinicId);
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
       'xray_requests',
@@ -674,12 +742,14 @@ class LocalDbService {
   }
 
   Future<void> deleteXRayRequest(String id) async {
+    if (kIsWeb) return _web.remove('xray_requests', id);
     final db = await database;
     await db.delete('xray_requests', where: 'id = ?', whereArgs: [id]);
   }
 
   // Lab Requests
   Future<void> saveLabRequest(Map<String, dynamic> json, {bool isSynced = false}) async {
+    if (kIsWeb) return _web.put('lab_requests', json['id'], _row(json, clinicId: json['clinicId'], isSynced: isSynced));
     final db = await database;
     await db.insert(
       'lab_requests',
@@ -696,6 +766,7 @@ class LocalDbService {
   }
 
   Future<List<Map<String, dynamic>>> getLabRequests(String clinicId) async {
+    if (kIsWeb) return _web.decoded('lab_requests', (r) => r['clinicId'] == clinicId);
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
       'lab_requests',
@@ -706,12 +777,14 @@ class LocalDbService {
   }
 
   Future<void> deleteLabRequest(String id) async {
+    if (kIsWeb) return _web.remove('lab_requests', id);
     final db = await database;
     await db.delete('lab_requests', where: 'id = ?', whereArgs: [id]);
   }
 
   // Cost Entries
   Future<void> saveCostEntry(Map<String, dynamic> json, {bool isSynced = false}) async {
+    if (kIsWeb) return _web.put('cost_entries', json['id'], _row(json, clinicId: json['clinicId'], isSynced: isSynced));
     final db = await database;
     await db.insert(
       'cost_entries',
@@ -728,6 +801,7 @@ class LocalDbService {
   }
 
   Future<List<Map<String, dynamic>>> getCostEntries(String clinicId) async {
+    if (kIsWeb) return _web.decoded('cost_entries', (r) => r['clinicId'] == clinicId);
     final db = await database;
     final List<Map<String, dynamic>> maps = await db.query(
       'cost_entries',
@@ -738,12 +812,14 @@ class LocalDbService {
   }
 
   Future<void> deleteCostEntry(String id) async {
+    if (kIsWeb) return _web.remove('cost_entries', id);
     final db = await database;
     await db.delete('cost_entries', where: 'id = ?', whereArgs: [id]);
   }
 
   // Reconciliation: Remove local synced items that are no longer in the cloud
   Future<void> reconcileClinicalData(String table, String clinicId, List<String> currentCloudIds) async {
+    if (kIsWeb) return _web.removeWhere(table, (r) => r['clinicId'] == clinicId && r['isSynced'] == 1 && !currentCloudIds.contains(r['id']));
     final db = await database;
     if (currentCloudIds.isEmpty) {
       // If cloud is empty, delete all synced items for this clinic
@@ -772,6 +848,10 @@ class LocalDbService {
   // [entityType] is a short constant per provider (e.g. 'notes', 'todos').
 
   Future<void> saveEntity(String entityType, Map<String, dynamic> json, {bool isSynced = false}) async {
+    if (kIsWeb) return _web.put('entity_cache', '$entityType|${json['id']}', {
+          ..._row(json, clinicId: json['clinicId'] ?? 'main_clinic', isSynced: isSynced),
+          'entityType': entityType,
+        });
     final db = await database;
     await db.insert(
       'entity_cache',
@@ -788,6 +868,7 @@ class LocalDbService {
   }
 
   Future<List<Map<String, dynamic>>> getEntities(String entityType, String clinicId) async {
+    if (kIsWeb) return _web.decoded('entity_cache', (r) => r['entityType'] == entityType && r['clinicId'] == clinicId);
     final db = await database;
     final maps = await db.query(
       'entity_cache',
@@ -800,6 +881,10 @@ class LocalDbService {
   /// Ids of [entityType] rows still waiting to reach the server — the seed for a
   /// provider's in-memory pending-sync set at startup.
   Future<Set<String>> getUnsyncedEntityIds(String entityType, String clinicId) async {
+    if (kIsWeb) return _web.rows('entity_cache')
+          .where((r) => r['entityType'] == entityType && r['clinicId'] == clinicId && r['isSynced'] == 0)
+          .map((r) => r['id'] as String)
+          .toSet();
     final db = await database;
     final maps = await db.query(
       'entity_cache',
@@ -811,6 +896,7 @@ class LocalDbService {
   }
 
   Future<void> updateEntitySyncStatus(String entityType, String id, bool isSynced) async {
+    if (kIsWeb) return _web.patch('entity_cache', '$entityType|$id', isSynced);
     final db = await database;
     await db.update(
       'entity_cache',
@@ -821,11 +907,13 @@ class LocalDbService {
   }
 
   Future<void> deleteEntity(String entityType, String id) async {
+    if (kIsWeb) return _web.remove('entity_cache', '$entityType|$id');
     final db = await database;
     await db.delete('entity_cache', where: 'entityType = ? AND id = ?', whereArgs: [entityType, id]);
   }
 
   Future<bool> isEntityCacheEmpty(String entityType, String clinicId) async {
+    if (kIsWeb) return !_web.rows('entity_cache').any((r) => r['entityType'] == entityType && r['clinicId'] == clinicId);
     final db = await database;
     final res = await db.query(
       'entity_cache',
@@ -834,5 +922,36 @@ class LocalDbService {
       limit: 1,
     );
     return res.isEmpty;
+  }
+}
+
+/// In-memory rows per table, used in the browser in place of SQLite.
+class _WebRows {
+  final Map<String, Map<String, Map<String, dynamic>>> _tables = {};
+
+  Map<String, Map<String, dynamic>> _t(String table) => _tables.putIfAbsent(table, () => {});
+
+  Future<void> put(String table, Object? key, Map<String, dynamic> row) async {
+    _t(table)['$key'] = row;
+  }
+
+  Map<String, dynamic>? get(String table, String key) => _t(table)[key];
+
+  Iterable<Map<String, dynamic>> rows(String table) => _t(table).values;
+
+  List<Map<String, dynamic>> decoded(String table, bool Function(Map<String, dynamic>) test) =>
+      rows(table).where(test).map((r) => jsonDecode(r['jsonContent'] as String) as Map<String, dynamic>).toList();
+
+  Future<void> remove(String table, String key) async {
+    _t(table).remove(key);
+  }
+
+  Future<void> removeWhere(String table, bool Function(Map<String, dynamic>) test) async {
+    _t(table).removeWhere((_, r) => test(r));
+  }
+
+  Future<void> patch(String table, String key, bool isSynced) async {
+    final r = _t(table)[key];
+    if (r != null) r['isSynced'] = isSynced ? 1 : 0;
   }
 }

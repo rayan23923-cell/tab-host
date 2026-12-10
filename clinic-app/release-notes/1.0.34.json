@@ -1,0 +1,5 @@
+{
+  "ar": "• الصيدلية: زر رجوع في أعلى شاشة الصيدلية.\n• نسخة الويب: حفظ الرسم والكتابة على الصور يعمل الآن (كان يظهر خطأ MissingPluginException).\n• نسخة الويب: التصوير الموجّه يرفع الصور ويعرضها في ملف المريض.\n• اللغة: لم يعد التطبيق يرجع للإنجليزية بعد تسجيل الدخول؛ تبقى اللغة التي اخترتها (العربية افتراضياً).\n• الإعدادات: القائمة مرتبة في مجموعات أوضح (العيادة، الطباعة، الشاشة والإدخال، النظام) بدون عناصر مكررة.\n• نسخة الويب: يطلب التطبيق من المتصفح الاحتفاظ ببيانات الدخول والاختيارات.",
+  "en": "• Pharmacy: a back button at the top of the pharmacy screen.\n• Web version: saving drawings and labels on photos works (it failed with MissingPluginException).\n• Web version: guided capture uploads its photos and shows them in the patient's file.\n• Language: the app no longer switches back to English after logging in; the chosen language (Arabic by default) stays.\n• Settings: the menu is grouped more clearly (Clinic, Printing, Screen & input, System) with no repeated items.\n• Web version: asks the browser to keep the login and choices.",
+  "mandatory": false
+}

@@ -84,7 +84,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
     debugPrint('AZO: AuthWrapper build START (_isLoading: $_isLoading)');
     if (_isLoading) {
       debugPrint('AZO: AuthWrapper returning loading widget');
-      return const Scaffold(body: Center(child: CircularProgressIndicator(color: Colors.red))); // DEBUG: Simple loading
+      return const Scaffold(body: Center(child: CircularProgressIndicator(strokeCap: StrokeCap.round)));
     }
 
     debugPrint('AZO: AuthWrapper watching PermissionProvider...');

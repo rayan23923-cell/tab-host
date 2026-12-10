@@ -9,9 +9,14 @@ import '../models/pharmacy_cart_item.dart';
 import '../models/prescription.dart';
 import '../models/cart_session.dart';
 import '../services/clinic_system_api_service.dart';
+import '../services/connection_monitor.dart';
 import '../data/pharmacy_data.dart';
 import '../services/local_db_service.dart';
 import '../models/clinic_user.dart';
+import '../models/pharmacy_batch.dart';
+import '../models/pharmacy_customer.dart';
+import '../models/pharmacy_accounts.dart';
+import 'package:uuid/uuid.dart';
 import 'dart:io';
 
 class PharmacyProvider with ChangeNotifier {
@@ -38,10 +43,9 @@ class PharmacyProvider with ChangeNotifier {
       final clinicId = _currentUser?.clinicId;
       if (clinicId != null) {
          _loadDrugs();
-         if (clinicId != 'main_clinic') {
-           _initCloudListeners();
-           syncDrugsRemote();
-         }
+         // 'main_clinic' is the on-prem server's real clinic id, so it syncs like any other.
+         _initCloudListeners();
+         syncDrugsRemote();
       } else {
          debugPrint('PharmacyProvider: Skipping sync until valid clinic is established');
       }
@@ -66,6 +70,45 @@ class PharmacyProvider with ChangeNotifier {
   List<PharmacySupplier> _suppliers = [];
   List<PharmacySupplier> get suppliers => _suppliers;
   List<PharmacyTransaction> get transactions => _transactions;
+
+  /// Items sold that are not in the catalog, grouped by name, most sold first. Names that have
+  /// since been added to the catalog are left out.
+  List<AdHocSoldItem> get adHocSoldItems {
+    String norm(String s) => s.trim().toLowerCase();
+    final inCatalog = _drugs.map((d) => norm(d.name)).toSet();
+    final byName = <String, AdHocSoldItem>{};
+    final sales = _transactions.where((t) => t.type == TransactionType.sale).toList()..sort((a, b) => a.date.compareTo(b.date));
+    for (final t in sales) {
+      for (final i in t.items.where((i) => i.isAdHoc)) {
+        final k = norm(i.drugName);
+        if (k.isEmpty || inCatalog.contains(k)) continue;
+        final prev = byName[k];
+        byName[k] = AdHocSoldItem(
+          name: i.drugName.trim(),
+          itemType: i.itemType ?? prev?.itemType ?? 'other',
+          timesSold: (prev?.timesSold ?? 0) + 1,
+          quantity: (prev?.quantity ?? 0) + i.quantity,
+          total: (prev?.total ?? 0) + i.subtotal,
+          lastPrice: i.pricePerUnit,
+          lastCost: i.unitCost ?? prev?.lastCost,
+          barcode: i.barcode ?? prev?.barcode,
+          lastSold: t.date,
+        );
+      }
+    }
+    return byName.values.toList()..sort((a, b) => b.timesSold != a.timesSold ? b.timesSold - a.timesSold : b.lastSold.compareTo(a.lastSold));
+  }
+
+  /// The last sale of a not-in-catalog item with this name (or barcode), to suggest its price.
+  AdHocSoldItem? findAdHocSold({String? name, String? barcode}) {
+    final n = name?.trim().toLowerCase();
+    final b = barcode?.trim();
+    for (final item in adHocSoldItems) {
+      if (b != null && b.isNotEmpty && item.barcode == b) return item;
+      if (n != null && n.isNotEmpty && item.name.toLowerCase() == n) return item;
+    }
+    return null;
+  }
   List<String> get formCategories => _formCategories;
   List<String> get drugCategories => _drugCategories;
   List<String> get boxes => _boxes;
@@ -84,6 +127,20 @@ class PharmacyProvider with ChangeNotifier {
     _loadBoxes();
     _loadSuppliers();
     _loadReportPreferences();
+    _loadPosSettings();
+    _ensureOutboxLoaded().then((_) => notifyListeners());
+    // Retry anything sold or received while offline once a minute.
+    _outboxTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (_outbox.isNotEmpty) flushOutbox();
+    });
+    // The moment the server is reachable again: send what was queued, then refresh.
+    _reconnectSub = ConnectionMonitor.instance.onReconnected.listen((_) async {
+      await flushOutbox();
+      if (_currentUser != null) {
+        unawaited(syncDrugsRemote().catchError((_) {}));
+        unawaited(fetchCustomers().then((_) {}, onError: (_) {}));
+      }
+    });
     // Cloud listeners init moved to updateCurrentUser to ensure filter is applied
   }
 
@@ -165,7 +222,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> _fetchFormCategoriesFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    if (clinicId == null || !_api.isLoggedIn) return;
     try {
       final raw = await _api.listPharmacyCategories(clinicId: clinicId, type: 'form');
       if (raw.isNotEmpty) {
@@ -187,7 +244,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> _fetchDrugCategoriesFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    if (clinicId == null || !_api.isLoggedIn) return;
     try {
       final raw = await _api.listPharmacyCategories(clinicId: clinicId, type: 'drug');
       if (raw.isNotEmpty) {
@@ -209,7 +266,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> _fetchBoxesFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    if (clinicId == null || !_api.isLoggedIn) return;
     try {
       final raw = await _api.listPharmacyBoxes(clinicId);
       if (raw.isNotEmpty) {
@@ -226,16 +283,22 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> syncDrugsRemote() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    if (clinicId == null || !_api.isLoggedIn) return;
 
     _isLoading = true;
     notifyListeners();
     try {
+      // Send anything sold or received offline first, so the totals pulled next include it.
+      await flushOutbox();
       final raw = await _api.listPharmacyDrugs(clinicId);
-      if (raw.isNotEmpty) {
-        _drugs = raw.map((item) => PharmacyDrug.fromMap(ClinicSystemApiService.pharmacyDrugResponseToJson(item))).toList();
-        await _saveDrugs();
+      final server = raw.map((item) => PharmacyDrug.fromMap(ClinicSystemApiService.pharmacyDrugResponseToJson(item))).toList();
+      final serverIds = server.map((d) => d.id).toSet();
+      // Keep catalog entries that only exist on this device; the server's copy wins otherwise.
+      _drugs = [...server, ..._drugs.where((d) => !serverIds.contains(d.id))];
+      for (final d in server) {
+        await _localDb.saveMasterData('pharmacy_drugs', d.toMap(), isSynced: true);
       }
+      await refreshTransactions();
     } catch (e) {
       debugPrint('Error syncing pharmacy drugs: $e');
     } finally {
@@ -246,7 +309,7 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> syncWithCloudBidirectional() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) {
+    if (clinicId == null || !_api.isLoggedIn) {
       debugPrint('PharmacyProvider: Skipping Bidirectional Sync (Clinic not ready)');
       return;
     }
@@ -384,10 +447,9 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> _loadFormCategories() async {
     try {
-      final db = await _localDb.database;
-      final localData = await db.query('pharmacy_categories', where: 'type = ?', whereArgs: ['form']);
+      final localData = await _localDb.getPharmacyCategoryNames('form');
       if (localData.isNotEmpty) {
-        _formCategories = localData.map((e) => e['name'] as String).toList();
+        _formCategories = localData;
       } else {
         _formCategories = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Cream', 'Ointment', 'Drops', 'Suspension', 'Other'];
         for (var name in _formCategories) {
@@ -406,10 +468,9 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> _loadDrugCategories() async {
     try {
-      final db = await _localDb.database;
-      final localData = await db.query('pharmacy_categories', where: 'type = ?', whereArgs: ['drug']);
+      final localData = await _localDb.getPharmacyCategoryNames('drug');
       if (localData.isNotEmpty) {
-        _drugCategories = localData.map((e) => e['name'] as String).toList();
+        _drugCategories = localData;
       } else {
         _drugCategories = ['Analgesic', 'Antibiotic', 'Antipyretic', 'Antihistamine', 'Other'];
         for (var name in _drugCategories) {
@@ -454,16 +515,19 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> _fetchSuppliersFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    if (clinicId == null || !_api.isLoggedIn) return;
     try {
       final raw = await _api.listPharmacySuppliers(clinicId);
-      if (raw.isNotEmpty) {
-        final cloudSuppliers = raw.map((item) => PharmacySupplier.fromMap(ClinicSystemApiService.pharmacySupplierResponseToJson(item))).toList();
+      final fromServer = raw.map((item) => PharmacySupplier.fromMap(ClinicSystemApiService.pharmacySupplierResponseToJson(item))).toList();
+      final again = await _pushUnsyncedSuppliers(fromServer) ? await _api.listPharmacySuppliers(clinicId) : raw;
+      if (again.isNotEmpty) {
+        final cloudSuppliers = again.map((item) => PharmacySupplier.fromMap(ClinicSystemApiService.pharmacySupplierResponseToJson(item))).toList()
+          ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
         _suppliers = cloudSuppliers;
 
         // Save to SQLite
         for (var s in cloudSuppliers) {
-          await _localDb.saveMasterData('pharmacy_suppliers', s.toMap(), isSynced: true);
+          await _localDb.saveMasterData('pharmacy_suppliers', {...s.toMap(), 'clinicId': clinicId}, isSynced: true);
         }
 
         // Reconciliation
@@ -489,52 +553,105 @@ class PharmacyProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _saveSuppliers() async {
-    // Handled by individual saveMasterData calls
-  }
-
-  Future<void> addSupplier(PharmacySupplier supplier) async {
-    _suppliers.add(supplier);
-    _suppliers.sort((a, b) => a.name.compareTo(b.name));
-    notifyListeners(); // Optimistic update
-
-    await _saveSuppliers();
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    try {
-      await _api.createPharmacySupplier(clinicId: clinicId, supplierJson: supplier.toMap());
-    } catch (e) {
-      debugPrint('Error syncing supplier: $e');
+  /// Adds a supplier: on the server first, so a rejected one is reported instead of vanishing
+  /// on the next sync; kept on this device (and sent later) when there is no connection.
+  Future<PharmacySupplier> addSupplier(PharmacySupplier supplier) async {
+    final clinicId = _clinicIdOrDefault;
+    var saved = supplier;
+    var synced = false;
+    if (_canUseServer) {
+      try {
+        final raw = await _api.createPharmacySupplier(clinicId: clinicId, supplierJson: supplier.toMap());
+        saved = PharmacySupplier.fromMap(ClinicSystemApiService.pharmacySupplierResponseToJson(raw));
+        synced = true;
+      } catch (e) {
+        if (!_isOffline(e)) rethrow;
+      }
     }
+    _suppliers.removeWhere((s) => s.id == saved.id);
+    _suppliers.add(saved);
+    _suppliers.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    await _localDb.saveMasterData('pharmacy_suppliers', {...saved.toMap(), 'clinicId': clinicId}, isSynced: synced);
+    if (!synced) await _markSupplierUnsent(saved.id, true);
+    notifyListeners();
+    return saved;
   }
 
   Future<void> updateSupplier(PharmacySupplier supplier) async {
-    final index = _suppliers.indexWhere((s) => s.id == supplier.id);
-    if (index != -1) {
-      _suppliers[index] = supplier;
-      _suppliers.sort((a, b) => a.name.compareTo(b.name));
-      notifyListeners(); // Optimistic update
-
-      await _saveSuppliers();
-      final clinicId = _currentUser?.clinicId ?? 'main_clinic';
+    final clinicId = _clinicIdOrDefault;
+    var synced = false;
+    if (_canUseServer) {
       try {
         await _api.updatePharmacySupplier(clinicId: clinicId, supplierId: supplier.id, supplierJson: supplier.toMap());
+        synced = true;
+      } on ClinicSystemApiException catch (e) {
+        // Made offline earlier and never reached the server: create it now.
+        if (e.statusCode == 404) {
+          await _api.createPharmacySupplier(clinicId: clinicId, supplierJson: supplier.toMap());
+          synced = true;
+        } else if (!_isOffline(e)) {
+          rethrow;
+        }
       } catch (e) {
-        debugPrint('Error syncing supplier update: $e');
+        if (!_isOffline(e)) rethrow;
       }
     }
+    final index = _suppliers.indexWhere((s) => s.id == supplier.id);
+    if (index == -1) {
+      _suppliers.add(supplier);
+    } else {
+      _suppliers[index] = supplier;
+    }
+    _suppliers.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    await _localDb.saveMasterData('pharmacy_suppliers', {...supplier.toMap(), 'clinicId': clinicId}, isSynced: synced);
+    notifyListeners();
   }
 
   Future<void> deleteSupplier(String id) async {
-    _suppliers.removeWhere((s) => s.id == id);
-    notifyListeners(); // Optimistic update
-
-    await _saveSuppliers();
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    try {
-      await _api.deletePharmacySupplier(clinicId: clinicId, supplierId: id);
-    } catch (e) {
-      debugPrint('Error syncing supplier deletion: $e');
+    final clinicId = _clinicIdOrDefault;
+    if (_canUseServer) {
+      try {
+        await _api.deletePharmacySupplier(clinicId: clinicId, supplierId: id);
+      } on ClinicSystemApiException catch (e) {
+        if (e.statusCode != 404 && !_isOffline(e)) rethrow;
+      } catch (e) {
+        if (!_isOffline(e)) rethrow;
+      }
     }
+    _suppliers.removeWhere((s) => s.id == id);
+    await _localDb.deleteMasterData('pharmacy_suppliers', id);
+    notifyListeners();
+  }
+
+  static const _unsentSuppliersKey = 'pharmacy_unsent_suppliers';
+
+  Future<void> _markSupplierUnsent(String id, bool unsent) async {
+    final prefs = await SharedPreferences.getInstance();
+    final ids = (prefs.getStringList(_unsentSuppliersKey) ?? const <String>[]).toSet();
+    unsent ? ids.add(id) : ids.remove(id);
+    await prefs.setStringList(_unsentSuppliersKey, ids.toList());
+  }
+
+  /// Sends suppliers added while offline. Returns true if any were sent.
+  Future<bool> _pushUnsyncedSuppliers(List<PharmacySupplier> server) async {
+    final prefs = await SharedPreferences.getInstance();
+    final ids = prefs.getStringList(_unsentSuppliersKey) ?? const <String>[];
+    var sent = false;
+    for (final id in ids) {
+      final local = _suppliers.where((s) => s.id == id).firstOrNull;
+      if (local == null || server.any((r) => r.id == id)) {
+        await _markSupplierUnsent(id, false);
+        continue;
+      }
+      try {
+        await _api.createPharmacySupplier(clinicId: _clinicIdOrDefault, supplierJson: local.toMap());
+        await _markSupplierUnsent(id, false);
+        sent = true;
+      } catch (e) {
+        debugPrint('PharmacyProvider: supplier ${local.name} still not sent: $e');
+      }
+    }
+    return sent;
   }
 
   Future<void> addFormCategory(String name) async {
@@ -719,10 +836,19 @@ class PharmacyProvider with ChangeNotifier {
       await _saveDrugs();
       final clinicId = _currentUser?.clinicId ?? 'main_clinic';
       try {
-        await _api.updatePharmacyDrug(clinicId: clinicId, drugId: updatedDrug.id, drugJson: updatedDrug.toMap());
+        final raw = await _api.updatePharmacyDrug(clinicId: clinicId, drugId: updatedDrug.id, drugJson: updatedDrug.toMap());
+        // The server may rescale stock (pack size changed): take its totals.
+        _applyOperationResult({'drugs': [raw]});
+      } on ClinicSystemApiException catch (e) {
+        if (e.code == 'PHARMACY_DRUG_NOT_FOUND') {
+          await _ensureDrugOnServer(updatedDrug.id);
+        } else {
+          debugPrint('PharmacyProvider: update drug failed for ${updatedDrug.id}: $e');
+        }
       } catch (e) {
         debugPrint('PharmacyProvider: update drug failed for ${updatedDrug.id}: $e');
       }
+      await _localDb.saveMasterData('pharmacy_drugs', _drugs[index].toMap(), isSynced: true);
       notifyListeners();
     }
   }
@@ -852,34 +978,9 @@ class PharmacyProvider with ChangeNotifier {
     }
   }
 
+  /// Older entry point kept for callers that still pass a ready transaction: sells its items.
   Future<void> processSale(PharmacyTransaction tx) async {
-    final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    final txWithClinic = tx.copyWith(clinicId: clinicId);
-    _transactions.insert(0, txWithClinic);
-    await _saveTransactions();
-    try {
-      await _api.createPharmacyTransaction(clinicId: clinicId, transactionJson: txWithClinic.toMap());
-    } catch (e) {
-      debugPrint('PharmacyProvider: create transaction failed for ${tx.id}: $e');
-    }
-
-    // Update stock levels
-    for (var item in tx.items) {
-      final index = _drugs.indexWhere((d) => d.id == item.drugId);
-      if (index != -1) {
-        final drug = _drugs[index];
-        final newQuantity = drug.quantity - item.quantity;
-        final updatedDrug = drug.copyWith(quantity: newQuantity > 0 ? newQuantity : 0);
-        _drugs[index] = updatedDrug;
-        try {
-          await _api.updatePharmacyDrug(clinicId: clinicId, drugId: updatedDrug.id, drugJson: updatedDrug.toMap());
-        } catch (e) {
-          debugPrint('PharmacyProvider: stock update failed for ${updatedDrug.id}: $e');
-        }
-      }
-    }
-    await _saveDrugs();
-    notifyListeners();
+    await sell(tx.items, customerName: tx.customerName);
   }
 
   Future<void> recordSale(List<dynamic> cartItems, {String? customerName}) async {
@@ -894,29 +995,42 @@ class PharmacyProvider with ChangeNotifier {
         subtotal: cartItem.subtotal,
       );
     }).toList();
-
-    await processSale(PharmacyTransaction(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      date: DateTime.now(),
-      type: TransactionType.sale,
-      items: transactionItems,
-      totalAmount: transactionItems.fold(0.0, (sum, item) => sum + item.subtotal),
-      customerName: customerName ?? currentSession.patientName,
-    ));
-    
-    // We don't have access to CostProvider here directly without passing it.
-    // It's better to handle this in the UI (PharmacyScreen) where both are available.
-    
-    // Update stock is already handled by processSale
+    await sell(transactionItems, customerName: customerName);
   }
 
-  double get totalIncome => _transactions
-      .where((t) => t.type == TransactionType.sale)
-      .fold(0, (sum, t) => sum + t.totalAmount);
+  // ---------------------------------------------------------------- point-of-sale settings
 
-  double get totalExpenses => _transactions
-      .where((t) => t.type == TransactionType.purchase)
-      .fold(0, (sum, t) => sum + t.totalAmount);
+  int _roundTo = 0;
+
+  /// Totals are rounded to the nearest multiple of this (e.g. 250 IQD); 0 means no rounding.
+  int get roundTo => _roundTo;
+
+  Future<void> _loadPosSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    _roundTo = prefs.getInt('pharmacy_round_to') ?? 0;
+    notifyListeners();
+  }
+
+  Future<void> setRoundTo(int value) async {
+    _roundTo = value < 0 ? 0 : value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt('pharmacy_round_to', _roundTo);
+    notifyListeners();
+  }
+
+  /// Rounds a sale total down to a multiple of [roundTo] (in the customer's favour, so the
+  /// difference is recorded as discount).
+  double roundTotal(double value) {
+    if (_roundTo <= 0) return value;
+    return ((value / _roundTo).floor() * _roundTo).toDouble();
+  }
+
+  /// Names the open invoice. [customerId] links it to a saved customer (or unlinks it when null).
+  void renameCurrentSession(String name, {String? customerId}) {
+    _activeSessions[_currentSessionIndex] =
+        currentSession.copyWith(patientName: name, customerId: customerId, clearCustomer: customerId == null);
+    notifyListeners();
+  }
 
   void createSession({String? patientName, Prescription? prescription}) {
     final newSession = CartSession(
@@ -1011,8 +1125,859 @@ class PharmacyProvider with ChangeNotifier {
     }
   }
 
+  // ===================================================================== stock (batches)
+  //
+  // Sales, deliveries and returns go to the clinic server, which takes stock from the batch
+  // that expires first inside one transaction. With no connection, a sale is still recorded on
+  // this device and queued; the queue is sent as soon as the server is reachable again.
+
+  static const _outboxKey = 'pharmacy_outbox_v1';
+  Timer? _outboxTimer;
+  final _uuid = const Uuid();
+  List<Map<String, dynamic>> _outbox = [];
+  bool _outboxLoaded = false;
+  bool _flushing = false;
+  String? _lastSyncError;
+
+  /// Operations recorded on this device that haven't reached the server yet.
+  int get pendingSyncCount => _outbox.length;
+  String? get lastSyncError => _lastSyncError;
+
+  String get _clinicIdOrDefault => _currentUser?.clinicId ?? 'main_clinic';
+
+  bool get _canUseServer => _api.isLoggedIn;
+
+  static bool _isOffline(Object e) => e is! ClinicSystemApiException || e.statusCode == null || e.statusCode! >= 500;
+
+  /// The server couldn't be reached at all (as opposed to answering with an error).
+  static bool _unreachable(Object e) =>
+      ConnectionMonitor.isUnreachable(e) || (e is ClinicSystemApiException && e.statusCode == null);
+
+  Future<void> _ensureOutboxLoaded() async {
+    if (_outboxLoaded) return;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_outboxKey);
+    if (raw != null) {
+      try {
+        _outbox = (jsonDecode(raw) as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      } catch (_) {
+        _outbox = [];
+      }
+    }
+    _outboxLoaded = true;
+  }
+
+  Future<void> _saveOutbox() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_outboxKey, jsonEncode(_outbox));
+  }
+
+  /// Sends queued offline operations. Safe to call often: each operation carries its own id,
+  /// so the server ignores one it has already applied.
+  ///
+  /// Returns null when everything was sent, or why it stopped (also kept in [lastSyncError]).
+  Future<String?> flushOutbox() async {
+    await _ensureOutboxLoaded();
+    if (_flushing || _outbox.isEmpty) return null;
+    // Sign in again by itself if the session was dropped; only a missing login stops here.
+    if (!await _api.ensureSession()) {
+      _lastSyncError = 'sync_needs_login';
+      notifyListeners();
+      return _lastSyncError;
+    }
+    _flushing = true;
+    String? stoppedBy;
+    try {
+      while (_outbox.isNotEmpty) {
+        final op = _outbox.first;
+        final clinicId = op['clinicId'] as String;
+        final body = Map<String, dynamic>.from(op['body'] as Map);
+        // Drugs created on this device while offline are sent first when the server lacks them.
+        final drugIds = [for (final i in (body['items'] as List? ?? const [])) if (i is Map && i['drugId'] is String) i['drugId'] as String];
+        Map<String, dynamic> result = const {};
+        try {
+          switch (op['kind']) {
+            case 'receipt':
+              result = await _withDrugsOnServer(drugIds, () => _api.createPharmacyReceipt(clinicId: clinicId, body: body));
+              break;
+            case 'return':
+              result = await _api.createPharmacyReturn(clinicId: clinicId, body: body);
+              break;
+            case 'customer_save':
+              final cid = op['customerId'] as String;
+              if (op['isNew'] == true) {
+                await _api.createPharmacyCustomer(clinicId: clinicId, body: {...body, 'id': cid});
+              } else {
+                await _api.updatePharmacyCustomer(clinicId: clinicId, customerId: cid, body: body);
+              }
+              result = const {};
+              break;
+            case 'customer_payment':
+              await _api.addPharmacyCustomerPayment(clinicId: clinicId, customerId: op['customerId'] as String, body: body);
+              result = const {};
+              break;
+            case 'stock_count':
+              final r = await _api.pharmacyStockCount(clinicId: clinicId, body: body);
+              result = {'drugs': r['drugs']};
+              break;
+            case 'reprice':
+              result = {'drugs': await _api.pharmacyReprice(clinicId: clinicId, body: body)};
+              break;
+            case 'supplier_payment':
+              await _api.addPharmacySupplierPayment(clinicId: clinicId, supplierId: op['supplierId'] as String, body: body);
+              result = const {};
+              break;
+            default:
+              result = await _withDrugsOnServer(drugIds, () => _api.createPharmacySale(clinicId: clinicId, body: body));
+          }
+          _lastSyncError = null;
+        } catch (e) {
+          if (_unreachable(e)) {
+            stoppedBy = 'sync_unreachable';
+            break;
+          }
+          final status = e is ClinicSystemApiException ? e.statusCode : null;
+          if (status == 401 || status == 403) {
+            // Signed out and the saved password no longer works: keep it for after the next login.
+            stoppedBy = 'sync_needs_login';
+            break;
+          }
+          if (status != null && status >= 500) {
+            // The server answered but failed: keep it and say why, instead of waiting silently.
+            stoppedBy = e is ClinicSystemApiException ? e.message : '$e';
+            break;
+          }
+          // The server refused it (e.g. a drug was deleted meanwhile), or the app could not build
+          // the request: keep a note and move on so one bad entry doesn't block everything behind it.
+          _lastSyncError = e is ClinicSystemApiException ? e.message : e.toString();
+          debugPrint('PharmacyProvider: dropped queued ${op['kind']}: $e');
+        }
+        _outbox.removeAt(0);
+        await _saveOutbox();
+        // The server has it now: a problem reading its answer must not send it twice or stop the queue.
+        try {
+          _applyOperationResult(result);
+          _markTransactionSynced(body['id'] as String?);
+        } catch (e) {
+          debugPrint('PharmacyProvider: could not apply the answer to ${op['kind']}: $e');
+        }
+      }
+    } finally {
+      _flushing = false;
+      if (stoppedBy != null) _lastSyncError = stoppedBy;
+      await _saveTransactions();
+      notifyListeners();
+    }
+    return stoppedBy;
+  }
+
+  void _markTransactionSynced(String? id) {
+    if (id == null) return;
+    final i = _transactions.indexWhere((t) => t.id == id);
+    if (i != -1) _transactions[i] = _transactions[i].copyWith(synced: true);
+  }
+
+  /// Applies a stock operation's response: new drug totals and the recorded transaction.
+  void _applyOperationResult(Map<String, dynamic> result) {
+    for (final raw in (result['drugs'] as List? ?? const [])) {
+      final drug = PharmacyDrug.fromMap(ClinicSystemApiService.pharmacyDrugResponseToJson(Map<String, dynamic>.from(raw as Map)));
+      final i = _drugs.indexWhere((d) => d.id == drug.id);
+      if (i == -1) {
+        _drugs.add(drug);
+      } else {
+        _drugs[i] = drug.copyWith(imagePath: drug.imagePath ?? _drugs[i].imagePath);
+      }
+      _localDb.saveMasterData('pharmacy_drugs', _drugs[i == -1 ? _drugs.length - 1 : i].toMap(), isSynced: true);
+    }
+    final txRaw = result['transaction'];
+    if (txRaw is Map) {
+      final tx = PharmacyTransaction.fromMap(Map<String, dynamic>.from(txRaw));
+      final i = _transactions.indexWhere((t) => t.id == tx.id);
+      if (i == -1) {
+        _transactions.insert(0, tx);
+      } else {
+        _transactions[i] = tx;
+      }
+    }
+  }
+
+  /// Makes sure a drug that so far only exists on this device (e.g. from the national catalog)
+  /// exists on the server before stock is moved against it.
+  Future<void> _ensureDrugOnServer(String drugId) async {
+    final drug = _drugs.where((d) => d.id == drugId).firstOrNull;
+    if (drug == null) return;
+    try {
+      await _api.createPharmacyDrug(clinicId: _clinicIdOrDefault, drugJson: drug.copyWith(quantity: 0, clinicId: _clinicIdOrDefault).toMap());
+    } on ClinicSystemApiException catch (e) {
+      if (e.statusCode != 409) rethrow; // 409: already there, which is what we want.
+    }
+  }
+
+  Future<T> _withDrugsOnServer<T>(Iterable<String> drugIds, Future<T> Function() send) async {
+    try {
+      return await send();
+    } on ClinicSystemApiException catch (e) {
+      if (e.code != 'PHARMACY_DRUG_NOT_FOUND') rethrow;
+      for (final id in drugIds.toSet()) {
+        await _ensureDrugOnServer(id);
+      }
+      return await send();
+    }
+  }
+
+  /// Sells [items] (quantities in units). Throws [ClinicSystemApiException] with code
+  /// PHARMACY_INSUFFICIENT_STOCK when the server has less unexpired stock than asked for.
+  /// With no connection the sale is kept on this device and sent later.
+  Future<PharmacyTransaction> sell(
+    List<TransactionItem> items, {
+    double discount = 0,
+    String paymentMethod = 'cash',
+    String? customerName,
+    String? patientId,
+    String? prescriptionId,
+    String? customerId,
+    double paidNow = 0,
+    /// Loyalty points spent; their value must already be in [discount].
+    int redeemPoints = 0,
+  }) async {
+    await _ensureOutboxLoaded();
+    final clinicId = _clinicIdOrDefault;
+    final id = _uuid.v4();
+    final now = DateTime.now();
+    final body = {
+      'id': id,
+      'items': items
+          .map((i) => {
+                'drugId': i.drugId,
+                'quantity': i.quantity,
+                'unitPrice': i.pricePerUnit,
+                if (i.isAdHoc) ...{
+                  'name': i.drugName,
+                  'itemType': i.itemType ?? 'other',
+                  if (i.unitCost != null) 'unitCost': i.unitCost,
+                  if (i.barcode != null) 'barcode': i.barcode,
+                },
+              })
+          .toList(),
+      'discount': discount,
+      'paymentMethod': paymentMethod,
+      'customerName': customerName,
+      'patientId': patientId,
+      'prescriptionId': prescriptionId,
+      'date': now.toUtc().toIso8601String(),
+      if (customerId != null) 'customerId': customerId,
+      if (paidNow > 0) 'paidNow': paidNow,
+      if (redeemPoints > 0) 'redeemPoints': redeemPoints,
+    };
+    if (_canUseServer) {
+      try {
+        final result = await _withDrugsOnServer(items.where((i) => !i.isAdHoc).map((i) => i.drugId), () => _api.createPharmacySale(clinicId: clinicId, body: body));
+        _applyOperationResult(result);
+        await _saveTransactions();
+        notifyListeners();
+        return _transactions.firstWhere((t) => t.id == id);
+      } catch (e) {
+        if (!_isOffline(e)) rethrow;
+      }
+    }
+    // Offline: record here, take stock off locally, and queue it for the server.
+    final gross = items.fold<double>(0, (s, i) => s + i.subtotal);
+    final tx = PharmacyTransaction(
+      id: id,
+      type: TransactionType.sale,
+      items: items,
+      totalAmount: gross - discount,
+      date: now,
+      customerName: customerName,
+      handledBy: _currentUser?.username,
+      clinicId: clinicId,
+      discount: discount,
+      paymentMethod: paymentMethod,
+      customerId: customerId,
+      synced: false,
+    );
+    for (final item in items) {
+      final i = _drugs.indexWhere((d) => d.id == item.drugId);
+      if (i != -1) {
+        final left = _drugs[i].quantity - item.quantity;
+        _drugs[i] = _drugs[i].copyWith(quantity: left < 0 ? 0 : left);
+        _localDb.saveMasterData('pharmacy_drugs', _drugs[i].toMap(), isSynced: false);
+      }
+    }
+    _transactions.insert(0, tx);
+    if (customerId != null) {
+      _adjustCustomerBalance(
+        customerId,
+        paymentMethod == 'credit' ? (gross - discount) - paidNow : 0,
+        points: pointsFor(gross - discount) - redeemPoints,
+      );
+      await _saveCustomersCache();
+    }
+    _outbox.add({'kind': 'sale', 'clinicId': clinicId, 'body': {...body, 'allowShortfall': true}});
+    await _saveOutbox();
+    await _saveTransactions();
+    notifyListeners();
+    return tx;
+  }
+
+  /// Records a delivery. Each line becomes (or adds to) a batch with its own expiry date.
+  Future<void> receive(
+    List<ReceiveLineDraft> lines, {
+    String? supplierId,
+    String? invoiceNumber,
+    /// 'credit' when bought on credit from [supplierId] ("آجل"); 'cash' when paid on delivery.
+    String paymentMethod = 'cash',
+  }) async {
+    await _ensureOutboxLoaded();
+    final clinicId = _clinicIdOrDefault;
+    final id = _uuid.v4();
+    String? fmt(DateTime? d) => d == null ? null : '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    final body = {
+      'id': id,
+      'supplierId': supplierId,
+      'invoiceNumber': invoiceNumber,
+      'paymentMethod': supplierId == null ? 'cash' : paymentMethod,
+      'date': DateTime.now().toUtc().toIso8601String(),
+      'items': lines.map((l) {
+        final drug = _drugs.where((d) => d.id == l.drugId).firstOrNull;
+        final upp = drug?.unitsPerPack ?? 1;
+        return {
+          'drugId': l.drugId,
+          'batchNumber': l.batchNumber,
+          'expiryDate': fmt(l.expiryDate),
+          'quantity': l.packs * upp + l.looseUnits,
+          'purchasePrice': l.purchasePrice,
+          if (l.sellingPrice != null) 'sellingPrice': l.sellingPrice,
+        };
+      }).toList(),
+    };
+    if (_canUseServer) {
+      try {
+        final result = await _withDrugsOnServer(lines.map((l) => l.drugId), () => _api.createPharmacyReceipt(clinicId: clinicId, body: body));
+        _applyOperationResult(result);
+        await _saveTransactions();
+        notifyListeners();
+        return;
+      } catch (e) {
+        if (!_isOffline(e)) rethrow;
+      }
+    }
+    for (final l in lines) {
+      final i = _drugs.indexWhere((d) => d.id == l.drugId);
+      if (i != -1) {
+        final d = _drugs[i];
+        final added = l.packs * d.unitsPerPack + l.looseUnits;
+        final earliest = (d.expirationDate == null || (l.expiryDate != null && l.expiryDate!.isBefore(d.expirationDate!))) ? l.expiryDate : d.expirationDate;
+        _drugs[i] = d.copyWith(
+          quantity: d.quantity + added,
+          expirationDate: earliest,
+          batchNumber: earliest == l.expiryDate ? l.batchNumber : d.batchNumber,
+          purchasePrice: l.purchasePrice,
+          sellingPrice: l.sellingPrice,
+        );
+        _localDb.saveMasterData('pharmacy_drugs', _drugs[i].toMap(), isSynced: false);
+      }
+    }
+    _outbox.add({'kind': 'receipt', 'clinicId': clinicId, 'body': body});
+    await _saveOutbox();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- credit customers
+
+  List<PharmacyCustomer> _customers = [];
+  List<PharmacyCustomer> get customers => _customers;
+  static const _customersKey = 'pharmacy_customers_cache_v1';
+  StreamSubscription? _reconnectSub;
+
+  Future<void> _saveCustomersCache() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_customersKey, jsonEncode(_customers.map((c) => c.toMap()).toList()));
+  }
+
+  void _adjustCustomerBalance(String customerId, double delta, {int points = 0}) {
+    final i = _customers.indexWhere((c) => c.id == customerId);
+    if (i == -1) return;
+    final c = _customers[i];
+    _customers[i] = PharmacyCustomer(
+      id: c.id, name: c.name, phone: c.phone, notes: c.notes, creditLimit: c.creditLimit,
+      balance: c.balance + delta, lastActivity: DateTime.now(), points: (c.points + points).clamp(0, 1 << 30),
+    );
+  }
+
+  /// Loads customer accounts with their balances (cached on the device for offline sales).
+  Future<List<PharmacyCustomer>> fetchCustomers() async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      await flushOutbox();
+      final raw = await _api.listPharmacyCustomers(_clinicIdOrDefault);
+      _customers = raw.map(PharmacyCustomer.fromMap).toList();
+      await prefs.setString(_customersKey, jsonEncode(_customers.map((c) => c.toMap()).toList()));
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      if (_customers.isEmpty) {
+        final cached = prefs.getString(_customersKey);
+        if (cached != null) {
+          _customers = (jsonDecode(cached) as List).map((m) => PharmacyCustomer.fromMap(Map<String, dynamic>.from(m as Map))).toList();
+        }
+      }
+    }
+    notifyListeners();
+    return _customers;
+  }
+
+  Future<PharmacyCustomer> saveCustomer({String? id, required String name, String? phone, String? notes, double? creditLimit}) async {
+    await _ensureOutboxLoaded();
+    final clinicId = _clinicIdOrDefault;
+    final body = {'name': name, 'phone': phone, 'notes': notes, 'creditLimit': creditLimit};
+    final newId = id ?? _uuid.v4();
+    PharmacyCustomer saved;
+    try {
+      final raw = id == null
+          ? await _api.createPharmacyCustomer(clinicId: clinicId, body: {...body, 'id': newId})
+          : await _api.updatePharmacyCustomer(clinicId: clinicId, customerId: id, body: body);
+      saved = PharmacyCustomer.fromMap(raw);
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      // No connection: keep it here and send it when the server is back (the id makes it safe to resend).
+      final old = _customers.where((c) => c.id == newId).firstOrNull;
+      saved = PharmacyCustomer(
+        id: newId, name: name, phone: phone, notes: notes, creditLimit: creditLimit,
+        balance: old?.balance ?? 0, lastActivity: DateTime.now(),
+      );
+      _outbox.add({'kind': 'customer_save', 'clinicId': clinicId, 'isNew': id == null, 'customerId': newId, 'body': body});
+      await _saveOutbox();
+    }
+    final i = _customers.indexWhere((c) => c.id == saved.id);
+    if (i == -1) {
+      _customers.insert(0, saved);
+    } else {
+      _customers[i] = saved;
+    }
+    await _saveCustomersCache();
+    notifyListeners();
+    return saved;
+  }
+
+  Future<void> deleteCustomer(String id) async {
+    await _api.deletePharmacyCustomer(clinicId: _clinicIdOrDefault, customerId: id);
+    _customers.removeWhere((c) => c.id == id);
+    notifyListeners();
+  }
+
+  Future<(PharmacyCustomer, List<CustomerStatementEntry>)> fetchStatement(String customerId) async {
+    final Map<String, dynamic> raw;
+    try {
+      raw = await _api.pharmacyCustomerStatement(clinicId: _clinicIdOrDefault, customerId: customerId);
+    } catch (e) {
+      final cached = _customers.where((c) => c.id == customerId).firstOrNull;
+      if (!_isOffline(e) || cached == null) rethrow;
+      return (cached, _localStatement(customerId));
+    }
+    final customer = PharmacyCustomer.fromMap(Map<String, dynamic>.from(raw['customer'] as Map));
+    final entries = (raw['entries'] as List).map((m) => CustomerStatementEntry.fromMap(Map<String, dynamic>.from(m as Map))).toList();
+    final i = _customers.indexWhere((c) => c.id == customerId);
+    if (i != -1) _customers[i] = customer;
+    notifyListeners();
+    return (customer, entries);
+  }
+
+  Future<void> addCustomerPayment(String customerId, double amount, {String? note}) async {
+    await _ensureOutboxLoaded();
+    final clinicId = _clinicIdOrDefault;
+    final body = {'id': _uuid.v4(), 'amount': amount, 'note': note, 'date': DateTime.now().toUtc().toIso8601String()};
+    try {
+      await _api.addPharmacyCustomerPayment(clinicId: clinicId, customerId: customerId, body: body);
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      _outbox.add({'kind': 'customer_payment', 'clinicId': clinicId, 'customerId': customerId, 'body': body});
+      await _saveOutbox();
+      _adjustCustomerBalance(customerId, -amount);
+      await _saveCustomersCache();
+      notifyListeners();
+      return;
+    }
+    await fetchStatement(customerId);
+  }
+
+  /// A customer's account from what this device knows, for when the server can't be reached:
+  /// its credit sales and returns, plus payments still waiting to be sent.
+  List<CustomerStatementEntry> _localStatement(String customerId) {
+    final entries = <CustomerStatementEntry>[];
+    for (final t in _transactions.where((t) => t.customerId == customerId)) {
+      if (t.type == TransactionType.sale && t.paymentMethod == 'credit') {
+        entries.add(CustomerStatementEntry(type: 'sale', id: t.id, date: t.date, amount: t.totalAmount, invoiceNumber: t.invoiceNumber));
+      } else if (t.type == TransactionType.refund && t.paymentMethod == 'credit') {
+        entries.add(CustomerStatementEntry(type: 'return', id: t.id, date: t.date, amount: -t.totalAmount, invoiceNumber: t.invoiceNumber));
+      }
+    }
+    for (final op in _outbox.where((o) => o['kind'] == 'customer_payment' && o['customerId'] == customerId)) {
+      final b = Map<String, dynamic>.from(op['body'] as Map);
+      entries.add(CustomerStatementEntry(
+        type: 'payment', id: '${b['id']}', date: DateTime.tryParse('${b['date']}')?.toLocal() ?? DateTime.now(),
+        amount: -(b['amount'] as num).toDouble(), note: b['note'] as String?,
+      ));
+    }
+    entries.sort((a, b) => a.date.compareTo(b.date));
+    return entries;
+  }
+
+  // ---------------------------------------------------------------- supplier accounts
+
+  List<SupplierAccount> _supplierAccounts = [];
+  List<SupplierAccount> get supplierAccounts => _supplierAccounts;
+  static const _supplierAccountsKey = 'pharmacy_supplier_accounts_cache_v1';
+
+  /// What the pharmacy owes each supplier (cached on the device for when the server is away).
+  Future<List<SupplierAccount>> fetchSupplierAccounts() async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      await flushOutbox();
+      final raw = await _api.listPharmacySupplierAccounts(_clinicIdOrDefault);
+      _supplierAccounts = raw.map(SupplierAccount.fromMap).toList();
+      await prefs.setString(_supplierAccountsKey, jsonEncode(_supplierAccounts.map((a) => a.toMap()).toList()));
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      if (_supplierAccounts.isEmpty) {
+        final cached = prefs.getString(_supplierAccountsKey);
+        if (cached != null) {
+          _supplierAccounts = (jsonDecode(cached) as List).map((m) => SupplierAccount.fromMap(Map<String, dynamic>.from(m as Map))).toList();
+        }
+      }
+      if (_supplierAccounts.isEmpty) rethrow;
+    }
+    notifyListeners();
+    return _supplierAccounts;
+  }
+
+  Future<(SupplierAccount, List<CustomerStatementEntry>)> fetchSupplierStatement(String supplierId) async {
+    final raw = await _api.pharmacySupplierStatement(clinicId: _clinicIdOrDefault, supplierId: supplierId);
+    final account = SupplierAccount.fromMap(Map<String, dynamic>.from(raw['supplier'] as Map));
+    final entries = (raw['entries'] as List).map((m) => CustomerStatementEntry.fromMap(Map<String, dynamic>.from(m as Map))).toList();
+    final i = _supplierAccounts.indexWhere((a) => a.supplierId == supplierId);
+    if (i != -1) _supplierAccounts[i] = account;
+    notifyListeners();
+    return (account, entries);
+  }
+
+  /// Records a payment to a supplier. [method] is 'cash' (from the drawer) or 'bank'.
+  Future<void> addSupplierPayment(String supplierId, double amount, {String method = 'cash', String? note}) async {
+    await _ensureOutboxLoaded();
+    final clinicId = _clinicIdOrDefault;
+    final body = {'id': _uuid.v4(), 'amount': amount, 'method': method, 'note': note};
+    try {
+      await _api.addPharmacySupplierPayment(clinicId: clinicId, supplierId: supplierId, body: body);
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      _outbox.add({'kind': 'supplier_payment', 'clinicId': clinicId, 'supplierId': supplierId, 'body': body});
+      await _saveOutbox();
+      final i = _supplierAccounts.indexWhere((a) => a.supplierId == supplierId);
+      if (i != -1) _supplierAccounts[i] = _supplierAccounts[i].withPayment(amount);
+      notifyListeners();
+      return;
+    }
+    await fetchSupplierAccounts();
+  }
+
+  // ---------------------------------------------------------------- cash shifts
+
+  /// The open shift, or null when none is open. Needs the server.
+  Future<PharmacyShift?> fetchCurrentShift() async {
+    await flushOutbox();
+    final raw = await _api.currentPharmacyShift(_clinicIdOrDefault);
+    return raw == null ? null : PharmacyShift.fromMap(raw);
+  }
+
+  Future<List<PharmacyShift>> fetchShifts() async {
+    final raw = await _api.listPharmacyShifts(_clinicIdOrDefault);
+    return raw.map(PharmacyShift.fromMap).toList();
+  }
+
+  Future<PharmacyShift> openShift(double openingCash) async {
+    final raw = await _api.openPharmacyShift(clinicId: _clinicIdOrDefault, body: {'id': _uuid.v4(), 'openingCash': openingCash});
+    return PharmacyShift.fromMap(raw);
+  }
+
+  /// Sends everything waiting first, so the shift's figures include this device's offline sales.
+  Future<PharmacyShift> closeShift(String shiftId, double countedCash, {String? notes}) async {
+    await flushOutbox();
+    if (pendingSyncCount > 0) throw StateError('pending');
+    final raw = await _api.closePharmacyShift(clinicId: _clinicIdOrDefault, shiftId: shiftId, body: {'countedCash': countedCash, 'notes': notes});
+    return PharmacyShift.fromMap(raw);
+  }
+
+  // ---------------------------------------------------------------- shared settings and loyalty
+
+  Map<String, String> _settings = {};
+  static const _settingsKey = 'pharmacy_shared_settings_v1';
+
+  /// Dinars per dollar, or null when not set.
+  double? get usdRate => double.tryParse(_settings['usd_rate'] ?? '');
+  /// One point per this much spent; null when points are off.
+  double? get loyaltyPerAmount {
+    final v = double.tryParse(_settings['loyalty_per_amount'] ?? '');
+    return v == null || v <= 0 ? null : v;
+  }
+  /// What a point is worth when spent.
+  double get loyaltyPointValue => double.tryParse(_settings['loyalty_point_value'] ?? '') ?? 0;
+  bool get loyaltyOn => loyaltyPerAmount != null && loyaltyPointValue > 0;
+
+  int pointsFor(double amount) {
+    final per = loyaltyPerAmount;
+    return per == null || amount <= 0 ? 0 : (amount / per).floor();
+  }
+
+  /// Settings every device of the pharmacy shares (exchange rate, loyalty rules).
+  Future<Map<String, String>> fetchSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      _settings = await _api.pharmacySettings(_clinicIdOrDefault);
+      await prefs.setString(_settingsKey, jsonEncode(_settings));
+    } catch (e) {
+      final cached = prefs.getString(_settingsKey);
+      if (cached != null && _settings.isEmpty) _settings = Map<String, String>.from(jsonDecode(cached) as Map);
+      if (!_isOffline(e) && e is! ClinicSystemApiException) rethrow;
+    }
+    notifyListeners();
+    return _settings;
+  }
+
+  /// Saves shared settings on the server (needs the connection). An empty value clears one.
+  Future<void> saveSettings(Map<String, String?> values) async {
+    _settings = await _api.savePharmacySettings(clinicId: _clinicIdOrDefault, values: values);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_settingsKey, jsonEncode(_settings));
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- stock count
+
+  /// Sets each drug's stock to what was counted (drugId -> units). Works offline: the change
+  /// shows here at once and reaches the server when it is back. Returns the drugs that changed.
+  Future<int> submitCount(Map<String, int> counted, {String? note}) async {
+    await _ensureOutboxLoaded();
+    final clinicId = _clinicIdOrDefault;
+    final body = {
+      'id': _uuid.v4(),
+      'note': note,
+      'lines': counted.entries.map((e) => {'drugId': e.key, 'counted': e.value}).toList(),
+    };
+    var changed = 0;
+    for (final e in counted.entries) {
+      final i = _drugs.indexWhere((d) => d.id == e.key);
+      if (i != -1 && _drugs[i].quantity != e.value) changed++;
+    }
+    try {
+      final r = await _api.pharmacyStockCount(clinicId: clinicId, body: body);
+      _applyOperationResult({'drugs': r['drugs']});
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      for (final c in counted.entries) {
+        final i = _drugs.indexWhere((d) => d.id == c.key);
+        if (i == -1) continue;
+        _drugs[i] = _drugs[i].copyWith(quantity: c.value);
+        _localDb.saveMasterData('pharmacy_drugs', _drugs[i].toMap(), isSynced: false);
+      }
+      _outbox.add({'kind': 'stock_count', 'clinicId': clinicId, 'body': body});
+      await _saveOutbox();
+    }
+    notifyListeners();
+    return changed;
+  }
+
+  // ---------------------------------------------------------------- supplier returns and prices
+
+  /// Sends units of batches back to a supplier (batchId -> units). Needs the server.
+  Future<void> returnToSupplier(String supplierId, Map<String, int> batches, {String? reason}) async {
+    final result = await _api.pharmacySupplierReturn(clinicId: _clinicIdOrDefault, body: {
+      'id': _uuid.v4(),
+      'supplierId': supplierId,
+      'reason': reason,
+      'items': batches.entries.map((e) => {'batchId': e.key, 'quantity': e.value}).toList(),
+    });
+    _applyOperationResult(result);
+    await _saveTransactions();
+    notifyListeners();
+  }
+
+  /// Raises (or lowers, when negative) the selling prices of [drugIds] by [percent], rounded up to
+  /// [roundTo]. Works offline like a sale.
+  Future<void> reprice(List<String> drugIds, double percent, {int roundTo = 0}) async {
+    await _ensureOutboxLoaded();
+    final clinicId = _clinicIdOrDefault;
+    final body = {'drugIds': drugIds, 'percent': percent, 'roundTo': roundTo};
+    try {
+      _applyOperationResult({'drugs': await _api.pharmacyReprice(clinicId: clinicId, body: body)});
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      double round(double v) {
+        final r = v * (1 + percent / 100);
+        return roundTo > 0 ? (r / roundTo).ceil() * roundTo.toDouble() : (r * 100).round() / 100;
+      }
+      for (final id in drugIds) {
+        final i = _drugs.indexWhere((d) => d.id == id);
+        if (i == -1) continue;
+        final d = _drugs[i];
+        _drugs[i] = d.copyWith(sellingPrice: round(d.sellingPrice), unitPrice: d.unitPrice == null ? null : round(d.unitPrice!));
+        _localDb.saveMasterData('pharmacy_drugs', _drugs[i].toMap(), isSynced: false);
+      }
+      _outbox.add({'kind': 'reprice', 'clinicId': clinicId, 'body': body});
+      await _saveOutbox();
+    }
+    notifyListeners();
+  }
+
+  /// Returns [items] (drugId -> units) from sale [saleId] back into stock.
+  Future<void> returnSale(String saleId, Map<String, int> items, {String? reason}) async {
+    final clinicId = _clinicIdOrDefault;
+    final body = {
+      'id': _uuid.v4(),
+      'saleId': saleId,
+      'reason': reason,
+      'items': items.entries.where((e) => e.value > 0).map((e) => {'drugId': e.key, 'quantity': e.value}).toList(),
+    };
+    final result = await _api.createPharmacyReturn(clinicId: clinicId, body: body);
+    _applyOperationResult(result);
+    await _saveTransactions();
+    notifyListeners();
+  }
+
+  Future<List<PharmacyBatch>> fetchBatches(String drugId, {bool includeEmpty = false}) async {
+    final raw = await _api.listPharmacyBatches(_clinicIdOrDefault, drugId: drugId, includeEmpty: includeEmpty);
+    return raw.map(PharmacyBatch.fromMap).toList();
+  }
+
+  Future<List<ExpiringBatch>> fetchExpiring({int days = 90}) async {
+    final raw = await _api.listExpiringPharmacyBatches(_clinicIdOrDefault, days: days);
+    return raw.map(ExpiringBatch.fromMap).toList();
+  }
+
+  Future<List<StockMovement>> fetchMovements({String? drugId, int limit = 200}) async {
+    final raw = await _api.listPharmacyMovements(_clinicIdOrDefault, drugId: drugId, limit: limit);
+    return raw.map(StockMovement.fromMap).toList();
+  }
+
+  Future<PharmacySalesSummary> fetchSummary({DateTime? from, DateTime? to}) async {
+    final raw = await _api.pharmacySalesSummary(
+      clinicId: _clinicIdOrDefault,
+      from: from?.toUtc().toIso8601String(),
+      to: to?.toUtc().toIso8601String(),
+    );
+    return PharmacySalesSummary.fromMap(raw);
+  }
+
+  /// Corrects a batch's count ("adjust") or writes stock off ("dispose"); a reason is required.
+  Future<void> adjustBatch(PharmacyBatch batch, {required String type, required int newQuantity, required String reason}) async {
+    await _api.adjustPharmacyBatch(clinicId: _clinicIdOrDefault, batchId: batch.id, type: type, newQuantity: newQuantity, reason: reason);
+    await _refreshDrug(batch.drugId);
+  }
+
+  Future<void> updateBatch(PharmacyBatch batch, {String? batchNumber, DateTime? expiryDate, double? purchasePrice}) async {
+    await _api.updatePharmacyBatch(
+      clinicId: _clinicIdOrDefault,
+      batchId: batch.id,
+      batchNumber: batchNumber,
+      expiryDate: expiryDate == null ? null : '${expiryDate.year.toString().padLeft(4, '0')}-${expiryDate.month.toString().padLeft(2, '0')}-${expiryDate.day.toString().padLeft(2, '0')}',
+      purchasePrice: purchasePrice,
+    );
+    await _refreshDrug(batch.drugId);
+  }
+
+  Future<void> _refreshDrug(String drugId) async {
+    final all = await _api.listPharmacyDrugs(_clinicIdOrDefault);
+    final raw = all.where((m) => m['id'] == drugId).firstOrNull;
+    if (raw == null) return;
+    _applyOperationResult({'drugs': [raw]});
+    notifyListeners();
+  }
+
+  /// Finds the drug for a scanned code: this device's list first, then the server's barcode
+  /// table (which also holds the extra barcodes a drug may have).
+  Future<PharmacyDrug?> findDrugByCodes(List<String> codes) async {
+    for (final c in codes) {
+      final local = _drugs.where((d) => d.barcode == c || d.code == c).firstOrNull;
+      if (local != null) return local;
+    }
+    if (!_canUseServer) return null;
+    for (final c in codes) {
+      try {
+        final raw = await _api.lookupPharmacyBarcode(clinicId: _clinicIdOrDefault, barcode: c);
+        if (raw != null) {
+          final drug = PharmacyDrug.fromMap(ClinicSystemApiService.pharmacyDrugResponseToJson(raw));
+          return _drugs.where((d) => d.id == drug.id).firstOrNull ?? drug;
+        }
+      } catch (e) {
+        debugPrint('PharmacyProvider: barcode lookup failed: $e');
+        return null;
+      }
+    }
+    return null;
+  }
+
+  Future<List<String>> fetchBarcodes(String drugId) =>
+      _api.listPharmacyDrugBarcodes(clinicId: _clinicIdOrDefault, drugId: drugId);
+
+  /// Links another barcode to a drug (the same medicine can come from several distributors).
+  Future<void> addBarcode(String drugId, String barcode) async {
+    try {
+      await _api.addPharmacyDrugBarcode(clinicId: _clinicIdOrDefault, drugId: drugId, barcode: barcode);
+    } on ClinicSystemApiException catch (e) {
+      if (e.code != 'PHARMACY_DRUG_NOT_FOUND') rethrow;
+      await _ensureDrugOnServer(drugId);
+      await _api.addPharmacyDrugBarcode(clinicId: _clinicIdOrDefault, drugId: drugId, barcode: barcode);
+    }
+  }
+
+  Future<void> removeBarcode(String drugId, String barcode) =>
+      _api.removePharmacyDrugBarcode(clinicId: _clinicIdOrDefault, drugId: drugId, barcode: barcode);
+
+  /// Creates a new drug on the server right away (used by receiving when a scanned barcode is
+  /// unknown) and returns it.
+  Future<PharmacyDrug> createDrugNow(PharmacyDrug drug) async {
+    final clinicId = _clinicIdOrDefault;
+    final withClinic = drug.copyWith(clinicId: clinicId, quantity: 0);
+    try {
+      final raw = await _api.createPharmacyDrug(clinicId: clinicId, drugJson: withClinic.toMap());
+      final created = PharmacyDrug.fromMap(ClinicSystemApiService.pharmacyDrugResponseToJson(raw));
+      _drugs.add(created);
+      notifyListeners();
+      // The drug is on the server now: a failure of the local cache must not report the save
+      // as failed (the form stayed open and the next try warned about the drug itself).
+      try {
+        await _localDb.saveMasterData('pharmacy_drugs', created.toMap(), isSynced: true);
+      } catch (e) {
+        debugPrint('PharmacyProvider: local cache of new drug skipped: $e');
+      }
+      return created;
+    } catch (e) {
+      if (!_isOffline(e)) rethrow;
+      _drugs.add(withClinic);
+      await _localDb.saveMasterData('pharmacy_drugs', withClinic.toMap(), isSynced: false);
+      notifyListeners();
+      return withClinic;
+    }
+  }
+
+  /// Reloads transactions from the server (sales, deliveries, returns) and keeps any still
+  /// waiting in the offline queue.
+  Future<void> refreshTransactions() async {
+    if (!_canUseServer) return;
+    try {
+      final raw = await _api.listPharmacyTransactions(_clinicIdOrDefault);
+      final server = raw.map((m) => PharmacyTransaction.fromMap(ClinicSystemApiService.pharmacyTransactionResponseToJson(m))).toList();
+      final unsynced = _transactions.where((t) => !t.synced && !server.any((s) => s.id == t.id));
+      _transactions = [...unsynced, ...server]..sort((a, b) => b.date.compareTo(a.date));
+      await _saveTransactions();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('PharmacyProvider: refresh transactions failed: $e');
+    }
+  }
+
   @override
   void dispose() {
+    _outboxTimer?.cancel();
+    _reconnectSub?.cancel();
     _cloudSub?.cancel();
     _txSub?.cancel();
     _prescriptionSub?.cancel();
@@ -1020,4 +1985,29 @@ class PharmacyProvider with ChangeNotifier {
     _supplierSub?.cancel();
     super.dispose();
   }
+}
+
+/// A not-in-catalog item as sold so far, for price suggestions and the "add to catalog" report.
+class AdHocSoldItem {
+  final String name;
+  final String itemType;
+  final int timesSold;
+  final int quantity;
+  final double total;
+  final double lastPrice;
+  final double? lastCost;
+  final String? barcode;
+  final DateTime lastSold;
+
+  const AdHocSoldItem({
+    required this.name,
+    required this.itemType,
+    required this.timesSold,
+    required this.quantity,
+    required this.total,
+    required this.lastPrice,
+    required this.lastCost,
+    required this.barcode,
+    required this.lastSold,
+  });
 }

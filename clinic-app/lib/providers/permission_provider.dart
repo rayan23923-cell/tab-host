@@ -14,6 +14,10 @@ import '../services/clinic_system_api_service.dart';
 import '../services/firebase_guard.dart';
 import 'dart:async';
 
+/// Returned by [PermissionProvider.addUser] when the account was kept on this device because the
+/// server could not be reached; it is sent automatically on the next sync.
+const String kUserSavedOffline = 'SAVED_OFFLINE';
+
 enum UserRole { admin, doctor, reception, accountant, pharmacist, laboratory, cosmetic, xrayTechnician, dentist }
 
 class PermissionProvider with ChangeNotifier {
@@ -67,7 +71,15 @@ class PermissionProvider with ChangeNotifier {
     return perms.toList();
   }
 
-  PermissionProvider() {}
+  PermissionProvider() {
+    // Lets the API client log the signed-in user back in by itself when the server has dropped
+    // the session (e.g. the refresh token was refused), instead of every sync stalling silently.
+    ClinicSystemApiService.sessionCredentials = () {
+      final u = _currentUser;
+      if (u == null || u.email.isEmpty || u.password.isEmpty) return null;
+      return (email: u.email, password: u.password);
+    };
+  }
 
   Future<void> initialize() async {
     if (_isInitialized || _isInitializing) return;
@@ -179,7 +191,11 @@ class PermissionProvider with ChangeNotifier {
 
   Future<void> _fetchUsersFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    // 'main_clinic' is the on-prem server's real clinic id (AdminBootstrap.DEFAULT_CLINIC_ID), so
+    // it syncs like any other. Skipping it used to keep every staff account added on the default
+    // clinic on this device only: the server never had it, so it could not be found or log in.
+    if (clinicId == null || !_api.isLoggedIn) return;
+    await _pushUnsyncedUsers(clinicId);
     try {
       final raw = await _api.listClinicUsers(clinicId);
       // Only active accounts are kept locally — a deactivated user (see [deleteUser]) should
@@ -210,6 +226,9 @@ class PermissionProvider with ChangeNotifier {
       debugPrint('PermissionProvider: Error fetching users: $e');
     }
   }
+
+  /// Re-reads the staff list from the server (and sends accounts still waiting on this device).
+  Future<void> refreshUsersFromServer() => _fetchUsersFromApi();
 
   void _updateSavedUsersFromList() {
     bool changed = false;
@@ -268,8 +287,12 @@ class PermissionProvider with ChangeNotifier {
       await prefs.setString('saved_user_sessions_$lastClinicId', jsonEncode(_savedUsers.map((u) => u.toMap()).toList()));
     }
 
-    _users.removeWhere((u) => u.username == 'admin' && (u.password == 'admin' || u.password == '79133133'));
-    
+    // An old cleanup here deleted every local "admin" account whose password was 'admin' or
+    // '79133133' on each start. Real server admins use those passwords too, so their account vanished
+    // from this device at every launch: the saved login could no longer be found and the app asked
+    // for the password again each time it was opened. Server accounts are no longer touched; the
+    // only account still removed is the old seeded local superadmin above.
+
     bool changed = false;
     for (int i = 0; i < _users.length; i++) {
         if (_users[i].defaultRole == UserRole.admin && _users[i].permissions.length != allFeatures.length) {
@@ -290,6 +313,17 @@ class PermissionProvider with ChangeNotifier {
     final lastId = prefs.getString('last_user_id');
     if (lastId != null) {
       _currentUser = _users.cast<ClinicUser?>().firstWhere((u) => u?.id == lastId, orElse: () => null);
+      // Stay signed in even if the user list lost this account (older builds removed it, see
+      // above): the saved login on this device still has it, so put it back instead of asking
+      // for the password again.
+      if (_currentUser == null) {
+        final saved = _savedUsers.cast<ClinicUser?>().firstWhere((u) => u?.id == lastId, orElse: () => null);
+        if (saved != null) {
+          _currentUser = saved.defaultRole == UserRole.admin ? saved.copyWith(permissions: List.from(allFeatures)) : saved;
+          _users.add(_currentUser!);
+          await _saveUsers();
+        }
+      }
     }
     notifyListeners();
   }
@@ -311,7 +345,9 @@ class PermissionProvider with ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('last_user_id', u.id);
     await prefs.setString('last_clinic_id', u.clinicId);
-    if (u.language.isNotEmpty) await prefs.setString('language_code', u.language);
+    // The app language is chosen on this device (login screen / settings) and kept there. The
+    // account's own `language` is 'en' unless someone set it, and copying it here switched every
+    // login back to English on the next start, whatever language had been picked.
     await _loadClinicStatus(u.clinicId);
     syncUserGlobally(u);
     await saveUserSession(u);
@@ -372,7 +408,7 @@ class PermissionProvider with ChangeNotifier {
 
   Future<String> syncWithCloudBidirectional() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic') return 'Sync Skipped: Clinic Not Ready';
+    if (clinicId == null) return 'Sync Skipped: Clinic Not Ready';
 
     _isSyncing = true;
     notifyListeners();
@@ -426,27 +462,71 @@ class PermissionProvider with ChangeNotifier {
   /// (unlike most other domains here, it never accepts a client-supplied one), so [user]'s
   /// locally-generated id is reconciled to the real one via [updateUserId] once the request
   /// succeeds.
-  Future<void> addUser(ClinicUser user) async {
+  ///
+  /// Returns null when the server stored the account. When the server refuses it (e.g. the
+  /// username or email is already used) the local copy is dropped again and the server's reason
+  /// is returned, so the screen can say why instead of showing a user that doesn't exist. When
+  /// the server can't be reached the account stays on this device and [kUserSavedOffline] is
+  /// returned; it is sent on the next successful sync ([_pushUnsyncedUsers]).
+  Future<String?> addUser(ClinicUser user) async {
     ClinicUser u = user.defaultRole == UserRole.admin ? user.copyWith(permissions: List.from(allFeatures)) : user;
-    _users.add(u); _hasLocalChanges = true; await _saveUsers();
+    u = u.copyWith(username: u.username.trim(), email: u.email.trim());
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    if (clinicId != 'main_clinic') {
-      try {
-        final created = await _api.createClinicUser(
-          clinicId: clinicId,
-          username: u.username,
-          email: u.email,
-          password: u.password,
-          defaultRole: u.defaultRole.name,
-          permissions: u.permissions,
-        );
-        final serverId = created['id'] as String;
-        if (serverId != u.id) await updateUserId(u.id, serverId);
-      } catch (e) {
-        debugPrint('PermissionProvider: create user failed for ${u.username}: $e');
+    final dup = _users.any((x) => x.id != u.id && x.username.trim().toLowerCase() == u.username.toLowerCase());
+    if (dup) return 'USERNAME_TAKEN';
+    _users.add(u); _hasLocalChanges = true; await _saveUsers();
+    notifyListeners();
+    String? result;
+    try {
+      await _createOnServer(clinicId, u);
+    } on ClinicSystemApiException catch (e) {
+      debugPrint('PermissionProvider: create user failed for ${u.username}: $e');
+      if (e.statusCode != null && e.statusCode! >= 400 && e.statusCode! < 500 && e.statusCode != 401) {
+        _users.removeWhere((x) => x.id == u.id);
+        await _saveUsers();
+        result = e.code;
+      } else {
+        result = kUserSavedOffline;
       }
+    } catch (e) {
+      debugPrint('PermissionProvider: create user failed for ${u.username}: $e');
+      result = kUserSavedOffline;
     }
     notifyListeners();
+    return result;
+  }
+
+  Future<void> _createOnServer(String clinicId, ClinicUser u) async {
+    final created = await _api.createClinicUser(
+      clinicId: clinicId,
+      username: u.username,
+      email: u.email,
+      password: u.password,
+      defaultRole: u.defaultRole.name,
+      permissions: u.permissions,
+    );
+    final serverId = created['id'] as String;
+    if (serverId != u.id) await updateUserId(u.id, serverId);
+    // The server fills in a placeholder email for username-only accounts; keep it in step.
+    final serverEmail = created['email'] as String?;
+    final idx = _users.indexWhere((x) => x.id == serverId);
+    if (idx != -1 && serverEmail != null && _users[idx].email != serverEmail) {
+      _users[idx] = _users[idx].copyWith(email: serverEmail);
+      await _saveUsers();
+    }
+  }
+
+  /// Accounts added while the server was unreachable (or by older builds that never sent
+  /// accounts of the default clinic) still carry the device-made numeric id. Send them now.
+  Future<void> _pushUnsyncedUsers(String clinicId) async {
+    final pending = _users.where((u) => !u.isSuperAdmin && u.password.isNotEmpty && RegExp(r'^\d+$').hasMatch(u.id)).toList();
+    for (final u in pending) {
+      try {
+        await _createOnServer(clinicId, u);
+      } catch (e) {
+        debugPrint('PermissionProvider: push of pending user ${u.username} failed: $e');
+      }
+    }
   }
 
   Future<void> updateUser(ClinicUser user) async {
@@ -458,7 +538,7 @@ class PermissionProvider with ChangeNotifier {
     if (_currentUser?.id == u.id) _currentUser = u;
     _hasLocalChanges = true; await _saveUsers();
     final clinicId = _currentUser?.clinicId ?? 'main_clinic';
-    if (clinicId != 'main_clinic') {
+    {
       try {
         await _api.updateClinicUser(
           clinicId: clinicId,
@@ -502,7 +582,7 @@ class PermissionProvider with ChangeNotifier {
     _hasLocalChanges = true;
     await _saveUsers();
     final clinicId = _currentUser?.clinicId ?? user.clinicId;
-    if (clinicId != 'main_clinic') {
+    {
       try {
         await _api.updateClinicUser(
           clinicId: clinicId,
@@ -616,7 +696,7 @@ class PermissionProvider with ChangeNotifier {
           UserRole.doctor: ['patients', 'patients_view_all', 'patients_create', 'prescription', 'history', 'queue', 'catalog', 'medical_conditions', 'notes', 'messages', 'todo', 'appointments', 'expenses', 'logs', 'patient_tabs_basic', 'patient_tabs_anamnesis', 'patient_tabs_photos', 'patient_tabs_radiographs', 'patient_tabs_stl', 'patient_tabs_dental_chart', 'patient_tabs_oral_exam', 'patient_tabs_treatment_plan', 'patient_tabs_prescription', 'patient_tabs_ratings', 'patient_tabs_follow_ups', 'patient_tabs_costs', 'patient_tabs_xray', 'laboratory_view', 'cosmetic_view', 'patients_list', 'lab_tabs_requests', 'lab_tabs_catalog', 'lab_tabs_groups', 'lab_tabs_offers', 'lab_tabs_calculators', 'xray_tabs_catalog', 'xray_tabs_pending', 'xray_tabs_completed', 'pharmacy', 'pharmacy_tabs_inventory', 'pharmacy_tabs_sales', 'pharmacy_tabs_smart_add', 'pharmacy_tabs_drug_cats', 'pharmacy_tabs_form_cats', 'pharmacy_tabs_boxes', 'pharmacy_tabs_pending', 'pharmacy_tabs_alerts', 'pharmacy_tabs_history', 'pharmacy_tabs_label', 'x_ray', 'cosmetic', 'cosmetic_create', 'cosmetic_edit', 'cosmetic_delete', 'cosmetic_tabs_laser', 'cosmetic_tabs_botox', 'cosmetic_tabs_filler', 'cosmetic_tabs_skincare', 'inventory_todo', 'dashboard_todo', 'printers', 'templates'],
           UserRole.reception: ['patients', 'patients_create', 'patients_list', 'queue', 'history', 'appointments', 'todo', 'notes', 'messages', 'patient_tabs_basic', 'patient_tabs_follow_ups', 'lab_tabs_requests', 'xray_tabs_pending'],
           UserRole.accountant: ['cost', 'history', 'services', 'notes', 'expenses', 'patient_tabs_costs', 'acc_tabs_incoming', 'acc_tabs_pending', 'acc_tabs_completed'],
-          UserRole.pharmacist: ['stock', 'catalog', 'patients', 'queue', 'inventory_todo'],
+          UserRole.pharmacist: pharmacistPermissions,
           UserRole.laboratory: ['patients', 'patients_list', 'queue', 'laboratory', 'laboratory_create', 'laboratory_edit', 'laboratory_delete', 'lab_tabs_requests', 'lab_tabs_catalog', 'lab_tabs_groups', 'lab_tabs_offers', 'lab_tabs_calculators', 'patient_tabs_basic', 'patient_tabs_xray', 'laboratory_view', 'x_ray', 'logs'],
           UserRole.cosmetic: ['patients', 'patients_list', 'queue', 'cosmetic', 'cosmetic_create', 'cosmetic_edit', 'cosmetic_delete', 'cosmetic_tabs_laser', 'cosmetic_tabs_botox', 'cosmetic_tabs_filler', 'cosmetic_tabs_skincare', 'patient_tabs_basic', 'patient_tabs_photos', 'cosmetic_view', 'logs'],
           UserRole.xrayTechnician: ['patients', 'patients_list', 'queue', 'x_ray', 'x_ray_create', 'x_ray_edit', 'x_ray_delete', 'xray_tabs_catalog', 'xray_tabs_pending', 'xray_tabs_completed', 'patient_tabs_basic', 'patient_tabs_xray', 'patient_tabs_stl', 'logs'],
@@ -631,7 +711,22 @@ class PermissionProvider with ChangeNotifier {
     await prefs.setString('role_templates', jsonEncode(_roleTemplates.map((k, v) => MapEntry(k.index.toString(), v))));
   }
 
+  /// Everything a pharmacist works with: the whole pharmacy (selling, stock, receiving, returns,
+  /// debts, suppliers, shift, counts, prices, reports, settings), the drug catalogue and stock,
+  /// and the queue and patient list to fill prescriptions.
+  static const pharmacistPermissions = [
+    'pharmacy', 'pharmacy_create', 'pharmacy_edit',
+    'pharmacy_tabs_alerts', 'pharmacy_tabs_sales', 'pharmacy_tabs_pending', 'pharmacy_tabs_inventory',
+    'pharmacy_tabs_smart_add', 'pharmacy_tabs_history', 'pharmacy_tabs_drug_cats', 'pharmacy_tabs_form_cats',
+    'pharmacy_tabs_boxes', 'pharmacy_tabs_suppliers', 'pharmacy_tabs_label',
+    'pharmacy_returns', 'pharmacy_customers', 'pharmacy_supplier_accounts', 'pharmacy_shift',
+    'pharmacy_insights', 'pharmacy_stock_count', 'pharmacy_price_tools', 'pharmacy_settings',
+    'stock', 'catalog', 'patients', 'patients_list', 'queue', 'inventory_todo', 'messages', 'notes', 'todo', 'printers',
+  ];
+
   bool _areTemplatesOutdated() {
+    // The pharmacist template could not even open the pharmacy: refresh it on cached devices.
+    if (!(_roleTemplates[UserRole.pharmacist] ?? const []).contains('pharmacy_shift')) return true;
     final admin = _roleTemplates[UserRole.admin] ?? [];
     if (!admin.contains('clinic_info') || !admin.contains('archived_patients')) return true;
     if (!_roleTemplates.containsKey(UserRole.laboratory) || !_roleTemplates.containsKey(UserRole.dentist)) return true;
@@ -655,7 +750,7 @@ class PermissionProvider with ChangeNotifier {
     _roleTemplates[role] = List.from(permissions);
     await _saveRoleTemplates();
     final clinicId = _currentUser?.clinicId;
-    if (clinicId != null && clinicId != 'main_clinic') {
+    if (clinicId != null) {
       try {
         await _api.upsertRoleTemplate(clinicId: clinicId, role: role.name, permissions: permissions);
       } catch (e) {
@@ -670,7 +765,7 @@ class PermissionProvider with ChangeNotifier {
   /// untouched for it. See `ClinicSystemApiService.listRoleTemplates`'s doc comment.
   Future<void> _fetchRoleTemplatesFromApi() async {
     final clinicId = _currentUser?.clinicId;
-    if (clinicId == null || clinicId == 'main_clinic' || !_api.isLoggedIn) return;
+    if (clinicId == null || !_api.isLoggedIn) return;
     try {
       final raw = await _api.listRoleTemplates(clinicId);
       if (raw.isEmpty) return;

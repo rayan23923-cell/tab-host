@@ -231,6 +231,10 @@ class _PrintingSettingsScreenState extends State<PrintingSettingsScreen> with Si
         ) : null,
         bottom: TabBar(
           controller: _tabController,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white70,
+          indicatorColor: Colors.white,
+          dividerColor: Colors.transparent,
           tabs: [
             Tab(text: l10n.translate('prescription')),
             Tab(text: l10n.translate('laboratory')),

@@ -5,8 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:azo_clinic/widgets/dicom_viewer_widget.dart';
 import 'package:azo_clinic/widgets/dicom_thumbnail_widget.dart';
 import '../widgets/pdf_zoom_viewer_widget.dart';
+import '../widgets/full_screen_text_editor.dart';
 import 'package:uuid/uuid.dart';
 import 'package:provider/provider.dart';
+import '../utils/widget_capture.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -63,6 +65,7 @@ import '../widgets/cosmetic/cosmetic_session_card.dart';
 import '../widgets/cosmetic/cosmetic_session_sheet.dart';
 import '../models/cosmetic_service.dart';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:ui' as ui;
 import '../models/oral_condition.dart';
 import '../models/medical_condition.dart';
@@ -103,6 +106,18 @@ Widget _patientFileImage(
       height: height,
       headers: api.fileAuthHeaders,
       errorBuilder: errorBuilder,
+    );
+  }
+  if (kIsWeb) {
+    // A path on another device's storage (a picture that hasn't reached the server yet) can't
+    // be opened from the browser.
+    return SizedBox(
+      width: width,
+      height: height,
+      child: const ColoredBox(
+        color: Color(0xFFECEFF1),
+        child: Center(child: Icon(Icons.cloud_off, color: Colors.black38)),
+      ),
     );
   }
   return Image.file(File(path), fit: fit, width: width, height: height, errorBuilder: errorBuilder);
@@ -694,9 +709,44 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
 
     final XFile? image = await _picker.pickImage(source: source);
     if (image != null) {
-      if (context.mounted) {
+      if (!context.mounted) return;
+      if (kIsWeb) {
+        await _uploadPickedBytes(context, kind: 'photo', filename: image.name, read: image.readAsBytes);
+      } else {
         await context.read<PatientProvider>().uploadImage(widget.patientId, File(image.path));
       }
+    }
+  }
+
+  /// Browser upload: the picked file only exists as bytes, so it goes straight to the server.
+  /// Shows progress and the result, since a failed upload would otherwise just look like nothing.
+  Future<void> _uploadPickedBytes(
+    BuildContext context, {
+    required String kind,
+    required String filename,
+    required Future<Uint8List> Function() read,
+  }) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final isArabic = context.read<L10nProvider>().isArabic;
+    final provider = context.read<PatientProvider>();
+    messenger.showSnackBar(SnackBar(
+      content: Text(isArabic ? 'جارٍ رفع الصورة...' : 'Uploading...'),
+      duration: const Duration(seconds: 30),
+    ));
+    try {
+      final bytes = await read();
+      await provider.addPatientFileFromBytes(widget.patientId, kind: kind, bytes: bytes, filename: filename);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(isArabic ? 'تم رفع الصورة' : 'Uploaded')));
+      if (mounted) setState(() {});
+    } catch (e) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          backgroundColor: Colors.red.shade700,
+          content: Text(isArabic ? 'تعذر رفع الصورة: $e' : 'Upload failed: $e'),
+        ));
     }
   }
 
@@ -706,8 +756,15 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
       final FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['jpg', 'jpeg', 'png', 'dcm'],
+        withData: kIsWeb,
       );
 
+      if (kIsWeb && result != null && result.files.single.bytes != null) {
+        final picked = result.files.single;
+        if (!mounted) return;
+        await _uploadPickedBytes(context, kind: 'radiograph', filename: picked.name, read: () async => picked.bytes!);
+        return;
+      }
       if (result != null && result.files.single.path != null) {
         final file = File(result.files.single.path!);
         await context.read<PatientProvider>().uploadRadiograph(widget.patientId, file);
@@ -1148,6 +1205,9 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                     final path = tagged[index];
                     final isSelected = _folioSelected.contains(path);
                     return GestureDetector(
+                      onLongPress: _folioSelectionMode || !context.read<PermissionProvider>().canModifyData
+                          ? null
+                          : () => _showGuidedPhotoActions(context, patient, path),
                       onTap: () {
                         if (_folioSelectionMode) {
                           setState(() {
@@ -1234,15 +1294,35 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                     ),
                   ],
                 )
-              : ElevatedButton.icon(
-                  onPressed: context.read<PermissionProvider>().canModifyData ? () => _startGuidedCaptureSession(context) : null,
-                  icon: const Icon(Icons.camera_alt, color: Colors.white),
-                  label: Text(l10n.translate('start_guided_session'), style: const TextStyle(color: Colors.white)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.black87,
-                    minimumSize: const Size.fromHeight(50),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
+              : Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        onPressed: context.read<PermissionProvider>().canModifyData ? () => _startGuidedCaptureSession(context) : null,
+                        icon: const Icon(Icons.camera_alt, color: Colors.white),
+                        label: Text(l10n.translate('start_guided_session'), style: const TextStyle(color: Colors.white)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.black87,
+                          minimumSize: const Size.fromHeight(50),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    // Once "show this every time" was turned off, the pose picker never came back,
+                    // so the chosen poses could not be changed. This opens it on demand.
+                    SizedBox(
+                      height: 50,
+                      child: OutlinedButton.icon(
+                        onPressed: () => PhotoTemplateSettingsSheet.show(context),
+                        icon: const Icon(Icons.tune),
+                        label: Text(l10n.isArabic ? 'الوضعيات' : 'Poses'),
+                        style: OutlinedButton.styleFrom(
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
         ),
       ],
@@ -1266,7 +1346,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     final controller = TextEditingController();
     return showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('case_label_optional')),
         content: TextField(
           controller: controller,
@@ -1282,6 +1362,121 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         ],
       ),
     );
+  }
+
+  /// Long-press menu on a guided photo: retake that pose, file it under another pose, or delete
+  /// it. Before this a captured pose could not be changed afterwards.
+  Future<void> _showGuidedPhotoActions(BuildContext context, Patient patient, String path) async {
+    final ar = context.read<L10nProvider>().isArabic;
+    final currentTag = patient.photoTemplateTags[path];
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            title: Text(currentTag ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Text(ar ? 'صورة التصوير الموجّه' : 'Guided photo'),
+          ),
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.camera_alt_outlined),
+            title: Text(ar ? 'إعادة التقاط هذه الوضعية' : 'Retake this pose'),
+            onTap: () => Navigator.pop(ctx, 'retake'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.swap_horiz),
+            title: Text(ar ? 'تغيير الوضعية' : 'Change pose'),
+            onTap: () => Navigator.pop(ctx, 'retag'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.delete_outline, color: Colors.red),
+            title: Text(ar ? 'حذف الصورة' : 'Delete photo', style: const TextStyle(color: Colors.red)),
+            onTap: () => Navigator.pop(ctx, 'delete'),
+          ),
+        ]),
+      ),
+    );
+    if (action == null || !context.mounted) return;
+    final provider = context.read<PatientProvider>();
+
+    switch (action) {
+      case 'retag':
+        final picked = await showDialog<String>(
+          context: context,
+          builder: (ctx) => SimpleDialog(
+            title: Text(ar ? 'اختر الوضعية' : 'Choose the pose'),
+            children: [
+              for (final t in kPhotoTemplates)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(ctx, t.label),
+                  child: Row(children: [
+                    Icon(t.label == currentTag ? Icons.radio_button_checked : Icons.radio_button_off, size: 20),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(t.label)),
+                  ]),
+                ),
+            ],
+          ),
+        );
+        if (picked != null && picked != currentTag) {
+          await provider.setPhotoTemplateTag(widget.patientId, path, picked);
+          if (mounted) setState(() {});
+        }
+      case 'delete':
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            content: Text(ar ? 'حذف هذه الصورة نهائياً؟' : 'Delete this photo?'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ar ? 'إلغاء' : 'Cancel')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(ar ? 'حذف' : 'Delete'),
+              ),
+            ],
+          ),
+        );
+        if (ok == true) {
+          await provider.deleteImage(widget.patientId, path);
+          if (mounted) setState(() {});
+        }
+      case 'retake':
+        final template = kPhotoTemplates.where((t) => t.label == currentTag).toList();
+        final results = await Navigator.of(context).push<List<GuidedCaptureResult>>(
+          MaterialPageRoute(
+            builder: (_) => GuidedCaptureCameraScreen(templates: template.isEmpty ? [kPhotoTemplates.last] : template),
+            fullscreenDialog: true,
+          ),
+        );
+        if (results == null || results.isEmpty || !context.mounted) return;
+        final result = results.first;
+        final caseTag = patient.photoCaseTags[path];
+        try {
+          if (kIsWeb) {
+            await provider.addPatientFileFromBytes(
+              widget.patientId,
+              kind: 'photo',
+              bytes: await result.photo.readAsBytes(),
+              filename: result.photo.name.isNotEmpty ? result.photo.name : 'guided_${DateTime.now().millisecondsSinceEpoch}.jpg',
+              templateTag: currentTag ?? result.templateLabel,
+              caseTag: caseTag,
+            );
+          } else {
+            await provider.uploadImage(widget.patientId, result.file, templateTag: currentTag ?? result.templateLabel, caseTag: caseTag);
+          }
+          // The new photo is saved; only now remove the one it replaces.
+          await provider.deleteImage(widget.patientId, path);
+          if (mounted) setState(() {});
+        } catch (e) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              backgroundColor: Colors.red.shade700,
+              content: Text(ar ? 'تعذر حفظ الصورة الجديدة: $e' : 'Could not save the new photo: $e'),
+            ));
+          }
+        }
+    }
   }
 
   Future<void> _startGuidedCaptureSession(BuildContext context) async {
@@ -1307,7 +1502,28 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     if (results == null || results.isEmpty || !context.mounted) return;
 
     final provider = context.read<PatientProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final l10n = context.read<L10nProvider>();
+    var failed = 0;
     for (final result in results) {
+      if (kIsWeb) {
+        // The browser has no device storage for a local copy: send the photo's bytes straight
+        // to the server (uploadImage below needs a real file path).
+        try {
+          await provider.addPatientFileFromBytes(
+            widget.patientId,
+            kind: 'photo',
+            bytes: await result.photo.readAsBytes(),
+            filename: result.photo.name.isNotEmpty ? result.photo.name : 'guided_${DateTime.now().millisecondsSinceEpoch}.jpg',
+            templateTag: result.templateLabel,
+            caseTag: caseLabel.isEmpty ? null : caseLabel,
+          );
+        } catch (e) {
+          debugPrint('Guided capture upload failed: $e');
+          failed++;
+        }
+        continue;
+      }
       await provider.uploadImage(
         widget.patientId,
         result.file,
@@ -1315,11 +1531,13 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         caseTag: caseLabel.isEmpty ? null : caseLabel,
       );
     }
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.read<L10nProvider>().translate('guided_session_saved'))),
-      );
-    }
+    if (mounted) setState(() {});
+    messenger.showSnackBar(SnackBar(
+      backgroundColor: failed > 0 ? Colors.red.shade700 : null,
+      content: Text(failed > 0
+          ? (l10n.isArabic ? 'تعذر رفع $failed من ${results.length} صور' : 'Could not upload $failed of ${results.length} photos')
+          : l10n.translate('guided_session_saved')),
+    ));
   }
 
   void _compareFolioSelection(BuildContext context) {
@@ -1459,7 +1677,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                                   MaterialPageRoute(builder: (context) => ImageMarkupScreen(imagePath: path)),
                                 );
                                 if (result == true) {
-                                  await FileImage(File(path)).evict();
+                                  if (!kIsWeb) await FileImage(File(path)).evict();
                                   setState(() {});
                                 }
                               } else if (val == 'crop') {
@@ -1476,7 +1694,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                                 );
                                 if (croppedFile != null) {
                                   await File(croppedFile.path).copy(path);
-                                  await FileImage(File(path)).evict();
+                                  if (!kIsWeb) await FileImage(File(path)).evict();
                                   setState(() {});
                                 }
                               } else if (val == 'share') {
@@ -1597,7 +1815,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                                   MaterialPageRoute(builder: (context) => ImageMarkupScreen(imagePath: path))
                                 );
                                 if (result == true) {
-                                  await FileImage(File(path)).evict();
+                                  if (!kIsWeb) await FileImage(File(path)).evict();
                                   setState(() {});
                                 }
                               } else if (val == 'share') {
@@ -1616,7 +1834,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                                 );
                                 if (croppedFile != null) {
                                   await File(croppedFile.path).copy(path);
-                                  await FileImage(File(path)).evict();
+                                  if (!kIsWeb) await FileImage(File(path)).evict();
                                   setState(() {});
                                 }
                               } else if (val == 'tag') {
@@ -2472,7 +2690,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
           showDialog(
             context: context,
             builder: (ctx) => StatefulBuilder(
-              builder: (ctx, setDialogState) => AlertDialog(
+              builder: (ctx, setDialogState) => AlertDialog(scrollable: true, 
                 title: const Text('Appointment Notes'),
                 content: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -2656,12 +2874,17 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     final controller = TextEditingController(text: initialValue);
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: Text('${l10n.translate('add')} ${l10n.translate(labelKey)}'),
         content: TextFormField(
           controller: controller,
-          maxLines: 5,
-          decoration: InputDecoration(hintText: l10n.translate('add')),
+          minLines: 3,
+          maxLines: 8,
+          keyboardType: TextInputType.multiline,
+          decoration: InputDecoration(
+            hintText: l10n.translate('add'),
+            suffixIcon: ExpandEditorButton(controller: controller, title: l10n.translate(labelKey)),
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: Text(l10n.translate('cancel'))),
@@ -4493,28 +4716,14 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
       };
     });
 
-    // Wait for the ticket UI to build
-    await Future.delayed(const Duration(milliseconds: 600));
-    final RenderRepaintBoundary? boundary = _printKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
-    
-    if (boundary == null) return;
-
-    int retries = 0;
-    while (boundary.debugNeedsPaint && retries < 15) {
-      await Future.delayed(const Duration(milliseconds: 100));
-      retries++;
-    }
-
     try {
-      final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-      final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      
-      if (byteData != null) {
-        final Uint8List pngBytes = byteData.buffer.asUint8List();
-        await printerProvider.printReceiptImage(pngBytes);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Sent to thermal printer!')));
-        }
+      final pngBytes = await captureBoundaryPng(_printKey, settle: const Duration(milliseconds: 400));
+      if (pngBytes == null) return;
+      final ok = await printerProvider.printReceiptImage(pngBytes);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(ok ? 'Sent to thermal printer!' : 'Could not reach the printer'),
+        ));
       }
     } catch (e) {
       debugPrint('Error printing treatment plan: $e');
@@ -4573,7 +4782,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
 
       showDialog(
         context: ctx,
-        builder: (dCtx) => AlertDialog(
+        builder: (dCtx) => AlertDialog(scrollable: true, 
           title: Text('Edit Service Financials: ${service.name}'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -5004,17 +5213,17 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
           ),
           const SizedBox(height: 20),
           const Text('Chief Complaint', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          _buildNoteField(TextEditingController(text: patient.chiefComplaint), (val) {
+          _buildNoteField('Chief Complaint', TextEditingController(text: patient.chiefComplaint), (val) {
              context.read<PatientProvider>().updatePatient(patient.copyWith(chiefComplaint: val));
           }),
           const SizedBox(height: 15),
           const Text('Diagnosis', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          _buildNoteField(TextEditingController(text: patient.diagnosis), (val) {
+          _buildNoteField('Diagnosis', TextEditingController(text: patient.diagnosis), (val) {
              context.read<PatientProvider>().updatePatient(patient.copyWith(diagnosis: val));
           }),
           const SizedBox(height: 15),
           const Text('Additional Notes', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          _buildNoteField(TextEditingController(text: patient.additionalExamNotes), (val) {
+          _buildNoteField('Additional Notes', TextEditingController(text: patient.additionalExamNotes), (val) {
              context.read<PatientProvider>().updatePatient(patient.copyWith(additionalExamNotes: val));
           }),
           const SizedBox(height: 20),
@@ -5064,17 +5273,30 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     return 'healthy';
   }
 
-  Widget _buildNoteField(TextEditingController controller, Function(String) onSave) {
+  Widget _buildNoteField(String title, TextEditingController controller, Function(String) onSave) {
     return StatefulBuilder(
       builder: (context, setState) {
+        final canEdit = context.watch<PermissionProvider>().canModifyData;
         return Row(
           children: [
             Expanded(
               child: TextField(
                 controller: controller,
-                maxLines: null,
-                enabled: context.watch<PermissionProvider>().canModifyData,
-                decoration: const InputDecoration(border: OutlineInputBorder()),
+                minLines: 2,
+                maxLines: 8,
+                keyboardType: TextInputType.multiline,
+                enabled: canEdit,
+                // Scroll the field well clear of the keyboard, not just its last line.
+                scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 120),
+                decoration: InputDecoration(
+                  border: const OutlineInputBorder(),
+                  suffixIcon: ExpandEditorButton(
+                    controller: controller,
+                    title: title,
+                    enabled: canEdit,
+                    onSaved: onSave,
+                  ),
+                ),
                 onChanged: onSave,
               ),
             ),
@@ -5499,6 +5721,8 @@ class _NewXRayRequestSheetState extends State<_NewXRayRequestSheet> {
       maxChildSize: 0.95,
       builder: (context, scrollController) {
         return Container(
+          // Lift the sheet's content above the on-screen keyboard (phones and the web version).
+          padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
           decoration: const BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
@@ -5670,7 +5894,8 @@ class _NewXRayRequestSheetState extends State<_NewXRayRequestSheet> {
   }
 
   Widget _buildManualEntryForm(XRayProvider provider, L10nProvider l10n, Patient patient) {
-  return Padding(
+  // Scrolls so the name field and the Next button stay reachable while the keyboard is up.
+  return SingleChildScrollView(
     padding: const EdgeInsets.all(12.0), // Reduced from 24
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -5703,7 +5928,7 @@ class _NewXRayRequestSheetState extends State<_NewXRayRequestSheet> {
             onChanged: (val) => setState(() => _manualModality = val!),
           ),
         ),
-        const Spacer(),
+        const SizedBox(height: 16),
         ElevatedButton(
           onPressed: context.read<PermissionProvider>().canModifyData ? () {
             if (_manualNameController.text.isEmpty) {
@@ -6113,6 +6338,8 @@ class _NewLabOrderSheetState extends State<_NewLabOrderSheet> {
       maxChildSize: 0.95,
       builder: (context, scrollController) {
         return Container(
+          // Lift the sheet's content above the on-screen keyboard (phones and the web version).
+          padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
           decoration: const BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.vertical(top: Radius.circular(25)),

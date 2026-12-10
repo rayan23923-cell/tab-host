@@ -5,7 +5,8 @@ import 'package:provider/provider.dart';
 import '../providers/permission_provider.dart';
 import '../providers/l10n_provider.dart';
 import '../providers/clinic_provider.dart';
-import '../providers/theme_provider.dart';
+import '../widgets/appearance_sheet.dart';
+import '../theme/app_theme.dart';
 import '../providers/backup_provider.dart';
 import '../providers/patient_provider.dart';
 import '../providers/queue_provider.dart';
@@ -19,13 +20,37 @@ import 'profile_screen.dart';
 import 'notification_settings_screen.dart';
 import 'settings_dialog.dart';
 import '../providers/update_provider.dart';
+import '../services/apk_update_feed.dart';
+import '../services/app_edition.dart';
+import '../widgets/update_banner.dart';
+import 'menu_setup_screen.dart';
+import 'server_printers_screen.dart';
+import '../services/https_setup.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  /// What the search box at the top filters the menu by.
+  String _q = '';
+  final _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  bool _matches(String text) => _q.isEmpty || text.toLowerCase().contains(_q.toLowerCase());
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.watch<L10nProvider>();
+    Theme.of(context); // repaint the panel's own colours when the appearance changes
     final userProvider = context.watch<PermissionProvider>();
     final user = userProvider.currentUser;
 
@@ -34,32 +59,49 @@ class SettingsScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      backgroundColor: Colors.grey.shade50,
+      backgroundColor: AppTheme.palette.background,
       appBar: AppBar(
         title: Text(l10n.translate('settings')),
         elevation: 0,
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black,
+        backgroundColor: AppTheme.palette.card,
+        foregroundColor: AppTheme.palette.text,
       ),
       body: ListView(
         children: [
           const SizedBox(height: 12),
           // Profile Header Section
           _buildProfileHeader(context, user, l10n, userProvider),
-          
-          const SizedBox(height: 24),
-          
-          _buildSettingsGroup(context, l10n.translate('general'), [
-            // Available to every role regardless of permissions — merged in from the old
-            // MainDrawer, which was the only other place these lived.
-            _buildSettingItem(
-              context,
-              l10n.translate('language'),
-              Icons.language,
-              null,
-              color: Colors.teal,
-              onTap: () => showDialog(context: context, builder: (context) => const LanguageSettingsDialog()),
+          _buildQuickRow(context, l10n),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: TextField(
+              controller: _searchController,
+              decoration: InputDecoration(
+                hintText: l10n.isArabic ? 'ابحث في القائمة...' : 'Search the menu...',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _q.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(() {
+                          _q = '';
+                          _searchController.clear();
+                        }),
+                      ),
+                isDense: true,
+                filled: true,
+                fillColor: AppTheme.palette.card,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: AppTheme.palette.border)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: AppTheme.palette.border)),
+              ),
+              onChanged: (v) => setState(() => _q = v.trim()),
             ),
+          ),
+          const SizedBox(height: 8),
+          
+          // Language, theme, notifications and the account are in the quick row above, so they
+          // aren't repeated here. Each item appears once, grouped by what it is about.
+          _buildSettingsGroup(context, l10n.isArabic ? 'العيادة' : 'Clinic', [
             if (userProvider.canAccess('clinic_info'))
             _buildSettingItem(
               context,
@@ -67,30 +109,6 @@ class SettingsScreen extends StatelessWidget {
               Icons.business_center_outlined,
               '/clinic_info',
               color: Colors.blueGrey.shade700,
-            ),
-            if (userProvider.canAccess('printers'))
-            _buildSettingItem(
-              context,
-              l10n.translate('printers'),
-              Icons.print_outlined,
-              '/printer',
-              color: Colors.blue,
-            ),
-            if (userProvider.canAccess('designer'))
-            _buildSettingItem(
-              context,
-              l10n.translate('designer'),
-              Icons.design_services_outlined,
-              '/ticket_designer',
-              color: Colors.indigo,
-            ),
-            if (userProvider.canAccess('templates'))
-            _buildSettingItem(
-              context,
-              l10n.translate('templates'),
-              Icons.list_alt_outlined,
-              '/templates',
-              color: Colors.deepPurple,
             ),
             if (userProvider.canAccess('system_users'))
             _buildSettingItem(
@@ -100,28 +118,14 @@ class SettingsScreen extends StatelessWidget {
               '/system_users',
               color: Colors.brown,
             ),
-            if (userProvider.canAccess('archived_patients'))
+            if (userProvider.canAccess('services'))
             _buildSettingItem(
               context,
-              l10n.translate('archived_patients'),
-              Icons.archive_outlined,
-              '/archived_patients',
-              color: Colors.orange.shade700,
+              l10n.translate('services'),
+              Icons.price_change_outlined,
+              '/services',
+              color: Colors.teal.shade800,
             ),
-          ]),
-
-          _buildSettingsGroup(context, l10n.translate('connectivity'), [
-            _buildSettingItem(
-              context,
-              l10n.translate('keyboard'),
-              Icons.keyboard_outlined,
-              null,
-              color: Colors.blueGrey.shade800,
-              onTap: () => _showKeyboardOptions(context),
-            ),
-          ]),
-
-          _buildSettingsGroup(context, l10n.translate('management'), [
             if (userProvider.canAccess('catalog_settings'))
             _buildSettingItem(
               context,
@@ -138,24 +142,75 @@ class SettingsScreen extends StatelessWidget {
               '/medical_conditions',
               color: Colors.redAccent,
             ),
-            if (userProvider.canAccess('services'))
+            if (userProvider.canAccess('archived_patients'))
             _buildSettingItem(
               context,
-              l10n.translate('services'),
-              Icons.price_change_outlined,
-              '/services',
-              color: Colors.teal.shade800,
+              l10n.translate('archived_patients'),
+              Icons.archive_outlined,
+              '/archived_patients',
+              color: Colors.orange.shade700,
+            ),
+            if (userProvider.canAccess('subscription'))
+            _buildSettingItem(context, l10n.translate('subscription'), Icons.subscriptions, null),
+          ]),
+
+          _buildSettingsGroup(context, l10n.isArabic ? 'الطباعة' : 'Printing', [
+            if (userProvider.canAccess('printers'))
+            _buildSettingItem(
+              context,
+              l10n.translate('printers'),
+              Icons.print_outlined,
+              '/printer',
+              color: Colors.blue,
+            ),
+            if (userProvider.canAccess('printers'))
+            _buildSettingItem(
+              context,
+              l10n.isArabic ? 'طابعات السيرفر' : 'Server printers',
+              Icons.dns_outlined,
+              null,
+              color: Colors.blue.shade800,
+              subtitle: l10n.isArabic ? 'الطباعة من الويب على طابعة جهاز السيرفر' : "Print from the web on the server's printer",
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ServerPrintersScreen())),
+            ),
+            if (userProvider.canAccess('printing_settings'))
+            _buildSettingItem(context, l10n.translate('printing_settings'), Icons.print_rounded, '/printing_settings'),
+            if (userProvider.canAccess('designer'))
+            _buildSettingItem(
+              context,
+              l10n.translate('designer'),
+              Icons.design_services_outlined,
+              '/ticket_designer',
+              color: Colors.indigo,
+            ),
+            if (userProvider.canAccess('templates'))
+            _buildSettingItem(
+              context,
+              l10n.translate('templates'),
+              Icons.list_alt_outlined,
+              '/templates',
+              color: Colors.deepPurple,
             ),
           ]),
 
-          _buildSettingsGroup(context, l10n.translate('subscription_and_printing'), [
-            if (userProvider.canAccess('subscription'))
-            _buildSettingItem(context, l10n.translate('subscription'), Icons.subscriptions, null),
-            if (userProvider.canAccess('printing_settings'))
-            _buildSettingItem(context, l10n.translate('printing_settings'), Icons.print_rounded, '/printing_settings'),
-          ]),
-
-          _buildSettingsGroup(context, l10n.translate('system_audio'), [
+          _buildSettingsGroup(context, l10n.isArabic ? 'الشاشة والإدخال' : 'Screen & input', [
+            _buildSettingItem(
+              context,
+              context.watch<L10nProvider>().isArabic ? 'اختيار الأقسام المعروضة' : 'Choose the sections shown',
+              Icons.dashboard_customize_outlined,
+              null,
+              color: Colors.teal,
+              subtitle: context.watch<L10nProvider>().isArabic ? 'أخفِ الأقسام التي لا تستخدمها' : "Hide the sections you don't use",
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MenuSetupScreen())),
+            ),
+            _buildSettingItem(
+              context,
+              l10n.translate('keyboard'),
+              Icons.keyboard_outlined,
+              null,
+              color: Colors.blueGrey.shade800,
+              onTap: () => _showKeyboardOptions(context),
+            ),
              if (userProvider.canAccess('tv_setup'))
              _buildSettingItem(
               context,
@@ -164,13 +219,17 @@ class SettingsScreen extends StatelessWidget {
               '/tv_setup',
               color: Colors.blue.shade800,
             ),
-            if (userProvider.canAccess('logs'))
+          ]),
+
+          _buildSettingsGroup(context, l10n.isArabic ? 'النظام' : 'System', [
+            if (userProvider.canAccess('system_settings'))
             _buildSettingItem(
               context,
-              l10n.translate('logs'),
-              Icons.history_edu_outlined,
-              '/logs',
+              l10n.translate('system_settings'),
+              Icons.settings_applications_outlined,
+              null,
               color: Colors.blueGrey,
+              onTap: () => _showSystemSettingsDialog(context, l10n),
             ),
             if (userProvider.canAccess('backup'))
             _buildSettingItem(
@@ -183,37 +242,29 @@ class SettingsScreen extends StatelessWidget {
             ),
             _buildSettingItem(
               context,
-              l10n.translate('theme'),
-              Icons.palette_outlined,
+              l10n.isArabic ? 'شهادة الاتصال الآمن (HTTPS)' : 'Secure connection certificate (HTTPS)',
+              Icons.verified_user_outlined,
               null,
-              color: Colors.purple,
-              onTap: () => _showThemeDialog(context, l10n),
+              color: Colors.green.shade700,
+              subtitle: l10n.isArabic
+                  ? 'تنزيل الشهادة وتثبيتها ليفتح النظام بالقفل الآمن'
+                  : 'Download and install it so the system opens securely',
+              onTap: () => HttpsSetup.open(),
             ),
+            if (userProvider.canAccess('logs'))
             _buildSettingItem(
               context,
-              l10n.translate('notification_settings'),
-              Icons.notifications_active_outlined,
-              null,
-              color: Colors.orange.shade800,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (context) => const NotificationSettingsScreen()),
-              ),
-            ),
-            if (userProvider.canAccess('system_settings'))
-            _buildSettingItem(
-              context,
-              l10n.translate('system_settings'),
-              Icons.settings_applications_outlined,
-              null,
+              l10n.translate('logs'),
+              Icons.history_edu_outlined,
+              '/logs',
               color: Colors.blueGrey,
-              onTap: () => _showSystemSettingsDialog(context, l10n),
             ),
           ]),
-          
-          _buildSettingsGroup(context, 'App Version & Updates', [
+
+          _buildSettingsGroup(context, context.watch<L10nProvider>().isArabic ? 'الإصدار والتحديثات' : 'App Version & Updates', [
             Consumer<UpdateProvider>(
               builder: (context, update, child) {
+                final ar = context.watch<L10nProvider>().isArabic;
                 return ListTile(
                   leading: Container(
                     padding: const EdgeInsets.all(8),
@@ -229,8 +280,8 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   title: Text(
                     update.hasUpdate 
-                      ? 'New Update Available: ${update.availableUpdate?.version}' 
-                      : 'App Version: ${update.currentVersion?.version ?? 'Unknown'}',
+                      ? (ar ? 'يتوفر تحديث: ${update.availableUpdate?.version}' : 'New Update Available: ${update.availableUpdate?.version}')
+                      : (ar ? 'إصدار التطبيق: ${update.currentVersion?.version ?? '-'}' : 'App Version: ${update.currentVersion?.version ?? 'Unknown'}'),
                     style: TextStyle(
                       fontSize: 15, 
                       fontWeight: update.hasUpdate ? FontWeight.bold : FontWeight.normal
@@ -238,12 +289,16 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   subtitle: Text(
                     update.status == UpdateStatus.downloading 
-                      ? 'Downloading: ${(update.downloadProgress * 100).toInt()}%'
+                      ? '${ar ? 'جارٍ التحميل' : 'Downloading'}: ${(update.downloadProgress * 100).toInt()}%'
                       : update.status == UpdateStatus.downloaded
-                        ? 'Update downloaded, ready to install'
-                        : update.hasUpdate 
-                          ? 'Tap to see what\'s new' 
-                          : (update.status == UpdateStatus.checking ? 'Checking for updates...' : 'Your app is up to date'),
+                        ? (ar ? 'تم التحميل، جاهز للتثبيت' : 'Update downloaded, ready to install')
+                        : update.hasUpdate
+                          ? (ar ? 'اضغط لعرض الجديد والتحديث' : 'Tap to see what\'s new')
+                          : (update.status == UpdateStatus.checking
+                              ? (ar ? 'جارٍ البحث عن تحديث...' : 'Checking for updates...')
+                              : update.status == UpdateStatus.error
+                                ? (ar ? 'تعذر الوصول لسيرفر التحديثات' : "Couldn't reach the update server")
+                                : (ar ? 'التطبيق محدّث. اضغط للبحث عن تحديث' : 'Your app is up to date. Tap to check')),
                     style: TextStyle(
                       fontSize: 12, 
                       color: (update.hasUpdate || update.status == UpdateStatus.downloading) ? Colors.red.shade700 : Colors.grey
@@ -256,21 +311,27 @@ class SettingsScreen extends StatelessWidget {
                       : const Icon(Icons.chevron_right, size: 20, color: Colors.grey),
                   onTap: () {
                     if (update.hasUpdate) {
-                      _showUpdateDetailsDialog(context, update);
+                      if (Platform.isAndroid) {
+                        showUpdateSheet(context);
+                      } else {
+                        _showUpdateDetailsDialog(context, update);
+                      }
                     } else {
                       update.checkForUpdate();
                     }
                   },
+                  onLongPress: Platform.isAndroid ? () => _editUpdateMirror(context) : null,
                 );
               },
             ),
+            if (Platform.isAndroid) const _EditionTile(),
           ]),
 
           const SizedBox(height: 32),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: OutlinedButton.icon(
-              onPressed: () => userProvider.logout().then((_) => Navigator.of(context).pushReplacementNamed('/login')),
+              onPressed: () => _confirmLogout(context, l10n, userProvider),
               icon: const Icon(Icons.logout),
               label: Text(l10n.translate('logout')),
               style: OutlinedButton.styleFrom(
@@ -315,7 +376,7 @@ class SettingsScreen extends StatelessWidget {
 
   Widget _buildProfileHeader(BuildContext context, dynamic user, L10nProvider l10n, PermissionProvider userProvider) {
     return Container(
-      color: Colors.white,
+      color: AppTheme.palette.card,
       padding: const EdgeInsets.all(16),
       child: InkWell(
         onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => const ProfileScreen())),
@@ -337,7 +398,7 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   Text(
                     userProvider.getRoleName(),
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+                    style: TextStyle(color: AppTheme.palette.textMuted, fontSize: 13),
                   ),
                 ],
               ),
@@ -350,6 +411,10 @@ class SettingsScreen extends StatelessWidget {
   }
 
   Widget _buildSettingsGroup(BuildContext context, String title, List<Widget> items) {
+    // While searching, a group keeps the items whose name matches; other rows (the update and
+    // edition tiles) stay only when the group's own name matches. An empty group isn't shown.
+    final shown = items.where((w) => w is _MenuItem ? (_matches(w.title) || _matches(title)) : _matches(title)).toList();
+    if (shown.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -360,16 +425,83 @@ class SettingsScreen extends StatelessWidget {
             style: TextStyle(
               fontSize: 14, // Slightly increased for readability
               fontWeight: FontWeight.bold,
-              color: Colors.grey.shade700, // Darker for better contrast
+              color: AppTheme.palette.textMuted, // Darker for better contrast
             ),
           ),
         ),
         Container(
-          color: Colors.white,
-          child: Column(children: items),
+          margin: const EdgeInsets.symmetric(horizontal: 12),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: AppTheme.palette.card,
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: [BoxShadow(color: Colors.black.withOpacity(AppTheme.palette.isDark ? 0 : 0.04), blurRadius: 10, offset: const Offset(0, 3))],
+          ),
+          child: Column(children: [
+            for (var i = 0; i < shown.length; i++) ...[
+              if (i > 0) Divider(height: 1, indent: 64, color: AppTheme.palette.border),
+              shown[i],
+            ],
+          ]),
         ),
       ],
     );
+  }
+
+  /// One-tap shortcuts to what people change most: language, theme, notifications, their account.
+  Widget _buildQuickRow(BuildContext context, L10nProvider l10n) {
+    Widget button(IconData icon, String label, Color color, VoidCallback onTap) => Expanded(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: color.withOpacity(0.12), shape: BoxShape.circle),
+                  child: Icon(icon, color: color, size: 22),
+                ),
+                const SizedBox(height: 6),
+                Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+              ]),
+            ),
+          ),
+        );
+    return Container(
+      color: AppTheme.palette.card,
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+      child: Row(children: [
+        button(Icons.language, l10n.translate('language'), Colors.teal,
+            () => showDialog(context: context, builder: (context) => const LanguageSettingsDialog())),
+        button(Icons.palette_outlined, l10n.translate('theme'), Colors.purple, () => _showThemeDialog(context, l10n)),
+        button(Icons.notifications_active_outlined, l10n.isArabic ? 'الإشعارات' : 'Alerts', Colors.orange.shade800,
+            () => Navigator.push(context, MaterialPageRoute(builder: (context) => const NotificationSettingsScreen()))),
+        button(Icons.person_outline, l10n.isArabic ? 'حسابي' : 'My account', Colors.blue,
+            () => Navigator.push(context, MaterialPageRoute(builder: (context) => const ProfileScreen()))),
+      ]),
+    );
+  }
+
+  Future<void> _confirmLogout(BuildContext context, L10nProvider l10n, PermissionProvider userProvider) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.translate('logout')),
+        content: Text(l10n.isArabic ? 'هل تريد تسجيل الخروج من هذا الجهاز؟' : 'Log out of this device?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.translate('cancel'))),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(l10n.translate('logout')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await userProvider.logout();
+    if (context.mounted) Navigator.of(context).pushReplacementNamed('/login');
   }
 
   Widget _buildSettingItem(
@@ -379,8 +511,9 @@ class SettingsScreen extends StatelessWidget {
     String? route, {
     Color? color,
     VoidCallback? onTap,
+    String? subtitle,
   }) {
-    return ListTile(
+    return _MenuItem(title: title, child: ListTile(
       leading: Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
@@ -393,13 +526,14 @@ class SettingsScreen extends StatelessWidget {
         title,
         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.normal),
       ),
+      subtitle: subtitle == null ? null : Text(subtitle, style: const TextStyle(fontSize: 12, color: Colors.grey)),
       trailing: const Icon(Icons.chevron_right, size: 20, color: Colors.grey),
       onTap: onTap ?? () {
         if (route != null) {
           Navigator.pushNamed(context, route);
         }
       },
-    );
+    ));
   }
 
   void _showKeyboardOptions(BuildContext context) async {
@@ -556,7 +690,7 @@ class SettingsScreen extends StatelessWidget {
                                 style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 13,
-                                  color: backup.googleAccount != null ? Colors.blue : Colors.grey.shade700,
+                                  color: backup.googleAccount != null ? Colors.blue : AppTheme.palette.textMuted,
                                 ),
                               ),
                               if (backup.googleAccount == null)
@@ -684,39 +818,7 @@ class SettingsScreen extends StatelessWidget {
   }
 
   void _showThemeDialog(BuildContext context, L10nProvider l10n) {
-    final themeProvider = context.read<ThemeProvider>();
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.translate('theme')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildThemeOption(ctx, l10n.translate('light_mode'), AppThemeMode.light, themeProvider),
-            _buildThemeOption(ctx, l10n.translate('dark_mode'), AppThemeMode.dark, themeProvider),
-            _buildThemeOption(ctx, l10n.translate('emerald'), AppThemeMode.emerald, themeProvider),
-            _buildThemeOption(ctx, l10n.translate('amethyst'), AppThemeMode.amethyst, themeProvider),
-            _buildThemeOption(ctx, 'Sumerian (Teal)', AppThemeMode.sumerian, themeProvider), // TODO: Translate key
-            _buildThemeOption(ctx, l10n.translate('system_default'), AppThemeMode.system, themeProvider),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildThemeOption(BuildContext context, String label, AppThemeMode mode, ThemeProvider provider) {
-    return RadioListTile<AppThemeMode>(
-      title: Text(label),
-      value: mode,
-      groupValue: provider.themeMode,
-      onChanged: (val) {
-        if (val != null) {
-          provider.setTheme(val);
-          Navigator.pop(context);
-        }
-      },
-    );
+    showAppearanceSheet(context);
   }
 
   void _showSystemSettingsDialog(BuildContext context, L10nProvider l10n) {
@@ -749,7 +851,7 @@ class SettingsScreen extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                 decoration: BoxDecoration(
-                  border: Border.all(color: Colors.grey.shade300),
+                  border: Border.all(color: AppTheme.palette.border),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: DropdownButtonHideUnderline(
@@ -813,6 +915,35 @@ class SettingsScreen extends StatelessWidget {
     );
   }
 
+  /// The clinic's own update server (tried before GitHub). Long-press the version row to change it.
+  Future<void> _editUpdateMirror(BuildContext context) async {
+    final ar = context.read<L10nProvider>().isArabic;
+    final c = TextEditingController(text: await ApkUpdateFeed.savedMirror() ?? '');
+    if (!context.mounted) return;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(scrollable: true, 
+        title: Text(ar ? 'سيرفر التحديثات' : 'Update server'),
+        content: TextField(
+          controller: c,
+          keyboardType: TextInputType.url,
+          textDirection: TextDirection.ltr,
+          decoration: InputDecoration(
+            hintText: 'http://1.2.3.4/azo-updates/latest.json',
+            helperText: ar ? 'اتركه فارغًا لاستخدام الافتراضي' : 'Leave empty for the default',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(ar ? 'إلغاء' : 'Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ar ? 'حفظ' : 'Save')),
+        ],
+      ),
+    );
+    if (saved != true || !context.mounted) return;
+    await ApkUpdateFeed.setMirror(c.text);
+    if (context.mounted) await context.read<UpdateProvider>().checkForUpdate();
+  }
+
   void _showUpdateDetailsDialog(BuildContext context, UpdateProvider update) {
     final version = update.availableUpdate;
     if (version == null) return;
@@ -841,7 +972,7 @@ class SettingsScreen extends StatelessWidget {
               padding: const EdgeInsets.all(8),
               width: double.maxFinite,
               decoration: BoxDecoration(
-                color: Colors.grey.shade100,
+                color: AppTheme.palette.cardAlt,
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(version.releaseNotes),
@@ -896,6 +1027,96 @@ class SettingsScreen extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// Which edition this device has (clinic only, or clinic + server), and a way to change it.
+/// Moving to the edition with the server needs the system settings permission.
+/// A menu row with the name the menu's search matches against.
+class _MenuItem extends StatelessWidget {
+  final String title;
+  final Widget child;
+  const _MenuItem({required this.title, required this.child});
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+class _EditionTile extends StatefulWidget {
+  const _EditionTile();
+
+  @override
+  State<_EditionTile> createState() => _EditionTileState();
+}
+
+class _EditionTileState extends State<_EditionTile> {
+  String? _installed;
+
+  @override
+  void initState() {
+    super.initState();
+    AppEdition.current().then((v) {
+      if (mounted) setState(() => _installed = v);
+    });
+  }
+
+  Future<void> _pick(BuildContext context, bool ar, bool canServer) async {
+    final update = context.read<UpdateProvider>();
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(ar ? 'نسخة التطبيق على هذا الجهاز' : 'App edition on this device'),
+        children: [
+          for (final e in const [AppEdition.clinic, AppEdition.server])
+            ListTile(
+              enabled: e == AppEdition.clinic || canServer,
+              leading: Icon(e == AppEdition.server ? Icons.dns : Icons.phone_android),
+              title: Text(AppEdition.label(e, ar)),
+              subtitle: Text(e == AppEdition.server
+                  ? (canServer
+                      ? (ar ? 'للجهاز الذي يشغّل سيرفر العيادة' : 'For the device that runs the clinic server')
+                      : (ar ? 'تحتاج صلاحية إعدادات النظام' : 'Needs the system settings permission'))
+                  : (ar ? 'لبقية الأجهزة، حجمها أصغر' : 'For every other device, smaller')),
+              trailing: e == _installed ? const Icon(Icons.check, color: Colors.green) : null,
+              onTap: () => Navigator.pop(ctx, e),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !context.mounted) return;
+    await update.switchEdition(picked);
+    if (!context.mounted) return;
+    if (update.hasUpdate) {
+      showUpdateSheet(context);
+    } else if (picked != _installed) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(ar ? 'تعذر الوصول لهذه النسخة الآن. حاول لاحقاً.' : "Couldn't reach that edition now. Try again later."),
+      ));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = context.watch<L10nProvider>().isArabic;
+    final canServer = context.watch<PermissionProvider>().canAccess('system_settings');
+    final target = context.watch<UpdateProvider>().targetEdition;
+    final installed = _installed;
+    return ListTile(
+      leading: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(color: Colors.teal.withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
+        child: Icon(installed == AppEdition.server ? Icons.dns : Icons.phone_android, color: Colors.teal, size: 22),
+      ),
+      title: Text('${ar ? 'نسخة التطبيق' : 'Edition'}: ${installed == null ? '-' : AppEdition.label(installed, ar)}'),
+      subtitle: Text(
+        target != null && installed != null && target != installed
+            ? (ar ? 'التحديث القادم يحوّله إلى: ${AppEdition.label(target, ar)}' : 'Next update moves it to: ${AppEdition.label(target, ar)}')
+            : (ar ? 'اضغط للتغيير' : 'Tap to change'),
+        style: const TextStyle(fontSize: 12, color: Colors.grey),
+      ),
+      trailing: const Icon(Icons.chevron_right, size: 20, color: Colors.grey),
+      onTap: () => _pick(context, ar, canServer),
     );
   }
 }

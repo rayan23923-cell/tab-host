@@ -1262,7 +1262,7 @@ class _XRayScreenState extends State<XRayScreen> {
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('xr_add_to_cat').replaceFirst('{cat}', l10n.translate('xr_cat_$category'))),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1657,7 +1657,7 @@ class _XRayScreenState extends State<XRayScreen> {
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: Text(l10n.translate('xr_external_patient_name') ?? 'External Patient Name'),
         content: TextField(
           controller: nameController,

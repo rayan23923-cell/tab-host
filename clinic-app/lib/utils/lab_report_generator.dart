@@ -14,6 +14,7 @@ import '../providers/l10n_provider.dart';
 import '../providers/permission_provider.dart';
 import '../services/google_drive_service.dart';
 import 'pdf_utils.dart';
+import 'app_printing.dart';
 
 class LabReportGenerator {
   static const primaryColor = PdfColors.indigo900;
@@ -133,7 +134,7 @@ class LabReportGenerator {
     );
 
     try {
-      await Printing.layoutPdf(
+      await AppPrinting.layoutPdf(
         onLayout: (PdfPageFormat format) async => doc.save(),
         name: 'LabReport_${DateTime.now().millisecondsSinceEpoch}',
       );

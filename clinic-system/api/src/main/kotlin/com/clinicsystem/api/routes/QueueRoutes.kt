@@ -5,6 +5,7 @@ import com.clinicsystem.api.dto.CreateQueueEntryRequest
 import com.clinicsystem.api.dto.QueueEntryResponse
 import com.clinicsystem.api.plugins.requireClinicAccess
 import com.clinicsystem.api.plugins.requirePermission
+import com.clinicsystem.api.realtime.broadcastQueueCalled
 import com.clinicsystem.api.realtime.broadcastRefresh
 import com.clinicsystem.core.error.AppException
 import com.clinicsystem.identity.auth.JwtService
@@ -65,6 +66,14 @@ fun Route.queueRoutes(queue: QueueEntryService, clinicUsers: ClinicUserRepositor
             val existing = call.findQueueEntryInClinic(queue, clinicId)
             val updated = queue.markAsCalled(existing.id)
             broadcastRefresh(clinicId, "queue_updated")
+            broadcastQueueCalled(
+                clinicId = clinicId,
+                entryId = updated.id,
+                sequenceNumber = updated.sequenceNumber,
+                patientName = updated.patientName,
+                windowId = updated.windowId,
+                sourceUserId = caller.id,
+            )
             call.respond(updated.toResponse())
         }
 

@@ -8,6 +8,8 @@ import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart' as esc_pos;
 import '../providers/printer_provider.dart';
 import '../services/printer_service.dart';
 import '../providers/l10n_provider.dart';
+import 'server_printers_screen.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 class PrinterScreen extends StatefulWidget {
   const PrinterScreen({super.key});
@@ -45,7 +47,7 @@ class _PrinterScreenState extends State<PrinterScreen> {
     } catch (e) {
       debugPrint('Error capturing image: $e');
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error generating receipt: $e')),
+        SnackBar(content: Text('${context.read<L10nProvider>().isArabic ? 'خطأ في إنشاء الإيصال' : 'Error generating receipt'}: $e')),
       );
     }
   }
@@ -72,6 +74,19 @@ class _PrinterScreenState extends State<PrinterScreen> {
             builder: (context, provider, child) {
               return Column(
                 children: [
+                  if (kIsWeb || provider.viaServer)
+                    Material(
+                      color: Colors.blue.shade50,
+                      child: ListTile(
+                        leading: Icon(Icons.dns_outlined, color: Colors.blue.shade800),
+                        title: Text(l10n.isArabic ? 'الطباعة عبر طابعة السيرفر' : "Printing on the server's printer"),
+                        subtitle: Text(provider.viaServer
+                            ? (l10n.isArabic ? 'الإيصالات تُطبع على: ${provider.connectionStatus.replaceFirst('Server: ', '')}' : 'Receipts print on: ${provider.connectionStatus.replaceFirst('Server: ', '')}')
+                            : (l10n.isArabic ? 'المتصفح لا يتصل بالطابعة مباشرة. أضف طابعة على السيرفر من هنا.' : "The browser can't reach a printer itself. Add one on the server here.")),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ServerPrintersScreen())),
+                      ),
+                    ),
                   // Connection Status and Controls
                   Container(
                     padding: const EdgeInsets.all(16.0),
@@ -135,12 +150,12 @@ class _PrinterScreenState extends State<PrinterScreen> {
                           children: [
                             const Icon(Icons.bluetooth_disabled, size: 64, color: Colors.orange),
                             const SizedBox(height: 16),
-                            const Text(
-                              'Bluetooth is turned off',
+                            Text(
+                              l10n.isArabic ? 'البلوتوث مطفأ' : 'Bluetooth is turned off',
                               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                             ),
                             const SizedBox(height: 8),
-                            const Text('Please enable Bluetooth to connect to a printer.'),
+                            Text(l10n.isArabic ? 'فعّل البلوتوث للاتصال بالطابعة.' : 'Please enable Bluetooth to connect to a printer.'),
                             const SizedBox(height: 24),
                             ElevatedButton(
                               onPressed: () {
@@ -150,7 +165,7 @@ class _PrinterScreenState extends State<PrinterScreen> {
                                 // For now, just a re-scan button which will re-trigger the check.
                                 provider.searchDevices();
                               },
-                              child: const Text('Try Again / Scan'),
+                              child: Text(l10n.isArabic ? 'إعادة المحاولة / بحث' : 'Try again / Scan'),
                             ),
                           ],
                         ),
@@ -217,7 +232,7 @@ class _PrinterScreenState extends State<PrinterScreen> {
                                     ListTile(
                                       leading: const Icon(Icons.print_disabled, color: Colors.grey),
                                       title: Text(provider.lastPrinterName!),
-                                      subtitle: Text(provider.isLoading ? 'Searching...' : 'Not found in recent scan'),
+                                      subtitle: Text(provider.isLoading ? (l10n.isArabic ? 'جارِ البحث...' : 'Searching...') : (l10n.isArabic ? 'لم يظهر في آخر بحث' : 'Not found in recent scan')),
                                       onTap: provider.isLoading ? null : () => provider.searchDevices(),
                                     ),
                                     const Divider(),
@@ -294,7 +309,7 @@ class _PrinterScreenState extends State<PrinterScreen> {
             Text(l10n.translate('printer_settings'), style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 16),
             ListTile(
-              title: const Text('Paper Size'),
+              title: Text(l10n.isArabic ? 'حجم الورق' : 'Paper size'),
               trailing: DropdownButton<esc_pos.PaperSize>(
                 value: provider.paperSize,
                 onChanged: (val) {
@@ -307,7 +322,7 @@ class _PrinterScreenState extends State<PrinterScreen> {
               ),
             ),
             ListTile(
-              title: const Text('Print Speed'),
+              title: Text(l10n.isArabic ? 'سرعة الطباعة' : 'Print speed'),
               trailing: DropdownButton<PrintSpeed>(
                 value: provider.printSpeed,
                 onChanged: (val) {
@@ -320,7 +335,7 @@ class _PrinterScreenState extends State<PrinterScreen> {
               ),
             ),
             ListTile(
-              title: const Text('Connection Mode'),
+              title: Text(l10n.isArabic ? 'طريقة الاتصال' : 'Connection mode'),
               trailing: DropdownButton<PrinterType>(
                 value: provider.connectionType,
                 onChanged: (val) {
@@ -334,8 +349,8 @@ class _PrinterScreenState extends State<PrinterScreen> {
             ),
             const Divider(),
             SwitchListTile(
-              title: const Text('Single Packet Mode'),
-              subtitle: const Text('Instant start, fast & continuous (Fixes white lines)'),
+              title: Text(l10n.isArabic ? 'وضع الحزمة الواحدة' : 'Single packet mode'),
+              subtitle: Text(l10n.isArabic ? 'بدء فوري وطباعة متواصلة (يعالج الخطوط البيضاء)' : 'Instant start, fast & continuous (fixes white lines)'),
               value: provider.isSinglePacket,
               onChanged: (val) => provider.setSinglePacket(val),
             ),

@@ -10,9 +10,13 @@ import '../providers/l10n_provider.dart';
 /// One photo captured during a [GuidedCaptureCameraScreen] session, tagged with the template
 /// shot type it was taken for.
 class GuidedCaptureResult {
-  final File file;
+  /// The captured photo. In the browser its path is a blob URL, not a file, so read it with
+  /// [XFile.readAsBytes] there; [file] is only valid on devices.
+  final XFile photo;
   final String templateLabel;
-  const GuidedCaptureResult(this.file, this.templateLabel);
+  const GuidedCaptureResult(this.photo, this.templateLabel);
+
+  File get file => File(photo.path);
 }
 
 /// Walks the clinician through [templates] one at a time — live camera preview with a guide
@@ -131,7 +135,7 @@ class _GuidedCaptureCameraScreenState extends State<GuidedCaptureCameraScreen> w
     try {
       HapticFeedback.mediumImpact();
       final XFile file = await controller.takePicture();
-      _captured.add(GuidedCaptureResult(File(file.path), _currentTemplate.label));
+      _captured.add(GuidedCaptureResult(file, _currentTemplate.label));
       _advance();
     } catch (e) {
       debugPrint('GuidedCaptureCameraScreen: capture error: $e');

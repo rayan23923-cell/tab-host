@@ -179,22 +179,7 @@ class PrinterService {
     if (_connectedPrinter == null || !isConnected) return false;
 
     try {
-      final profile = await esc_pos.CapabilityProfile.load();
-      final generator = esc_pos.Generator(paperSize, profile);
-      List<int> bytes = [];
-
-      bytes += generator.reset();
-      for (final line in lines) {
-        bytes += generator.text(line, styles: const esc_pos.PosStyles(align: esc_pos.PosAlign.left));
-      }
-      bytes += generator.feed(2);
-      bytes += generator.cut();
-
-      await _printerPlugin.printData(
-        _connectedPrinter!,
-        bytes,
-        longData: true,
-      );
+      await _printerPlugin.printData(_connectedPrinter!, await textBytes(lines, paperSize), longData: true);
       return true;
     } catch (e) {
       debugPrint('Print error: $e');
@@ -206,37 +191,75 @@ class PrinterService {
     if (_connectedPrinter == null || !isConnected) return false;
 
     try {
-      final profile = await esc_pos.CapabilityProfile.load();
-      final generator = esc_pos.Generator(paperSize, profile);
-      List<int> bytes = [];
-
-      bytes += generator.reset();
-      // Name
-      bytes += generator.text(name, styles: const esc_pos.PosStyles(align: esc_pos.PosAlign.center, height: esc_pos.PosTextSize.size2, width: esc_pos.PosTextSize.size2, bold: true));
-      bytes += generator.feed(1);
-      
-      // Price
-      bytes += generator.text('Price: $price', styles: const esc_pos.PosStyles(align: esc_pos.PosAlign.center, bold: true));
-      bytes += generator.feed(1);
-      
-      // Barcode
-      if (barcodeData != null && barcodeData.isNotEmpty) {
-        // Code128 is versatile
-        bytes += generator.barcode(esc_pos.Barcode.code128([barcodeData.length > 12 ? barcodeData.substring(0, 12) : barcodeData]), width: 2, height: 50);
-      }
-      
-      bytes += generator.feed(2);
-      bytes += generator.cut();
-
-      await _printerPlugin.printData(
-        _connectedPrinter!,
-        bytes,
-        longData: true,
-      );
+      await _printerPlugin.printData(_connectedPrinter!, await drugLabelBytes(name, price, barcodeData, paperSize), longData: true);
       return true;
     } catch (e) {
       debugPrint('Print label error: $e');
       return false;
     }
+  }
+
+  // The ESC/POS bytes for each kind of print, shared with printing through the clinic server
+  // (ServerPrintService), which sends the same bytes to a printer attached to the server machine.
+
+  /// A receipt picture (PNG) scaled to the paper and followed by a cut. Null if the PNG can't be read.
+  /// Built for printing through the clinic server. Uses raster mode (GS v 0) in strips rather
+  /// than column "bit image" mode: the latter relies on the printer honouring a zero line
+  /// spacing between 24-dot bands, and many printers don't, which prints white gaps through
+  /// the text. The width stays inside the printable area most 80 mm printers really have
+  /// (512 dots; 384 on 58 mm), so nothing is cut off at the edge.
+  static Future<List<int>?> receiptImageBytes(Uint8List png, esc_pos.PaperSize paperSize, {int feedLines = 2}) async {
+    final profile = await esc_pos.CapabilityProfile.load();
+    final generator = esc_pos.Generator(paperSize, profile);
+    final img.Image? decoded = img.decodeImage(png);
+    if (decoded == null) return null;
+    final targetWidth = paperSize == esc_pos.PaperSize.mm58 ? 384 : 512;
+    final scaled = decoded.width != targetWidth
+        ? img.copyResize(decoded, width: targetWidth, interpolation: img.Interpolation.average)
+        : decoded;
+    // Transparent pixels would print black: put the picture on white paper first.
+    final image = img.Image(width: scaled.width, height: scaled.height, numChannels: 3);
+    img.fill(image, color: img.ColorRgb8(255, 255, 255));
+    img.compositeImage(image, scaled);
+
+    final bytes = <int>[...generator.reset()];
+    const stripHeight = 128;
+    for (var y = 0; y < image.height; y += stripHeight) {
+      final h = (y + stripHeight > image.height) ? image.height - y : stripHeight;
+      final strip = img.copyCrop(image, x: 0, y: y, width: image.width, height: h);
+      bytes.addAll(generator.imageRaster(strip, align: esc_pos.PosAlign.center));
+    }
+    if (feedLines > 0) bytes.addAll(generator.feed(feedLines));
+    bytes.addAll(generator.cut());
+    return bytes;
+  }
+
+  static Future<List<int>> textBytes(List<String> lines, esc_pos.PaperSize paperSize, {int feedLines = 2}) async {
+    final profile = await esc_pos.CapabilityProfile.load();
+    final generator = esc_pos.Generator(paperSize, profile);
+    final bytes = <int>[...generator.reset()];
+    for (final line in lines) {
+      bytes.addAll(generator.text(line, styles: const esc_pos.PosStyles(align: esc_pos.PosAlign.left)));
+    }
+    if (feedLines > 0) bytes.addAll(generator.feed(feedLines));
+    bytes.addAll(generator.cut());
+    return bytes;
+  }
+
+  static Future<List<int>> drugLabelBytes(String name, double price, String? barcodeData, esc_pos.PaperSize paperSize, {int feedLines = 2}) async {
+    final profile = await esc_pos.CapabilityProfile.load();
+    final generator = esc_pos.Generator(paperSize, profile);
+    final bytes = <int>[...generator.reset()];
+    bytes.addAll(generator.text(name, styles: const esc_pos.PosStyles(align: esc_pos.PosAlign.center, height: esc_pos.PosTextSize.size2, width: esc_pos.PosTextSize.size2, bold: true)));
+    bytes.addAll(generator.feed(1));
+    bytes.addAll(generator.text('Price: $price', styles: const esc_pos.PosStyles(align: esc_pos.PosAlign.center, bold: true)));
+    bytes.addAll(generator.feed(1));
+    if (barcodeData != null && barcodeData.isNotEmpty) {
+      // Code128 is versatile
+      bytes.addAll(generator.barcode(esc_pos.Barcode.code128([barcodeData.length > 12 ? barcodeData.substring(0, 12) : barcodeData]), width: 2, height: 50));
+    }
+    if (feedLines > 0) bytes.addAll(generator.feed(feedLines));
+    bytes.addAll(generator.cut());
+    return bytes;
   }
 }

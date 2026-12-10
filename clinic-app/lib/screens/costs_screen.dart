@@ -10,6 +10,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../utils/pdf_utils.dart';
+import '../utils/app_printing.dart';
 
 class CostsScreen extends StatefulWidget {
   const CostsScreen({super.key});
@@ -234,7 +235,7 @@ class _CostsScreenState extends State<CostsScreen> {
       ),
     );
 
-    await Printing.layoutPdf(onLayout: (PdfPageFormat format) async => pdf.save());
+    await AppPrinting.layoutPdf(onLayout: (PdfPageFormat format) async => pdf.save());
   }
 
   Future<void> _printSingleReceipt(BuildContext context, Cost cost, String patientName) async {
@@ -277,6 +278,6 @@ class _CostsScreenState extends State<CostsScreen> {
       isA4: format == 'A4',
     );
 
-    await Printing.layoutPdf(onLayout: (PdfPageFormat f) async => pdf.save());
+    await AppPrinting.layoutPdf(onLayout: (PdfPageFormat f) async => pdf.save());
   }
 }

@@ -41,7 +41,7 @@ class _SuperAdminManagementScreenState extends State<SuperAdminManagementScreen>
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: const Text('Add Platform Admin'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -119,7 +119,7 @@ class _SuperAdminManagementScreenState extends State<SuperAdminManagementScreen>
 
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => AlertDialog(scrollable: true, 
         title: Text('Edit ${admin.username}'),
         content: Column(
           mainAxisSize: MainAxisSize.min,

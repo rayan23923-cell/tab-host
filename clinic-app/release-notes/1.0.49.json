@@ -1,0 +1,5 @@
+{
+  "ar": "• السيرفر (الوضع البسيط): بطاقة جديدة للهوتسبوت، زر واحد لتشغيل شبكة العيادة ثم رمزان: الأول للاتصال بالشبكة والثاني لفتح النظام، مع تغيير اسم الشبكة وكلمة السر بسهولة.\n• الطابعات في السيرفر: تصميم جديد يبيّن طابعة الإيصالات وطابعة المستندات بنظرة، بطاقة لكل طابعة مع زر طباعة تجربة ونتيجتها، وتأكيد قبل الحذف. إضافة طابعة صارت بثلاث خطوات: طريقة الاتصال، ثم اختيار الطابعة (يبدأ البحث تلقائياً)، ثم نوع الورق، وبعدها طباعة صفحة تجربة.",
+  "en": "• Server (simple mode): new hotspot card, one button to start the clinic network, then two QR codes: join the network, then open the system; network name and password are easy to change.\n• Server printers: redesigned page showing the receipt and document printers at a glance, one card per printer with a test print and its result, and a confirmation before removing. Adding a printer is now three steps: connection, pick the printer (search starts by itself), paper, then a test page.",
+  "mandatory": false
+}
