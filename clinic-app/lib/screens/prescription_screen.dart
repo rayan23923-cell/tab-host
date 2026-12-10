@@ -19,6 +19,7 @@ import '../providers/pharmacy_provider.dart';
 import '../data/pharmacy_data.dart';
 
 import '../services/prescription_printer.dart';
+import '../widgets/custom_drug_sheet.dart';
 import '../widgets/full_screen_text_editor.dart';
 
 class PrescriptionScreen extends StatefulWidget {
@@ -231,10 +232,16 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                                     id: d['code'].toString(),
                                     name: fullName,
                                     category: d['type'].toString(),
-                                    instructions: d['usage_ar'].toString(),
+                                    instructions: d['usage_ar']?.toString() ?? '',
                                   ));
                                   processedNames.add(fullName.toLowerCase());
                                 }
+                              }
+
+                              // 4. Not in any list: offer to add it with form + dosing suggestions.
+                              final typed = textEditingValue.text.trim();
+                              if (typed.isNotEmpty && !processedNames.contains(typed.toLowerCase())) {
+                                suggestions.add(Drug(id: _customOptionId, name: typed));
                               }
 
                               return suggestions;
@@ -259,6 +266,9 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                                       itemCount: options.length,
                                       itemBuilder: (context, index) {
                                         final drug = options.elementAt(index);
+                                        if (drug.id == _customOptionId) {
+                                          return _customOptionTile(drug.name, l10n.isArabic, () => onSelected(drug));
+                                        }
                                         // Find stock info
                                         final inventory = pharmacyProvider.drugs;
                                         final invDrug = inventory.any((d) => d.name.toLowerCase() == drug.name.toLowerCase())
@@ -298,6 +308,11 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                             },
                             onSelected: (Drug selection) {
                               if (!context.read<PermissionProvider>().canModifyData) return;
+                              if (selection.id == _customOptionId) {
+                                _autocompleteController?.clear();
+                                _addCustomDrug(selection.name);
+                                return;
+                              }
                               prescriptionProvider.toggleDrug(selection);
                               _autocompleteController?.clear();
                               // We keep focus so user can search again immediately
@@ -321,9 +336,8 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                                     onPressed: () => controller.clear(),
                                   ),
                                 ),
-                                onSubmitted: (val) {
-                                  // Optional: Handle submit
-                                },
+                                // Enter picks the first suggestion, or opens "add new drug" when nothing matches.
+                                onSubmitted: (_) => onFieldSubmitted(),
                               );
                             },
                           );
@@ -400,7 +414,13 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                                   ),
                                 ],
                               ),
-                              subtitle: Text(drug.instructions),
+                              subtitle: drug.instructions.trim().isEmpty
+                                  ? Text(
+                                      l10n.isArabic ? 'اضغط لإضافة الجرعة ومرات الأخذ' : 'Tap to add dose and how often',
+                                      style: TextStyle(color: Colors.blue[700], fontStyle: FontStyle.italic),
+                                    )
+                                  : Text(drug.instructions),
+                              onTap: context.read<PermissionProvider>().canModifyData ? () => _editDrugDose(index, drug) : null,
                                   trailing: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
@@ -415,8 +435,14 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                                           if (val == 'up') prescriptionProvider.moveDrugUp(index);
                                           if (val == 'down') prescriptionProvider.moveDrugDown(index);
                                           if (val == 'insert') _showSmartInsertDialog(context, index + 1);
+                                          if (val == 'dose') _editDrugDose(index, drug);
                                         },
                                         itemBuilder: (ctx) => [
+                                          PopupMenuItem(
+                                            value: 'dose',
+                                            enabled: context.read<PermissionProvider>().canModifyData,
+                                            child: Row(children: [const Icon(Icons.edit_note, size: 18), const SizedBox(width: 8), Text(l10n.isArabic ? 'الجرعة ومرات الأخذ' : 'Dose & frequency')]),
+                                          ),
                                           PopupMenuItem(
                                             value: 'up',
                                             enabled: index > 0 && context.read<PermissionProvider>().canModifyData,
@@ -861,7 +887,7 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                 }).forEach((d) {
                   final name = d['name'].toString();
                   if (!processedNames.contains(name.toLowerCase())) {
-                    suggestions.add(Drug(id: d['code'].toString(), name: name, category: d['type'].toString(), instructions: d['usage_ar'].toString()));
+                    suggestions.add(Drug(id: d['code'].toString(), name: name, category: d['type'].toString(), instructions: d['usage_ar']?.toString() ?? ''));
                     processedNames.add(name.toLowerCase());
                   }
                 });
@@ -925,17 +951,13 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
                           // Quick add via icon
                           if (tempSelectedDrug != null) {
                             prescriptionProvider.insertDrug(insertIndex, tempSelectedDrug!);
-                          } else if (controller.text.isNotEmpty) {
-                             // Create custom drug/note
-                             final customDrug = Drug(
-                               id: DateTime.now().millisecondsSinceEpoch.toString(),
-                               name: controller.text,
-                               instructions: '',
-                               category: 'Custom',
-                             );
-                             prescriptionProvider.insertDrug(insertIndex, customDrug);
+                            Navigator.pop(ctx);
+                          } else if (controller.text.trim().isNotEmpty) {
+                            Navigator.pop(ctx);
+                            _addCustomDrug(controller.text, insertIndex: insertIndex);
+                          } else {
+                            Navigator.pop(ctx);
                           }
-                          Navigator.pop(ctx);
                        },
                     ),
                   ),
@@ -952,24 +974,54 @@ class _PrescriptionScreenState extends State<PrescriptionScreen> {
           TextButton(onPressed: () => Navigator.pop(ctx), child: Text(l10n.translate('cancel'))),
           ElevatedButton(
             onPressed: () {
+               Navigator.pop(ctx);
                if (tempSelectedDrug != null) {
                   prescriptionProvider.insertDrug(insertIndex, tempSelectedDrug!);
-               } else if (currentText.isNotEmpty) {
-                   final customDrug = Drug(
-                     id: DateTime.now().millisecondsSinceEpoch.toString(),
-                     name: currentText,
-                     instructions: '',
-                     category: 'Custom',
-                   );
-                   prescriptionProvider.insertDrug(insertIndex, customDrug);
+               } else if (currentText.trim().isNotEmpty) {
+                  _addCustomDrug(currentText, insertIndex: insertIndex);
                }
-               Navigator.pop(ctx);
             },
             child: Text(l10n.translate('add')),
           ),
         ],
       ),
     );
+  }
+
+  static const String _customOptionId = '__add_custom_drug__';
+
+  Widget _customOptionTile(String typed, bool isArabic, VoidCallback onTap) {
+    return ListTile(
+      leading: const Icon(Icons.add_circle, color: Colors.blue),
+      title: Text(isArabic ? 'إضافة «$typed» (غير موجود بالقائمة)' : 'Add "$typed" (not in the list)',
+          style: const TextStyle(fontWeight: FontWeight.bold)),
+      subtitle: Text(isArabic ? 'اختر النوع (شراب، حبوب...) ومرات الأخذ' : 'Pick the form (syrup, tablets...) and how often'),
+      onTap: onTap,
+    );
+  }
+
+  /// A drug that isn't in the catalog, the pharmacy or the national list: ask for its form and
+  /// dosing with one-tap suggestions, then put it on the prescription.
+  Future<void> _addCustomDrug(String typed, {int? insertIndex}) async {
+    final isArabic = context.read<L10nProvider>().isArabic;
+    final result = await showCustomDrugSheet(context, initialName: typed, isArabic: isArabic);
+    if (result == null || !mounted) return;
+    final provider = context.read<PrescriptionProvider>();
+    if (insertIndex != null) {
+      provider.insertDrug(insertIndex, result.drug);
+    } else {
+      provider.toggleDrug(result.drug);
+    }
+    if (result.saveToCatalog) {
+      await context.read<DrugCatalogProvider>().addDrug(result.drug);
+    }
+  }
+
+  Future<void> _editDrugDose(int index, Drug drug) async {
+    final isArabic = context.read<L10nProvider>().isArabic;
+    final result = await showCustomDrugSheet(context, initialName: drug.name, isArabic: isArabic, existing: drug);
+    if (result == null || !mounted) return;
+    context.read<PrescriptionProvider>().replaceDrug(index, result.drug);
   }
 
   /// The prescription saved by the last "Print & Save", so printing the same prescription again

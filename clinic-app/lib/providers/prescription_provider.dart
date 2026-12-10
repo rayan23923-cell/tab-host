@@ -99,6 +99,13 @@ class PrescriptionProvider with ChangeNotifier {
     }
   }
 
+  void replaceDrug(int index, Drug drug) {
+    if (index >= 0 && index < _selectedDrugs.length) {
+      _selectedDrugs[index] = drug;
+      notifyListeners();
+    }
+  }
+
   void moveDrugUp(int index) {
     if (index > 0) {
       reorderDrug(index, index - 1);
