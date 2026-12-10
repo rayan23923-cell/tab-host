@@ -447,10 +447,9 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> _loadFormCategories() async {
     try {
-      final db = await _localDb.database;
-      final localData = await db.query('pharmacy_categories', where: 'type = ?', whereArgs: ['form']);
+      final localData = await _localDb.getPharmacyCategoryNames('form');
       if (localData.isNotEmpty) {
-        _formCategories = localData.map((e) => e['name'] as String).toList();
+        _formCategories = localData;
       } else {
         _formCategories = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Cream', 'Ointment', 'Drops', 'Suspension', 'Other'];
         for (var name in _formCategories) {
@@ -469,10 +468,9 @@ class PharmacyProvider with ChangeNotifier {
 
   Future<void> _loadDrugCategories() async {
     try {
-      final db = await _localDb.database;
-      final localData = await db.query('pharmacy_categories', where: 'type = ?', whereArgs: ['drug']);
+      final localData = await _localDb.getPharmacyCategoryNames('drug');
       if (localData.isNotEmpty) {
-        _drugCategories = localData.map((e) => e['name'] as String).toList();
+        _drugCategories = localData;
       } else {
         _drugCategories = ['Analgesic', 'Antibiotic', 'Antipyretic', 'Antihistamine', 'Other'];
         for (var name in _drugCategories) {
@@ -1942,8 +1940,14 @@ class PharmacyProvider with ChangeNotifier {
       final raw = await _api.createPharmacyDrug(clinicId: clinicId, drugJson: withClinic.toMap());
       final created = PharmacyDrug.fromMap(ClinicSystemApiService.pharmacyDrugResponseToJson(raw));
       _drugs.add(created);
-      await _localDb.saveMasterData('pharmacy_drugs', created.toMap(), isSynced: true);
       notifyListeners();
+      // The drug is on the server now: a failure of the local cache must not report the save
+      // as failed (the form stayed open and the next try warned about the drug itself).
+      try {
+        await _localDb.saveMasterData('pharmacy_drugs', created.toMap(), isSynced: true);
+      } catch (e) {
+        debugPrint('PharmacyProvider: local cache of new drug skipped: $e');
+      }
       return created;
     } catch (e) {
       if (!_isOffline(e)) rethrow;
