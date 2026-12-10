@@ -219,6 +219,7 @@ jobs:
       # The panel's self-update, end to end: an older install with its server running updates
       # itself from a feed that points at this build's installer, and must come back on its own.
       - name: Self-update test
+        timeout-minutes: 20
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -248,7 +249,9 @@ jobs:
             sha256 = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower(); sizeBytes = (Get-Item $setup).Length
             notesAr = 'اختبار التحديث'; mandatory = $false
           } | ConvertTo-Json | Set-Content $feedFile -Encoding utf8
-          $p = Start-Process "$dir\AzoClinicHost.exe" -ArgumentList '--update-now', ([Uri]$feedFile).AbsoluteUri -Wait -PassThru
+          # Not Start-Process -Wait: that also waits for the installer and the panel it starts again.
+          $p = Start-Process "$dir\AzoClinicHost.exe" -ArgumentList '--update-now', ([Uri]$feedFile).AbsoluteUri -PassThru
+          if (-not $p.WaitForExit(300000)) { throw '--update-now did not finish.' }
           if ($p.ExitCode -ne 0) { Get-Content "$data\logs\panel.log" -Encoding UTF8 -Tail 20; throw '--update-now failed.' }
 
           $done = $false
@@ -262,9 +265,11 @@ jobs:
           if (-not $done) { throw 'The server did not come back on the new version.' }
           if (-not (Select-String -Path "$data\logs\panel.log" -Pattern 'تم تحديث السيرفر' -Encoding UTF8 -Quiet)) { throw 'The new panel did not report the update.' }
           if (-not (Get-ChildItem "$([Environment]::GetFolderPath('MyDocuments'))\AzoClinicBackups\*-before-update.zip")) { throw 'No backup was made before the update.' }
-          $up = Start-Process "$dir\AzoClinicHost.exe" -ArgumentList '--update-now', ([Uri]$feedFile).AbsoluteUri -Wait -PassThru
+          $up = Start-Process "$dir\AzoClinicHost.exe" -ArgumentList '--update-now', ([Uri]$feedFile).AbsoluteUri -PassThru
+          if (-not $up.WaitForExit(120000)) { throw 'The second --update-now did not finish.' }
           if ($up.ExitCode -ne 0) { throw 'The updated install should find itself up to date.' }
-          Start-Process -FilePath "$dir\AzoClinicHost.exe" -ArgumentList '--stop' -Wait
+          $st = Start-Process -FilePath "$dir\AzoClinicHost.exe" -ArgumentList '--stop' -PassThru
+          [void]$st.WaitForExit(120000)
           Get-Process AzoClinicHost -ErrorAction SilentlyContinue | Stop-Process -Force
           Write-Host 'Self-update test passed'
 
