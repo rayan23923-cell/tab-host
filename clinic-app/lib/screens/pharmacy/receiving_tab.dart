@@ -69,6 +69,15 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
   bool get wantKeepAlive => true;
 
   @override
+  void initState() {
+    super.initState();
+    // The supplier list comes from the server (the web version keeps no copy between visits).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<PharmacyProvider>().refreshLists().catchError((_) => <void>[]);
+    });
+  }
+
+  @override
   void dispose() {
     for (final l in _lines) {
       l.dispose();
