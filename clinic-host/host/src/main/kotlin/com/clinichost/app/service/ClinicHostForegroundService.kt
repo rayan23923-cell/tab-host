@@ -122,6 +122,7 @@ class ClinicHostForegroundService : Service() {
                 config,
                 smsSender = AndroidSmsSender(applicationContext),
                 printerTransports = androidPrinterTransports(applicationContext),
+                pdfRasterizer = AndroidPdfRasterizer(applicationContext),
             )
             val addresses = NetworkUtils.currentLanAddresses()
             status.value = ServerStatus.Running(port = config.serverPort, lanAddresses = addresses, startedAt = java.time.Instant.now())

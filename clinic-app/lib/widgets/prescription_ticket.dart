@@ -131,7 +131,23 @@ class PrescriptionTicket extends StatelessWidget {
             SizedBox(height: s(8)),
 
             // Patient
-            _row(info.tr('المريض', 'Patient'), info.patientName, s, bold: true),
+            // The patient's name stands out: it's what the pharmacist and the patient look for first.
+            Container(
+              width: double.infinity,
+              margin: EdgeInsets.only(bottom: s(4)),
+              padding: EdgeInsets.symmetric(horizontal: s(8), vertical: s(6)),
+              decoration: BoxDecoration(border: Border.all(color: _ink, width: s(2.5)), borderRadius: BorderRadius.circular(s(6))),
+              child: Column(
+                children: [
+                  Text(info.tr('اسم المريض', 'Patient'), textAlign: TextAlign.center, style: _style(s(13))),
+                  Text(
+                    info.patientName.isEmpty ? '-' : info.patientName,
+                    textAlign: TextAlign.center,
+                    style: _style(s(24), bold: true),
+                  ),
+                ],
+              ),
+            ),
             Row(
               children: [
                 Expanded(child: _row(info.tr('العمر', 'Age'), info.age.isEmpty ? '-' : info.age, s)),

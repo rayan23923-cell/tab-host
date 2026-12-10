@@ -162,7 +162,7 @@ class PrescriptionPdf {
       children: [
         pw.Text(_t(label), style: const pw.TextStyle(fontSize: 7.5, color: PdfColors.grey700)),
         pw.Text(_t(value.isEmpty ? '-' : value),
-            style: pw.TextStyle(fontSize: big ? 12 : 10.5, fontWeight: pw.FontWeight.bold)),
+            style: pw.TextStyle(fontSize: big ? 16 : 10.5, fontWeight: pw.FontWeight.bold)),
       ],
     );
   }
@@ -309,7 +309,7 @@ class PrescriptionPdf {
             pw.Column(
               crossAxisAlignment: ar ? pw.CrossAxisAlignment.start : pw.CrossAxisAlignment.end,
               children: [
-                pw.Text(_t(info.patientName), style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColors.white)),
+                pw.Text(_t(info.patientName), style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold, color: PdfColors.white)),
                 pw.Row(
                   mainAxisSize: pw.MainAxisSize.min,
                   children: _dir(ar, [
@@ -385,7 +385,8 @@ class PrescriptionPdf {
         ]),
       ),
       pw.SizedBox(height: 10),
-      pw.Text(_t('${info.tr('إلى', 'To')}: ${info.patientName} (${info.age} / ${info.sex})'), style: const pw.TextStyle(fontSize: 11)),
+      pw.Text(_t('${info.tr('إلى', 'To')}: ${info.patientName}'), style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+      pw.Text(_t('(${info.age} / ${info.sex})'), style: const pw.TextStyle(fontSize: 10)),
       pw.Divider(),
       for (var i = 0; i < info.drugs.length; i++)
         pw.Padding(

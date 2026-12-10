@@ -1,6 +1,8 @@
 package com.clinicsystem.api.printing
 
 import com.clinicsystem.core.printing.DiscoveredPrinter
+import com.clinicsystem.core.printing.MonoImage
+import com.clinicsystem.core.printing.PdfRasterizer
 import com.clinicsystem.core.printing.PrinterTransport
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -30,6 +32,8 @@ data class ServerPrinter(
     val role: String = ROLE_RECEIPT,
     /** Receipt paper width in mm (58 or 80); the browser draws the receipt to fit it. */
     val paperWidth: Int = 80,
+    /** Blank lines fed after a receipt before the cut, so the end isn't torn off. */
+    val feedLines: Int = 3,
 )
 
 @Serializable
@@ -60,7 +64,11 @@ class NoPrinterException(message: String) : RuntimeException(message)
  * Settings live in `printers.json` next to the database, so they travel with backups of that
  * folder and survive updates. Jobs are sent right away, one at a time per printer.
  */
-class PrintService(private val dataDir: File, transports: List<PrinterTransport>) {
+class PrintService(
+    private val dataDir: File,
+    transports: List<PrinterTransport>,
+    private val rasterizer: PdfRasterizer? = null,
+) {
     private val logger = LoggerFactory.getLogger(PrintService::class.java)
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true; encodeDefaults = true }
     private val file = File(dataDir, "printers.json")
@@ -102,6 +110,7 @@ class PrintService(private val dataDir: File, transports: List<PrinterTransport>
         val saved = printer.copy(
             id = printer.id.ifBlank { UUID.randomUUID().toString().take(8) },
             paperWidth = if (printer.paperWidth <= 60) 58 else 80,
+            feedLines = printer.feedLines.coerceIn(0, 12),
         )
         val others = current.printers.filterNot { it.id == saved.id }
         var next = current.copy(printers = others + saved)
@@ -164,8 +173,17 @@ class PrintService(private val dataDir: File, transports: List<PrinterTransport>
             printer = resolve(role, printerId)
             val transport = transport(printer.kind) ?: throw IllegalStateException("نوع الاتصال ${printer.kind} غير متاح على هذا السيرفر")
             synchronized(locks.getOrPut(printer.id) { Any() }) {
-                when (format) {
-                    FORMAT_PDF -> {
+                when {
+                    // A receipt-sized PDF for a receipt printer: drawn here and sent as ESC/POS.
+                    format == FORMAT_PDF && printer.role == ROLE_RECEIPT -> {
+                        val r = rasterizer ?: throw IllegalStateException("هذا السيرفر لا يستطيع تحويل PDF لطابعة الإيصالات")
+                        val dots = if (printer.paperWidth <= 60) 384 else 512
+                        val pages = r.render(data, dots)
+                        if (pages.isEmpty()) throw IllegalStateException("ملف PDF فارغ")
+                        val bytes = EscPos.receipt(pages, printer.feedLines)
+                        repeat(copies.coerceIn(1, 20)) { transport.sendRaw(printer.address, bytes) }
+                    }
+                    format == FORMAT_PDF -> {
                         if (!transport.supportsPdf) throw IllegalStateException("الطابعة ${printer.name} تطبع الإيصالات فقط")
                         transport.printPdf(printer.address, data, paper, copies.coerceIn(1, 20))
                     }
@@ -187,7 +205,7 @@ class PrintService(private val dataDir: File, transports: List<PrinterTransport>
         return if (printer.role == ROLE_DOCUMENT) {
             print(ROLE_DOCUMENT, id, FORMAT_PDF, TestPages.pdf(printer.name, now), "A4", 1, "Test page", by)
         } else {
-            print(ROLE_RECEIPT, id, FORMAT_ESCPOS, TestPages.receipt(printer.name, now), "", 1, "Test page", by)
+            print(ROLE_RECEIPT, id, FORMAT_ESCPOS, TestPages.receipt(printer.name, now, printer.feedLines), "", 1, "Test page", by)
         }
     }
 
@@ -242,8 +260,30 @@ object PrintCenter {
         internal set
 }
 
+/** ESC/POS for pictures: GS v 0 raster in strips (no line-spacing gaps), then feed and cut. */
+internal object EscPos {
+    fun receipt(pages: List<MonoImage>, feedLines: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write(byteArrayOf(0x1b, 0x40)) // init
+        out.write(byteArrayOf(0x1b, 0x61, 1)) // center
+        for (page in pages) {
+            val bpr = page.bytesPerRow
+            var y = 0
+            while (y < page.height) {
+                val h = minOf(128, page.height - y)
+                out.write(byteArrayOf(0x1d, 0x76, 0x30, 0, (bpr and 0xff).toByte(), (bpr shr 8).toByte(), (h and 0xff).toByte(), (h shr 8).toByte()))
+                out.write(page.rows, y * bpr, h * bpr)
+                y += h
+            }
+        }
+        out.write(byteArrayOf(0x1b, 0x64, feedLines.coerceIn(0, 12).toByte()))
+        out.write(byteArrayOf(0x1d, 0x56, 0x42, 0x00)) // cut
+        return out.toByteArray()
+    }
+}
+
 internal object TestPages {
-    fun receipt(printerName: String, time: String): ByteArray {
+    fun receipt(printerName: String, time: String, feedLines: Int = 4): ByteArray {
         val out = ByteArrayOutputStream()
         fun b(vararg v: Int) = v.forEach { out.write(it) }
         fun t(s: String) = out.write(s.toByteArray(Charsets.US_ASCII))
@@ -255,7 +295,7 @@ internal object TestPages {
         t(ascii(printerName) + "\n")
         t("$time\n")
         t("OK\n")
-        b(0x1b, 0x64, 4) // feed 4 lines
+        b(0x1b, 0x64, feedLines.coerceIn(0, 12)) // blank space before the cut
         b(0x1d, 0x56, 0x42, 0x00) // cut
         return out.toByteArray()
     }

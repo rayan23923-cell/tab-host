@@ -169,3 +169,37 @@ class UsbPrinterTransport(private val context: Context) : PrinterTransport {
         const val ACTION_USB_PERMISSION = "com.clinichost.app.USB_PRINTER_PERMISSION"
     }
 }
+
+/** Draws receipt-sized PDFs for receipt printers with Android's own PdfRenderer. */
+class AndroidPdfRasterizer(private val context: Context) : com.clinicsystem.core.printing.PdfRasterizer {
+    override fun render(pdf: ByteArray, widthPx: Int): List<com.clinicsystem.core.printing.MonoImage> {
+        val file = java.io.File.createTempFile("print", ".pdf", context.cacheDir)
+        try {
+            file.writeBytes(pdf)
+            android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                val renderer = android.graphics.pdf.PdfRenderer(fd)
+                try {
+                    return (0 until renderer.pageCount).map { i ->
+                        renderer.openPage(i).use { page ->
+                            val height = (page.height.toDouble() * widthPx / page.width).toInt().coerceAtLeast(1)
+                            val bmp = android.graphics.Bitmap.createBitmap(widthPx, height, android.graphics.Bitmap.Config.ARGB_8888)
+                            bmp.eraseColor(android.graphics.Color.WHITE)
+                            page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                            val px = IntArray(widthPx * height)
+                            bmp.getPixels(px, 0, widthPx, 0, 0, widthPx, height)
+                            bmp.recycle()
+                            com.clinicsystem.core.printing.MonoImage.fromGrey(widthPx, height, { x, y ->
+                                val c = px[y * widthPx + x]
+                                (((c shr 16) and 0xff) * 30 + ((c shr 8) and 0xff) * 59 + (c and 0xff) * 11) / 100
+                            })
+                        }
+                    }
+                } finally {
+                    renderer.close()
+                }
+            }
+        } finally {
+            file.delete()
+        }
+    }
+}
