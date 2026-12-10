@@ -290,10 +290,12 @@ private fun AdvancedDashboard(
         "admin" -> "Admin account"
         "power" -> "Power settings"
         "printers" -> "Printers"
+        "updates" -> "Server updates"
         else -> ""
         }
         SettingsPage(title = title, onBack = { page = null }) {
             when (current) {
+            "updates" -> ServerUpdateSection()
             "status" -> {
                 DeviceStatusCard()
                 StatusCard(status)
@@ -470,7 +472,10 @@ private fun AdvancedDashboard(
             SettingsGroup {
                 SettingsRow(Icons.Filled.SettingsIcon, Color(0xFF8E8E93), "Server settings", "Port and start on boot", showDivider = true) { page = "settings" }
                 SettingsRow(Icons.Filled.Person, Color(0xFFFF3B30), "Admin account", settings.adminEmail, showDivider = true) { page = "admin" }
-                SettingsRow(Icons.Filled.Warning, Color(0xFFFF9500), "Power settings", "Keep the server running with the screen off", showDivider = false) { page = "power" }
+                SettingsRow(Icons.Filled.Warning, Color(0xFFFF9500), "Power settings", "Keep the server running with the screen off", showDivider = com.clinichost.app.update.ServerUpdater.isStandalone(context)) { page = "power" }
+                if (com.clinichost.app.update.ServerUpdater.isStandalone(context)) {
+                    SettingsRow(Icons.Filled.Refresh, Color(0xFF34C759), "Server updates", "Version ${com.clinichost.app.update.ServerUpdater.currentVersionName(context)}", showDivider = false) { page = "updates" }
+                }
             }
         Spacer(modifier = Modifier.height(24.dp))
     }
@@ -903,6 +908,8 @@ private fun SimpleDashboard(
                 PrintersSection(arabic = true)
             }
         }
+
+        ServerUpdateSection()
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
             SimpleMetricCard(
