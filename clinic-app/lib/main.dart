@@ -63,6 +63,7 @@ import 'screens/expenses_screen.dart';
 import 'screens/logs_screen.dart';
 import 'screens/archived_patients_screen.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'services/clinic_system_api_service.dart';
 import 'services/notification_service.dart';
 import 'providers/log_provider.dart';
 import 'screens/profile_screen.dart';
@@ -188,6 +189,14 @@ void main() {
     await PdfUtils.init();
     debugPrint('AZO: PDF Fonts initialized');
     
+    // Providers check isLoggedIn when the saved user is restored; without the tokens loaded
+    // first they skipped the server, which left the web version's lists empty.
+    try {
+      await ClinicSystemApiService().loadSavedTokens();
+    } catch (e) {
+      debugPrint('AZO: loading saved session failed: $e');
+    }
+
     debugPrint('AZO: Calling runApp...');
     runApp(
       MultiProvider(
