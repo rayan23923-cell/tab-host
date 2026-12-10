@@ -25,6 +25,7 @@ import '../services/app_edition.dart';
 import '../widgets/update_banner.dart';
 import 'menu_setup_screen.dart';
 import 'server_printers_screen.dart';
+import '../services/https_setup.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -238,6 +239,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               null,
               color: Colors.blueGrey.shade600,
               onTap: () => _showBackupDialog(context, l10n),
+            ),
+            _buildSettingItem(
+              context,
+              l10n.isArabic ? 'شهادة الاتصال الآمن (HTTPS)' : 'Secure connection certificate (HTTPS)',
+              Icons.verified_user_outlined,
+              null,
+              color: Colors.green.shade700,
+              subtitle: l10n.isArabic
+                  ? 'تنزيل الشهادة وتثبيتها ليفتح النظام بالقفل الآمن'
+                  : 'Download and install it so the system opens securely',
+              onTap: () => HttpsSetup.open(),
             ),
             if (userProvider.canAccess('logs'))
             _buildSettingItem(
