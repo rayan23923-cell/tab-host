@@ -73,12 +73,15 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
   bool _isPrimaryView = false;
   bool? _drawMode; // null = decide from the screen width
   bool _showHelp = true;
-  String? _flashTooth;
+  bool _helpExpanded = false;
+  Set<String> _flashTeeth = const {};
+  Set<String> _loopTeeth = const {}; // teeth inside a circle that is waiting for an X / line
   Timer? _flashTimer;
 
   final GlobalKey _chartKey = GlobalKey();
   final Map<String, GlobalKey> _columnKeys = {};
   final Map<String, GlobalKey> _surfaceKeys = {};
+  final Map<String, GlobalKey> _toothKeys = {};
 
   // drawing state (chart draw mode)
   final List<List<Offset>> _pending = [];
@@ -135,50 +138,148 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
       );
     }
 
-    return LayoutBuilder(builder: (context, constraints) {
-      final chartWidth = _isPrimaryView ? 520.0 : 800.0;
-      final fits = constraints.maxWidth >= chartWidth + 32;
-      final drawMode = _canEdit && (_drawMode ?? fits);
-      _centreChart();
-      return Directionality(
-        textDirection: TextDirection.rtl,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(0, 14, 0, 96),
-          children: [
-            Center(child: _buildViewSwitch(context)),
-            const SizedBox(height: 12),
-            if (_canEdit) Center(child: _buildModeSwitch(context, drawMode)),
-            if (_canEdit && _showHelp) ...[
-              const SizedBox(height: 10),
-              _buildHelpCard(context, drawMode),
-            ],
-            const SizedBox(height: 12),
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: SingleChildScrollView(
-                controller: _hScroll,
-                scrollDirection: Axis.horizontal,
-                physics: drawMode ? const NeverScrollableScrollPhysics() : null,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minWidth: constraints.maxWidth - 24),
-                  child: Center(child: _buildChart(context, primary: _isPrimaryView, drawMode: drawMode)),
-                ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final chartWidth = _isPrimaryView ? 520.0 : 800.0;
+        final fits = constraints.maxWidth >= chartWidth + 32;
+        final drawMode = _canEdit && (_drawMode ?? fits);
+        _centreChart();
+        return Directionality(
+          textDirection: TextDirection.rtl,
+          child: Stack(
+            children: [
+              ListView(
+                padding: const EdgeInsets.fromLTRB(0, 14, 0, 96),
+                children: [
+                  Center(child: _buildViewSwitch(context)),
+                  const SizedBox(height: 12),
+                  if (_canEdit && _showHelp) ...[_buildHelpCard(context, drawMode)],
+                  const SizedBox(height: 12),
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: SingleChildScrollView(
+                      controller: _hScroll,
+                      scrollDirection: Axis.horizontal,
+                      physics: drawMode ? const NeverScrollableScrollPhysics() : null,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minWidth: constraints.maxWidth - 24),
+                        child: Center(
+                          child: _buildChart(context, primary: _isPrimaryView, drawMode: drawMode),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  _buildLegend(context),
+                ],
               ),
+              if (_canEdit) Positioned(left: 16, bottom: 16, child: _buildFloatingModeToggle(context, drawMode)),
+              if (_canEdit && drawMode && _pending.isNotEmpty && ToothGestureRecognizer.isClosedLoop(_pending.first))
+                Positioned(
+                  top: 8,
+                  left: 16,
+                  right: 16,
+                  child: IgnorePointer(child: Center(child: _loopHint(context))),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _loopHint(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F766E),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [BoxShadow(color: Color(0x40000000), blurRadius: 14, offset: Offset(0, 4))],
+      ),
+      child: const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Text(
+          'تم تحديد الأسنان: ارسم X للقلع، أو خط مائل لـ«يحتاج قلع»، أو انتظر لتسجيلها جسر',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.bold),
+        ),
+      ),
+    );
+  }
+
+  /// Floating pill that switches between moving/tapping and drawing, always
+  /// within thumb reach.
+  Widget _buildFloatingModeToggle(BuildContext context, bool drawMode) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget seg(bool draw, String label, IconData icon) {
+      final selected = drawMode == draw;
+      return AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        decoration: BoxDecoration(
+          color: selected ? (draw ? const Color(0xFF0D9488) : scheme.primary) : Colors.transparent,
+          borderRadius: BorderRadius.circular(26),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(26),
+          onTap: () => setState(() {
+            _drawMode = draw;
+            _loopTeeth = const {};
+            _pending.clear();
+            _current = null;
+            _commitTimer?.cancel();
+          }),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 24, color: selected ? Colors.white : scheme.onSurfaceVariant),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.bold,
+                    color: selected ? Colors.white : scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 14),
-            _buildLegend(context),
-          ],
+          ),
         ),
       );
-    });
+    }
+
+    return Semantics(
+      label: drawMode ? 'وضع الرسم مفعل' : 'وضع التحريك مفعل',
+      child: Container(
+        decoration: ShapeDecoration(
+          color: scheme.surface.withOpacity(0.96),
+          shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
+          shadows: const [BoxShadow(color: Color(0x33000000), blurRadius: 18, offset: Offset(0, 6))],
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [seg(false, 'تحريك', Icons.pan_tool_alt_outlined), seg(true, 'رسم', Icons.draw_rounded)],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _sectionHeader(BuildContext context, String title) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(color: Colors.grey[200], borderRadius: BorderRadius.circular(20)),
-      child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.black87)),
+      child: Text(
+        title,
+        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.black87),
+      ),
     );
   }
 
@@ -229,46 +330,13 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
       margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.all(4),
       decoration: _glass(context, radius: 18),
-      child: Row(children: [
-        option(false, 'أسنان دائمية (32)', Icons.health_and_safety_outlined),
-        const SizedBox(width: 4),
-        option(true, 'أسنان لبنية (20)', Icons.child_care),
-      ]),
-    );
-  }
-
-  Widget _buildModeSwitch(BuildContext context, bool drawMode) {
-    final scheme = Theme.of(context).colorScheme;
-    Widget option(bool draw, String label, IconData icon) {
-      final selected = drawMode == draw;
-      return Expanded(
-        child: OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 50),
-            backgroundColor: selected ? scheme.primaryContainer : null,
-            foregroundColor: selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
-            side: BorderSide(color: selected ? scheme.primary : scheme.outlineVariant, width: selected ? 2 : 1),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          ),
-          onPressed: () => setState(() {
-            _drawMode = draw;
-            _pending.clear();
-            _current = null;
-          }),
-          icon: Icon(icon, size: 22),
-          label: Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-        ),
-      );
-    }
-
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 460),
-      margin: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(children: [
-        option(false, 'وضع الضغط', Icons.touch_app_outlined),
-        const SizedBox(width: 10),
-        option(true, 'وضع الرسم', Icons.draw_outlined),
-      ]),
+      child: Row(
+        children: [
+          option(false, 'أسنان دائمية (32)', Icons.health_and_safety_outlined),
+          const SizedBox(width: 4),
+          option(true, 'أسنان لبنية (20)', Icons.child_care),
+        ],
+      ),
     );
   }
 
@@ -288,8 +356,8 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
               Expanded(
                 child: Text(
                   drawMode
-                      ? 'ارسم بإصبعك فوق السن مباشرة:'
-                      : 'اضغط على أي سن لتغيير حالته، أو اختر «وضع الرسم» وارسم:',
+                      ? 'ارسم بإصبعك فوق السن مباشرة، أو دائرة حول عدة أسنان:'
+                      : 'اضغط على أي سن لتغيير حالته، أو اضغط زر «رسم» العائم وارسم:',
                   style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -304,23 +372,52 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: ToothGestureHint.all.map((h) {
-              final info = ToothStatusInfo.of(h.status);
-              return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: info.color.withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: info.color.withOpacity(0.45)),
+            children: [
+              ...ToothGestureHint.all.take(_helpExpanded ? ToothGestureHint.all.length : 4).map((h) {
+                final info = ToothStatusInfo.of(h.status);
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: info.color.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: info.color.withOpacity(0.45)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CustomPaint(painter: GestureGlyphPainter(h.glyph, info.color)),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(text: '${h.shape} = '),
+                              TextSpan(
+                                text: info.label,
+                                style: TextStyle(fontWeight: FontWeight.bold, color: info.color),
+                              ),
+                            ],
+                          ),
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+              TextButton.icon(
+                onPressed: () => setState(() => _helpExpanded = !_helpExpanded),
+                icon: Icon(_helpExpanded ? Icons.expand_less : Icons.expand_more),
+                label: Text(
+                  _helpExpanded ? 'أقل' : 'كل الحركات (${ToothGestureHint.all.length})',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  SizedBox(width: 20, height: 20, child: CustomPaint(painter: GestureGlyphPainter(h.glyph, info.color))),
-                  const SizedBox(width: 6),
-                  Text('${h.shape} = ', style: const TextStyle(fontSize: 13)),
-                  Text(info.label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: info.color)),
-                ]),
-              );
-            }).toList(),
+              ),
+            ],
           ),
         ],
       ),
@@ -335,11 +432,18 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
         spacing: 12,
         runSpacing: 6,
         children: ToothStatusInfo.all.map((s) {
-          return Row(mainAxisSize: MainAxisSize.min, children: [
-            Container(width: 12, height: 12, decoration: BoxDecoration(color: s.color, shape: BoxShape.circle)),
-            const SizedBox(width: 5),
-            Text(s.label, style: const TextStyle(fontSize: 12.5)),
-          ]);
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(color: s.color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 5),
+              Text(s.label, style: const TextStyle(fontSize: 12.5)),
+            ],
+          );
         }).toList(),
       ),
     );
@@ -358,7 +462,11 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
       ),
       border: Border.all(color: dark ? const Color(0x33FFFFFF) : const Color(0xCCFFFFFF), width: 1.2),
       boxShadow: [
-        BoxShadow(color: const Color(0xFF5B7A99).withOpacity(dark ? 0.25 : 0.14), blurRadius: 18, offset: const Offset(0, 6)),
+        BoxShadow(
+          color: const Color(0xFF5B7A99).withOpacity(dark ? 0.25 : 0.14),
+          blurRadius: 18,
+          offset: const Offset(0, 6),
+        ),
       ],
     );
   }
@@ -396,7 +504,11 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
-                colors: [Colors.blueGrey.withOpacity(0.0), Colors.blueGrey.withOpacity(0.45), Colors.blueGrey.withOpacity(0.0)],
+                colors: [
+                  Colors.blueGrey.withOpacity(0.0),
+                  Colors.blueGrey.withOpacity(0.45),
+                  Colors.blueGrey.withOpacity(0.0),
+                ],
               ),
             ),
           ),
@@ -457,8 +569,17 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
                       ? [const Color(0xFF1F2A33), const Color(0xFF26323C), const Color(0xFF1F2A33)]
                       : [const Color(0xFFEFF6FB), const Color(0xFFFFFFFF), const Color(0xFFEFF6FB)],
                 ),
-                border: Border.all(color: drawMode ? Theme.of(context).colorScheme.primary : const Color(0xFFDCE8F1), width: drawMode ? 2 : 1),
-                boxShadow: [BoxShadow(color: const Color(0xFF5B7A99).withOpacity(0.12), blurRadius: 20, offset: const Offset(0, 8))],
+                border: Border.all(
+                  color: drawMode ? Theme.of(context).colorScheme.primary : const Color(0xFFDCE8F1),
+                  width: drawMode ? 2 : 1,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF5B7A99).withOpacity(0.12),
+                    blurRadius: 20,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
               ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -485,11 +606,9 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
   }
 
   Widget _occlusalGap() => SizedBox(
-        height: 18,
-        child: Center(
-          child: Container(height: 1, color: Colors.blueGrey.withOpacity(0.18)),
-        ),
-      );
+    height: 18,
+    child: Center(child: Container(height: 1, color: Colors.blueGrey.withOpacity(0.18))),
+  );
 
   Widget _buildQuadrant(BuildContext context, List<int> toothIds, {required bool isUpper}) {
     return Row(
@@ -519,7 +638,9 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
     final size = toothBoxSize(position, isPrimary: isPrimary);
     final interactive = !widget.isStatic;
 
+    _toothKeys.putIfAbsent(id, () => GlobalKey());
     Widget tooth = SizedBox(
+      key: interactive ? _toothKeys[id] : null,
       width: size.width,
       height: size.height,
       child: CustomPaint(
@@ -529,7 +650,7 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
           isPrimary: isPrimary,
           mirror: mirror,
           status: status,
-          highlight: hasPlans || _flashTooth == id,
+          highlight: hasPlans || _flashTeeth.contains(id) || _loopTeeth.contains(id),
         ),
       ),
     );
@@ -549,9 +670,11 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
           ? null
           : FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(info.label,
-                  textDirection: TextDirection.rtl,
-                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: info.color)),
+              child: Text(
+                info.label,
+                textDirection: TextDirection.rtl,
+                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: info.color),
+              ),
             ),
     );
     final surface = _buildSurfaceSelector(context, id, size.width);
@@ -571,7 +694,14 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
     );
   }
 
-  Widget _buildToothNumber(BuildContext context, String toothId, bool hasRadiograph, bool isChanged, ToothStatusInfo info, bool hasPlans) {
+  Widget _buildToothNumber(
+    BuildContext context,
+    String toothId,
+    bool hasRadiograph,
+    bool isChanged,
+    ToothStatusInfo info,
+    bool hasPlans,
+  ) {
     final label = _toothLabel(toothId);
     final color = info.key == 'healthy' ? (isChanged ? const Color(0xFF2F6FDB) : Colors.blueGrey.shade600) : info.color;
     return GestureDetector(
@@ -594,7 +724,10 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
             children: [
               if (hasRadiograph) const Icon(Icons.image, size: 12, color: Color(0xFF2F6FDB)),
               if (hasPlans) const Icon(Icons.assignment_turned_in, size: 11, color: Color(0xFF1E40AF)),
-              Text(label, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: color)),
+              Text(
+                label,
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: color),
+              ),
             ],
           ),
         ),
@@ -641,20 +774,22 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
     final avatar = GestureDetector(
       onTap: hasDoctor
           ? () => showDialog(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: const Text('الطبيب المعالج'),
-                  content: Text('د. $doctorName'),
-                  actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً'))],
-                ),
-              )
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('الطبيب المعالج'),
+                content: Text('د. $doctorName'),
+                actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً'))],
+              ),
+            )
           : null,
       child: CircleAvatar(
         radius: 8,
         backgroundColor: hasDoctor ? Colors.blue.shade900 : Colors.transparent,
         child: hasDoctor
-            ? Text(doctorName[0].toUpperCase(),
-                style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold))
+            ? Text(
+                doctorName[0].toUpperCase(),
+                style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
+              )
             : null,
       ),
     );
@@ -673,46 +808,64 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
     _openToothSheet(id);
   }
 
-  Future<void> _applyStatus(String id, String status, {bool viaDrawing = false}) async {
+  Future<void> _applyStatus(String id, String status, {bool viaDrawing = false}) =>
+      _applyStatusMany([id], status, viaDrawing: viaDrawing);
+
+  /// Sets [status] on all [ids] (one tooth, or several circled together) with
+  /// one undo for the whole change.
+  Future<void> _applyStatusMany(List<String> ids, String status, {bool viaDrawing = false}) async {
     final change = widget.onStatusChange;
-    if (change == null) return;
-    final previous = widget.dentalChart[id] ?? 'healthy';
+    if (change == null || ids.isEmpty) return;
     final info = ToothStatusInfo.of(status);
     final messenger = ScaffoldMessenger.maybeOf(context);
-    if (previous == status) {
+    final previous = {for (final id in ids) id: widget.dentalChart[id] ?? 'healthy'};
+    final toChange = ids.where((id) => previous[id] != status).toList();
+    if (toChange.isEmpty) {
       messenger?.hideCurrentSnackBar();
-      messenger?.showSnackBar(SnackBar(content: Text('السن $id مسجّل مسبقاً: ${info.label}')));
+      messenger?.showSnackBar(SnackBar(content: Text('${_teethText(ids)} مسجّل مسبقاً: ${info.label}')));
       return;
     }
     HapticFeedback.mediumImpact();
-    await change(id, status);
+    for (final id in toChange) {
+      await change(id, status);
+    }
     if (!mounted) return;
-    setState(() => _flashTooth = id);
+    setState(() => _flashTeeth = toChange.toSet());
     _flashTimer?.cancel();
     _flashTimer = Timer(const Duration(milliseconds: 1400), () {
-      if (mounted) setState(() => _flashTooth = null);
+      if (mounted) setState(() => _flashTeeth = const {});
     });
     messenger?.hideCurrentSnackBar();
     messenger?.showSnackBar(
       SnackBar(
-        duration: const Duration(seconds: 5),
+        duration: const Duration(seconds: 6),
         backgroundColor: info.color,
-        content: Row(children: [
-          Icon(info.icon, color: Colors.white),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text('السن $id: ${info.label}${viaDrawing ? '  (بالرسم)' : ''}',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
-          ),
-        ]),
+        content: Row(
+          children: [
+            Icon(info.icon, color: Colors.white),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '${_teethText(ids)}: ${info.label}${viaDrawing ? '  (بالرسم)' : ''}',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+              ),
+            ),
+          ],
+        ),
         action: SnackBarAction(
           label: 'تراجع',
           textColor: Colors.white,
-          onPressed: () => change(id, previous),
+          onPressed: () async {
+            for (final id in toChange) {
+              await change(id, previous[id]!);
+            }
+          },
         ),
       ),
     );
   }
+
+  String _teethText(List<String> ids) => ids.length == 1 ? 'السن ${ids.first}' : 'الأسنان ${ids.join('، ')}';
 
   void _openToothSheet(String id) {
     final n = int.parse(id);
@@ -779,9 +932,14 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
     return best;
   }
 
+  bool get _pendingIsLoop => _pending.isNotEmpty && ToothGestureRecognizer.isClosedLoop(_pending.first);
+
   void _strokeStart(Offset p) {
     _commitTimer?.cancel();
-    if (_pending.isNotEmpty) {
+    // A new stroke on another tooth finishes the previous drawing, unless that
+    // drawing started with a circle (the X / line over a circle may start
+    // anywhere around it).
+    if (_pending.isNotEmpty && !_pendingIsLoop) {
       final pendingTooth = _toothAt(_center(_pending));
       if (pendingTooth != _toothAt(p)) _commit();
     }
@@ -799,17 +957,44 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
     setState(() {
       _pending.add(stroke);
       _current = null;
+      if (_pending.length == 1 && ToothGestureRecognizer.isClosedLoop(stroke)) {
+        _loopTeeth = _teethInLoop(stroke).toSet();
+      }
     });
     _commitTimer?.cancel();
     final isTap = _strokeLength(stroke) < ToothGestureRecognizer.minStrokeLength;
-    _commitTimer = Timer(Duration(milliseconds: isTap && _pending.length == 1 ? 10 : 650), _commit);
+    final wait = isTap && _pending.length == 1
+        ? 10
+        : (_pendingIsLoop && _pending.length == 1 ? 1500 : 650); // time to add an X over a circle
+    _commitTimer = Timer(Duration(milliseconds: wait), _commit);
+  }
+
+  /// Teeth whose body lies inside the circle [loop].
+  List<String> _teethInLoop(List<Offset> loop) {
+    final path = Path()..addPolygon(loop, true);
+    final bounds = path.getBounds();
+    final ids = <String>[];
+    for (final e in _toothKeys.entries) {
+      final r = _rectOf(e.value);
+      if (r == null || !r.overlaps(bounds)) continue;
+      final samples = [
+        for (final fy in [0.2, 0.35, 0.5, 0.65, 0.8]) Offset(r.center.dx, r.top + r.height * fy),
+      ];
+      if (samples.any(path.contains)) ids.add(e.key);
+    }
+    // keep chart order (left to right as drawn)
+    ids.sort((a, b) => _rectOf(_toothKeys[a]!)!.left.compareTo(_rectOf(_toothKeys[b]!)!.left));
+    return ids;
   }
 
   void _commit() {
     _commitTimer?.cancel();
     if (_pending.isEmpty) return;
     final strokes = List<List<Offset>>.from(_pending);
-    setState(() => _pending.clear());
+    setState(() {
+      _pending.clear();
+      _loopTeeth = const {};
+    });
 
     final allTaps = strokes.every((s) => _strokeLength(s) < ToothGestureRecognizer.minStrokeLength);
     if (allTaps) {
@@ -828,17 +1013,34 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
       return;
     }
 
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    void notUnderstood() {
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'لم أفهم الرسم. ارسم فوق السن مباشرة، أو اضغط على السن واختر الحالة.',
+            style: TextStyle(fontSize: 15),
+          ),
+        ),
+      );
+    }
+
+    // Circle first: it selects the teeth inside it.
+    if (ToothGestureRecognizer.isClosedLoop(strokes.first)) {
+      final teeth = _teethInLoop(strokes.first);
+      if (teeth.length >= 2) {
+        final rest = strokes.sublist(1);
+        final status = rest.isEmpty ? 'bridge' : ToothGestureRecognizer.recognize(rest);
+        if (status == null) return notUnderstood();
+        _applyStatusMany(teeth, status, viaDrawing: true);
+        return;
+      }
+    }
+
     final id = _toothAt(_center(strokes));
     final status = ToothGestureRecognizer.recognize(strokes);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (id == null || status == null) {
-      messenger?.hideCurrentSnackBar();
-      messenger?.showSnackBar(const SnackBar(
-        content: Text('لم أفهم الرسم. ارسم فوق السن مباشرة، أو اضغط على السن واختر الحالة.',
-            style: TextStyle(fontSize: 15)),
-      ));
-      return;
-    }
+    if (id == null || status == null) return notUnderstood();
     _applyStatus(id, status, viaDrawing: true);
   }
 
@@ -903,10 +1105,42 @@ class SurfacePainter extends CustomPainter {
     }
 
     final w = size.width, h = size.height;
-    draw(Path()..moveTo(0, 0)..lineTo(w, 0)..lineTo(c + inner, c - inner)..lineTo(c - inner, c - inner)..close(), 'B');
-    draw(Path()..moveTo(0, h)..lineTo(w, h)..lineTo(c + inner, c + inner)..lineTo(c - inner, c + inner)..close(), 'L');
-    draw(Path()..moveTo(0, 0)..lineTo(0, h)..lineTo(c - inner, c + inner)..lineTo(c - inner, c - inner)..close(), 'M');
-    draw(Path()..moveTo(w, 0)..lineTo(w, h)..lineTo(c + inner, c + inner)..lineTo(c + inner, c - inner)..close(), 'D');
+    draw(
+      Path()
+        ..moveTo(0, 0)
+        ..lineTo(w, 0)
+        ..lineTo(c + inner, c - inner)
+        ..lineTo(c - inner, c - inner)
+        ..close(),
+      'B',
+    );
+    draw(
+      Path()
+        ..moveTo(0, h)
+        ..lineTo(w, h)
+        ..lineTo(c + inner, c + inner)
+        ..lineTo(c - inner, c + inner)
+        ..close(),
+      'L',
+    );
+    draw(
+      Path()
+        ..moveTo(0, 0)
+        ..lineTo(0, h)
+        ..lineTo(c - inner, c + inner)
+        ..lineTo(c - inner, c - inner)
+        ..close(),
+      'M',
+    );
+    draw(
+      Path()
+        ..moveTo(w, 0)
+        ..lineTo(w, h)
+        ..lineTo(c + inner, c + inner)
+        ..lineTo(c + inner, c - inner)
+        ..close(),
+      'D',
+    );
     draw(Path()..addRect(Rect.fromLTRB(c - inner, c - inner, c + inner, c + inner)), 'O');
   }
 
@@ -1010,22 +1244,30 @@ class _ToothSheet extends StatelessWidget {
                     height: 54,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(shape: BoxShape.circle, color: scheme.primary),
-                    child: Text(toothId,
-                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: scheme.onPrimary)),
+                    child: Text(
+                      toothId,
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: scheme.onPrimary),
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(ToothStatusInfo.toothName(toothId),
-                            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                        Text(
+                          ToothStatusInfo.toothName(toothId),
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                        ),
                         const SizedBox(height: 4),
-                        Row(children: [
-                          Text('الحالة الآن: ', style: TextStyle(fontSize: 15, color: scheme.onSurfaceVariant)),
-                          Text(info.label,
-                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: info.color)),
-                        ]),
+                        Row(
+                          children: [
+                            Text('الحالة الآن: ', style: TextStyle(fontSize: 15, color: scheme.onSurfaceVariant)),
+                            Text(
+                              info.label,
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: info.color),
+                            ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
@@ -1049,57 +1291,66 @@ class _ToothSheet extends StatelessWidget {
               const SizedBox(height: 16),
               const Text('أو اختر الحالة:', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
               const SizedBox(height: 10),
-              LayoutBuilder(builder: (context, c) {
-                final columns = c.maxWidth > 460 ? 3 : 2;
-                final itemWidth = (c.maxWidth - (columns - 1) * 10) / columns;
-                return Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: ToothStatusInfo.all.map((s) {
-                    final selected = s.key == status;
-                    return SizedBox(
-                      width: itemWidth,
-                      height: 64,
-                      child: Material(
-                        color: selected ? s.color.withOpacity(0.16) : scheme.surfaceContainerHighest.withOpacity(0.5),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          side: BorderSide(color: selected ? s.color : s.color.withOpacity(0.35), width: selected ? 2.4 : 1.2),
-                        ),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(16),
-                          onTap: () => onStatus(s.key, false),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            child: Row(children: [
-                              SizedBox(
-                                width: 26,
-                                height: 52,
-                                child: CustomPaint(
-                                  painter: RealisticToothPainter(
-                                    position: position,
-                                    isUpper: true,
-                                    isPrimary: isPrimary,
-                                    mirror: false,
-                                    status: s.key,
-                                    showGum: false,
+              LayoutBuilder(
+                builder: (context, c) {
+                  final columns = c.maxWidth > 460 ? 3 : 2;
+                  final itemWidth = (c.maxWidth - (columns - 1) * 10) / columns;
+                  return Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: ToothStatusInfo.all.map((s) {
+                      final selected = s.key == status;
+                      return SizedBox(
+                        width: itemWidth,
+                        height: 64,
+                        child: Material(
+                          color: selected ? s.color.withOpacity(0.16) : scheme.surfaceContainerHighest.withOpacity(0.5),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            side: BorderSide(
+                              color: selected ? s.color : s.color.withOpacity(0.35),
+                              width: selected ? 2.4 : 1.2,
+                            ),
+                          ),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () => onStatus(s.key, false),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 26,
+                                    height: 52,
+                                    child: CustomPaint(
+                                      painter: RealisticToothPainter(
+                                        position: position,
+                                        isUpper: true,
+                                        isPrimary: isPrimary,
+                                        mirror: false,
+                                        status: s.key,
+                                        showGum: false,
+                                      ),
+                                    ),
                                   ),
-                                ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      s.label,
+                                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: s.color),
+                                    ),
+                                  ),
+                                  if (selected) Icon(Icons.check_circle, color: s.color),
+                                ],
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(s.label,
-                                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: s.color)),
-                              ),
-                              if (selected) Icon(Icons.check_circle, color: s.color),
-                            ]),
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                  }).toList(),
-                );
-              }),
+                      );
+                    }).toList(),
+                  );
+                },
+              ),
               const SizedBox(height: 16),
               Wrap(
                 spacing: 10,
@@ -1252,20 +1503,30 @@ class _ToothDrawPadState extends State<_ToothDrawPad> {
                     Positioned(
                       top: 10,
                       right: 12,
-                      child: Row(children: [
-                        Icon(Icons.draw_outlined, size: 18, color: scheme.primary),
-                        const SizedBox(width: 4),
-                        Text('ارسم هنا', style: TextStyle(color: scheme.primary, fontWeight: FontWeight.bold)),
-                      ]),
+                      child: Row(
+                        children: [
+                          Icon(Icons.draw_outlined, size: 18, color: scheme.primary),
+                          const SizedBox(width: 4),
+                          Text(
+                            'ارسم هنا',
+                            style: TextStyle(color: scheme.primary, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
                     ),
                     Positioned(
                       top: 10,
                       left: 12,
-                      child: Row(children: [
-                        Icon(widget.isUpper ? Icons.arrow_upward : Icons.arrow_downward,
-                            size: 14, color: Colors.blueGrey.shade400),
-                        Text('الجذر', style: TextStyle(color: Colors.blueGrey.shade400, fontSize: 12)),
-                      ]),
+                      child: Row(
+                        children: [
+                          Icon(
+                            widget.isUpper ? Icons.arrow_upward : Icons.arrow_downward,
+                            size: 14,
+                            color: Colors.blueGrey.shade400,
+                          ),
+                          Text('الجذر', style: TextStyle(color: Colors.blueGrey.shade400, fontSize: 12)),
+                        ],
+                      ),
                     ),
                     Positioned.fill(
                       child: IgnorePointer(

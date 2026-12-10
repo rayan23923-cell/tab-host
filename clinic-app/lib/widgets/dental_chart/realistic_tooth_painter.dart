@@ -368,12 +368,11 @@ class RealisticToothPainter extends CustomPainter {
     canvas.drawPath(
       crown,
       Paint()
-        ..shader = ui.Gradient.linear(
-          Offset(crownBounds.left, 0),
-          Offset(crownBounds.right, 0),
-          crownColors,
-          [0, 0.4, 1],
-        ),
+        ..shader = ui.Gradient.linear(Offset(crownBounds.left, 0), Offset(crownBounds.right, 0), crownColors, [
+          0,
+          0.4,
+          1,
+        ]),
     );
     // vertical shading: darker at the neck, lighter at the biting edge (translucent enamel)
     canvas.drawPath(
@@ -416,11 +415,10 @@ class RealisticToothPainter extends CustomPainter {
     canvas.drawOval(
       highlightRect,
       Paint()
-        ..shader = ui.Gradient.radial(
-          highlightRect.center,
-          highlightRect.height / 2,
-          [const Color(0xAAFFFFFF), const Color(0x00FFFFFF)],
-        ),
+        ..shader = ui.Gradient.radial(highlightRect.center, highlightRect.height / 2, [
+          const Color(0xAAFFFFFF),
+          const Color(0x00FFFFFF),
+        ]),
     );
     canvas.drawCircle(
       Offset(hx, crownBounds.top + crownBounds.height * (isUpper ? 0.38 : 0.62)),
@@ -440,22 +438,33 @@ class RealisticToothPainter extends CustomPainter {
     if (status == 'to_be_extracted') _paintBigX(canvas, size, const Color(0xFFE53935));
   }
 
-  void _paintStatus(Canvas canvas, Size size, _ToothGeometry g, Path crown, Rect cb, double cejY, Offset Function(Offset) tp) {
+  void _paintStatus(
+    Canvas canvas,
+    Size size,
+    _ToothGeometry g,
+    Path crown,
+    Rect cb,
+    double cejY,
+    Offset Function(Offset) tp,
+  ) {
     switch (status) {
       case 'decayed':
         canvas.save();
         canvas.clipPath(crown);
-        final c = Offset(cb.center.dx + (mirror ? -1 : 1) * cb.width * 0.08,
-            isUpper ? cb.top + cb.height * 0.68 : cb.bottom - cb.height * 0.68);
+        final c = Offset(
+          cb.center.dx + (mirror ? -1 : 1) * cb.width * 0.08,
+          isUpper ? cb.top + cb.height * 0.68 : cb.bottom - cb.height * 0.68,
+        );
         final r = cb.width * 0.24;
         canvas.drawOval(
           Rect.fromCenter(center: c, width: r * 2.1, height: r * 1.6),
           Paint()
-            ..shader = ui.Gradient.radial(c, r * 1.1, [
-              const Color(0xFF3B2414),
-              const Color(0xCC6B3F1F),
-              const Color(0x00A0622D),
-            ], [0, 0.55, 1]),
+            ..shader = ui.Gradient.radial(
+              c,
+              r * 1.1,
+              [const Color(0xFF3B2414), const Color(0xCC6B3F1F), const Color(0x00A0622D)],
+              [0, 0.55, 1],
+            ),
         );
         canvas.restore();
         break;
@@ -469,8 +478,12 @@ class RealisticToothPainter extends CustomPainter {
         canvas.drawRRect(
           rr,
           Paint()
-            ..shader = ui.Gradient.linear(rect.topLeft, rect.bottomRight,
-                [const Color(0xFF8FB4F5), const Color(0xFF2F6FDB), const Color(0xFF7AA3EE)], [0, 0.5, 1]),
+            ..shader = ui.Gradient.linear(
+              rect.topLeft,
+              rect.bottomRight,
+              [const Color(0xFF8FB4F5), const Color(0xFF2F6FDB), const Color(0xFF7AA3EE)],
+              [0, 0.5, 1],
+            ),
         );
         canvas.drawRRect(
           rr,
@@ -559,8 +572,12 @@ class RealisticToothPainter extends CustomPainter {
     canvas.drawPath(
       body,
       Paint()
-        ..shader = ui.Gradient.linear(Offset(b.left, 0), Offset(b.right, 0),
-            [const Color(0xFF7D8A93), const Color(0xFFE8EDF0), const Color(0xFF6B7780)], [0, 0.45, 1]),
+        ..shader = ui.Gradient.linear(
+          Offset(b.left, 0),
+          Offset(b.right, 0),
+          [const Color(0xFF7D8A93), const Color(0xFFE8EDF0), const Color(0xFF6B7780)],
+          [0, 0.45, 1],
+        ),
     );
     canvas.drawPath(
       body,
