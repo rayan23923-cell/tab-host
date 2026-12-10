@@ -3,8 +3,12 @@
 # (clinic-host-windows/panel). Starts it on the Windows runner and checks it before packaging an
 # installer and a portable zip.
 #
-# On the release branch the files go onto the app-v<version> release (the version of
-# clinic-app/pubspec.yaml); on any other branch they are only kept as the run's artifacts.
+# The server has releases of its own, apart from the app's: its version is the app version plus
+# this workflow's run number (1.0.39.57), so a change to the server alone is a new server version.
+# On the release branch every build is published as server-v<version>, and latest-server.json on
+# the fixed release server-latest points to it; the panel's update page and its automatic updates
+# read that feed (Updater in AzoClinicHost.cs). The files also go onto the app-v<app version>
+# release. On any other branch they are only kept as the run's artifacts.
 name: Clinic host Windows
 
 on:
@@ -41,6 +45,7 @@ jobs:
         run: |
           line=$(grep '^version:' clinic-app/pubspec.yaml | awk '{print $2}' | tr -d '\r')
           echo "name=${line%%+*}" >> "$GITHUB_OUTPUT"
+          echo "server=${line%%+*}.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
       - uses: subosito/flutter-action@v2
         with:
@@ -92,7 +97,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'jlink failed.' }
           Copy-Item clinic-host-windows\panel\AzoClinicHost.exe $out
           Copy-Item clinic-host-windows\README.md "$out\README.md"
-          Set-Content "$out\version.txt" '${{ steps.v.outputs.name }}' -NoNewline
+          Set-Content "$out\version.txt" '${{ steps.v.outputs.server }}' -NoNewline
           $size = (Get-ChildItem $out -Recurse | Measure-Object Length -Sum).Sum / 1MB
           Write-Host ("Package: {0:N0} MB" -f $size)
 
@@ -194,7 +199,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $name = '${{ steps.v.outputs.name }}'
+          $name = '${{ steps.v.outputs.server }}'
           New-Item -ItemType Directory -Force out | Out-Null
           Compress-Archive -Path pkg\AzoClinicHost -DestinationPath "out\azo-clinic-host-windows-$name.zip" -Force
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
@@ -207,9 +212,114 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: azo-clinic-host-windows-${{ steps.v.outputs.name }}
+          name: azo-clinic-host-windows-${{ steps.v.outputs.server }}
           path: out/*
           retention-days: 14
+
+      # The panel's self-update, end to end: an older install with its server running updates
+      # itself from a feed that points at this build's installer, and must come back on its own.
+      - name: Self-update test
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sv = '${{ steps.v.outputs.server }}'
+          $setup = (Resolve-Path "out\azo-clinic-host-windows-$sv-setup.exe").Path
+          $dir = "$env:RUNNER_TEMP\azo-installed"
+          $data = "$env:RUNNER_TEMP\azo-update-data"
+          $env:AZO_CLINIC_HOST_DATA = $data
+          Get-Process AzoClinicHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',"/DIR=`"$dir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Install failed ($($p.ExitCode))" }
+          Set-Content "$dir\version.txt" '1.0.0' -NoNewline
+
+          function Wait-Health([int]$tries) {
+            for ($i = 0; $i -lt $tries; $i++) {
+              if ((curl.exe -s -o NUL -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/health) -eq '200') { return $true }
+              Start-Sleep -Seconds 5
+            }
+            return $false
+          }
+          Start-Process -FilePath "$dir\AzoClinicHost.exe" -ArgumentList '--headless' -WorkingDirectory $dir
+          if (-not (Wait-Health 60)) { throw 'The older install did not start.' }
+
+          $feedFile = "$env:RUNNER_TEMP\latest-server.json"
+          @{
+            version = $sv; setup = (Split-Path $setup -Leaf); setupUrl = ([Uri]$setup).AbsoluteUri
+            sha256 = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower(); sizeBytes = (Get-Item $setup).Length
+            notesAr = 'اختبار التحديث'; mandatory = $false
+          } | ConvertTo-Json | Set-Content $feedFile -Encoding utf8
+          # Not Start-Process -Wait: that also waits for the installer and the panel it starts again.
+          $p = Start-Process "$dir\AzoClinicHost.exe" -ArgumentList '--update-now', ([Uri]$feedFile).AbsoluteUri -PassThru
+          if (-not $p.WaitForExit(300000)) { throw '--update-now did not finish.' }
+          if ($p.ExitCode -ne 0) { Get-Content "$data\logs\panel.log" -Encoding UTF8 -Tail 20; throw '--update-now failed.' }
+
+          $done = $false
+          for ($i = 0; $i -lt 60 -and -not $done; $i++) {
+            Start-Sleep -Seconds 5
+            $v = Get-Content "$dir\version.txt" -ErrorAction SilentlyContinue
+            $done = ($v -eq $sv) -and ((curl.exe -s -o NUL -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/health) -eq '200')
+          }
+          Write-Host '== panel.log'; Get-Content "$data\logs\panel.log" -Encoding UTF8 -Tail 30
+          Write-Host '== update-setup.log'; Get-Content "$data\logs\update-setup.log" -Tail 25 -ErrorAction SilentlyContinue
+          if (-not $done) { throw 'The server did not come back on the new version.' }
+          if (-not (Select-String -Path "$data\logs\panel.log" -Pattern 'تم تحديث السيرفر' -Encoding UTF8 -Quiet)) { throw 'The new panel did not report the update.' }
+          if (-not (Get-ChildItem "$([Environment]::GetFolderPath('MyDocuments'))\AzoClinicBackups\*-before-update.zip")) { throw 'No backup was made before the update.' }
+          $up = Start-Process "$dir\AzoClinicHost.exe" -ArgumentList '--update-now', ([Uri]$feedFile).AbsoluteUri -PassThru
+          if (-not $up.WaitForExit(120000)) { throw 'The second --update-now did not finish.' }
+          if ($up.ExitCode -ne 0) { throw 'The updated install should find itself up to date.' }
+          $st = Start-Process -FilePath "$dir\AzoClinicHost.exe" -ArgumentList '--stop' -PassThru
+          [void]$st.WaitForExit(120000)
+          Get-Process AzoClinicHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          Write-Host 'Self-update test passed'
+
+      # The server's own release, and the feed that installed panels read.
+      - name: Publish server release
+        if: github.ref_name == env.RELEASE_BRANCH
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SV='${{ steps.v.outputs.server }}'; APPV='${{ steps.v.outputs.name }}'
+          SETUP="azo-clinic-host-windows-$SV-setup.exe"
+          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/server-v$SV"
+          NOTES=clinic-host-windows/release-notes.json
+          [ -f "$NOTES" ] || NOTES="clinic-app/release-notes/$APPV.json"
+          python - "$SV" "$APPV" "$SETUP" "$BASE" "$NOTES" "$GITHUB_REPOSITORY" <<'PY'
+          import hashlib, json, os, sys, datetime
+          sv, appv, setup, base, notes_file, repo = sys.argv[1:7]
+          notes = json.load(open(notes_file, encoding='utf-8')) if os.path.exists(notes_file) else {}
+          def sha(p):
+              h = hashlib.sha256()
+              with open(p, 'rb') as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b''):
+                      h.update(chunk)
+              return h.hexdigest()
+          zip_name = f"azo-clinic-host-windows-{sv}.zip"
+          data = {
+              "version": sv, "appVersion": appv,
+              "setup": setup, "setupUrl": f"{base}/{setup}", "sha256": sha(f"out/{setup}"), "sizeBytes": os.path.getsize(f"out/{setup}"),
+              "zip": zip_name, "zipUrl": f"{base}/{zip_name}", "zipSha256": sha(f"out/{zip_name}"),
+              "mandatory": bool(notes.get("mandatory", False)),
+              "notesAr": notes.get("ar", ""), "notesEn": notes.get("en", ""),
+              "page": f"https://github.com/{repo}/releases/tag/server-v{sv}",
+              "releaseDate": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          json.dump(data, open("out/latest-server.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          open("out/server-notes.md", "w", encoding="utf-8").write(
+              f"سيرفر العيادة لويندوز {sv} (من نسخة التطبيق {appv})\n\n{data['notesAr']}\n\n"
+              f"- `{setup}` sha256 `{data['sha256']}`\n- `{zip_name}` sha256 `{data['zipSha256']}`\n")
+          PY
+          gh release create "server-v$SV" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Azo Clinic Host (Windows server) $SV" --notes-file out/server-notes.md \
+            "out/$SETUP" "out/azo-clinic-host-windows-$SV.zip" out/latest-server.json
+          if ! gh release view server-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create server-latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --prerelease \
+              --title "Azo Clinic Host: update feed" \
+              --notes "ملف التحديث الذي تقرؤه لوحة سيرفر العيادة لويندوز. The update feed of Azo Clinic Host for Windows; it points to the newest server-v release."
+          fi
+          gh release upload server-latest out/latest-server.json --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Published server-v$SV"
 
       # The APK workflow creates the release for this version; wait for it, then add these files.
       - name: Attach to release
@@ -221,7 +331,7 @@ jobs:
           TAG="app-v${{ steps.v.outputs.name }}"
           for i in $(seq 1 60); do
             if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null | grep -q false; then
-              gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
+              gh release upload "$TAG" out/*.exe out/*.zip --repo "$GITHUB_REPOSITORY" --clobber
               echo "Attached to $TAG"
               exit 0
             fi
