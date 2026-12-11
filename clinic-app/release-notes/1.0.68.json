@@ -1,0 +1,5 @@
+{
+  "ar": "• خطة العلاج والتكاليف في ملف المريض بتصميم جديد مثل شاشة المديونين: بطاقة ملخص فيها المتبقي والمدفوع والإجمالي، وبطاقة لكل خطة علاج أو خدمة مع شريط الدفع.\n• زر «تسديد» على كل خطة علاج، وزر «تسديد» في التكاليف يسجّل الدفعة على أقدم الخدمات غير المسددة أولاً.\n• المبالغ في خطة العلاج تظهر بعملة العيادة.",
+  "en": "• The patient's treatment plan and costs have a new design like the debtors screen: a summary card (still owed, paid, total) and one card per plan or service with a paid bar.\n• A Pay button on each treatment plan, and a Pay button in costs that fills the oldest unpaid services first.\n• Treatment plan amounts show in the clinic's currency.",
+  "mandatory": false
+}

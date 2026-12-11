@@ -10,6 +10,7 @@ import '../providers/l10n_provider.dart';
 import '../providers/patient_provider.dart';
 import '../providers/permission_provider.dart';
 import '../services/doctor_share_store.dart';
+import '../widgets/glass_ui.dart' show glassDecoration;
 
 /// Dental clinic accounts: the patients who still owe money (debtors) and each doctor's share
 /// of what came in, in the same glassy, big-button look as the dental chart.
@@ -537,22 +538,6 @@ class _DoctorRow {
 }
 
 // --------------------------------------------------------------- widgets ---
-
-BoxDecoration glassDecoration(BuildContext context, {double radius = 24}) {
-  final dark = Theme.of(context).brightness == Brightness.dark;
-  return BoxDecoration(
-    borderRadius: BorderRadius.circular(radius),
-    gradient: LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: dark ? const [Color(0x33FFFFFF), Color(0x14FFFFFF)] : const [Color(0xE6FFFFFF), Color(0xB3EEF5FA)],
-    ),
-    border: Border.all(color: dark ? const Color(0x33FFFFFF) : const Color(0xCCFFFFFF), width: 1.2),
-    boxShadow: [
-      BoxShadow(color: const Color(0xFF5B7A99).withOpacity(dark ? 0.25 : 0.14), blurRadius: 18, offset: const Offset(0, 6)),
-    ],
-  );
-}
 
 class _GlassCard extends StatelessWidget {
   final Widget child;
