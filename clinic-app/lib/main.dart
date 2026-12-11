@@ -36,6 +36,7 @@ import 'providers/l10n_provider.dart';
 import 'providers/medical_condition_provider.dart';
 import 'providers/oral_condition_provider.dart';
 import 'screens/costs_screen.dart';
+import 'screens/dental_accounts_screen.dart';
 import 'screens/queue_history_screen.dart';
 import 'screens/appointments_screen.dart';
 import 'screens/system_users_screen.dart';
@@ -532,6 +533,7 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
           return PatientDetailsScreen(patientId: args);
         },
         '/costs': (context) => const CostsScreen(),
+        '/dental_accounts': (context) => const DentalAccountsScreen(),
         '/appointments': (context) => const AppointmentsScreen(),
         '/system_users': (context) => const SystemUsersScreen(),
         '/medical_conditions': (context) => const MedicalConditionsScreen(),
