@@ -45,6 +45,7 @@ import com.clinicsystem.api.routes.queueRoutes
 import com.clinicsystem.api.routes.queueWindowRoutes
 import com.clinicsystem.api.routes.xrayRoutes
 import com.clinicsystem.api.routes.httpsSetupRoutes
+import com.clinicsystem.api.routes.serverAdminRoutes
 import com.clinicsystem.api.routes.resolveWebUiSource
 import com.clinicsystem.api.routes.webUiRoutes
 import com.clinicsystem.api.https.HttpsService
@@ -390,6 +391,8 @@ fun Application.module(
         smsRoutes(smsSender, clinicUsers, jwtService)
         printRoutes(printService, clinicUsers, jwtService)
         realtimeRoutes(clinicUsers, jwtService)
+        // Server settings page for the host program (Android app / Windows panel), behind the server password.
+        serverAdminRoutes()
         // One-time device setup for the offline HTTPS mode (404 when it is off).
         httpsSetupRoutes()
         // Last and lowest-priority: the browser version of the app at "/", when one is available.

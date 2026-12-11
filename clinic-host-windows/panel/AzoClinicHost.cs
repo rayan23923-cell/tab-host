@@ -197,6 +197,8 @@ namespace AzoClinicHost
         public Config Config;
         public event Action<string> Logged;
         public event Action StateChanged;
+        // Raised when the /server-admin web page changed settings (settings.request), so the window can reload them.
+        public event Action ConfigChanged;
         public string LastError = "";
 
         Process server;
@@ -402,6 +404,7 @@ namespace AzoClinicHost
                 }
             }
             EnsureWatchdog();
+            EnsureRequestWatcher();
         }
 
         bool WaitHealthy(int seconds)
@@ -490,6 +493,80 @@ namespace AzoClinicHost
                 Log(LastError);
                 return false;
             }
+        }
+
+        // ---- requests from the /server-admin web page (desktop-host's PanelHostControl) ----------
+
+        Thread requestWatcher;
+
+        void EnsureRequestWatcher()
+        {
+            if (requestWatcher != null && requestWatcher.IsAlive) return;
+            requestWatcher = new Thread(RequestLoop) { IsBackground = true, Name = "web-requests" };
+            requestWatcher.Start();
+        }
+
+        void RequestLoop()
+        {
+            while (true)
+            {
+                Thread.Sleep(1000);
+                try
+                {
+                    var settingsFile = Path.Combine(DataDir, "settings.request");
+                    if (File.Exists(settingsFile))
+                    {
+                        var lines = File.ReadAllLines(settingsFile, Encoding.UTF8);
+                        File.Delete(settingsFile);
+                        bool restart = ApplyWebSettings(lines);
+                        if (restart && wanted)
+                        {
+                            Thread.Sleep(1500); // let the page get its answer first
+                            Stop();
+                            Start();
+                        }
+                    }
+                    var restartFile = Path.Combine(DataDir, "restart.request");
+                    if (File.Exists(restartFile))
+                    {
+                        File.Delete(restartFile);
+                        if (wanted)
+                        {
+                            Log("إعادة تشغيل الخادم من صفحة الإعدادات في المتصفح");
+                            Thread.Sleep(1500);
+                            Stop();
+                            Start();
+                        }
+                    }
+                }
+                catch (Exception ex) { Log("تعذّر تنفيذ طلب صفحة الإعدادات: " + ex.Message); }
+            }
+        }
+
+        static readonly string[] RestartKeys = { "HTTP_PORT", "HTTPS_PORT", "LOCAL_HTTPS", "HOST_NAME", "JAVA_MEMORY_MB" };
+
+        // Saves KEY=VALUE lines sent by the web page; only keys this panel knows. Returns whether the server must restart.
+        bool ApplyWebSettings(string[] lines)
+        {
+            bool restart = false;
+            var changed = new List<string>();
+            foreach (var raw in lines)
+            {
+                int eq = raw.IndexOf('=');
+                if (eq <= 0) continue;
+                string key = raw.Substring(0, eq).Trim(), value = raw.Substring(eq + 1).Trim();
+                if (!Config.Defaults.Any(d => d[0] == key)) continue;
+                if (Config.Get(key) == value) continue;
+                Config.Set(key, value);
+                changed.Add(key);
+                if (RestartKeys.Contains(key)) restart = true;
+            }
+            if (changed.Count == 0) return false;
+            Config.Save();
+            Log("غُيّرت الإعدادات من صفحة المتصفح: " + string.Join("، ", changed.ToArray()));
+            var h = ConfigChanged;
+            if (h != null) try { h(); } catch { }
+            return restart;
         }
 
         void EnsureWatchdog()
@@ -1565,6 +1642,7 @@ namespace AzoClinicHost
                 if (!IsHandleCreated) return;
                 try { BeginInvoke(new Action(() => AppendLog(line))); } catch { }
             };
+            engine.ConfigChanged += () => { try { BeginInvoke(new Action(ReloadFields)); } catch { } };
             engine.StateChanged += () =>
             {
                 if (!IsHandleCreated) return;
@@ -1962,6 +2040,15 @@ namespace AzoClinicHost
             backup.Add(Ui.Row(dirBox, browse));
             backup.Add(Ui.Wrap("اختر مجلداً خارج مجلد البرنامج، ويفضّل على قرص آخر أو فلاشة.", 9f, Ui.Muted));
 
+            var web = page.Add(new Card()).Title("صفحة الإعدادات من المتصفح", "من أي جهاز في العيادة افتح العنوان التالي لتغيير هذه الإعدادات أو إعادة تشغيل الخادم. تحميها كلمة سر السيرفر، وتُعيَّن أول مرة من هذا الحاسوب.");
+            var webUrl = Ui.Wrap(engine.LanUrl + "server-admin", 10f, Ui.Ink);
+            webUrl.RightToLeft = RightToLeft.No;
+            web.Add(webUrl);
+            var openWeb = Ui.Button("فتح صفحة الإعدادات", Ui.Kind.Secondary);
+            openWeb.Click += (s, e) => OpenUrl(engine.LocalUrl + "server-admin");
+            web.Add(Ui.Row(openWeb));
+            web.Add(Ui.Wrap("التشغيل برسالة SMS متاح في سيرفر الأندرويد فقط، لأن الحاسوب لا يستقبل الرسائل.", 9f, Ui.Muted));
+
             var data = page.Add(new Card()).Title("مجلد البيانات", null);
             var dataLabel = Ui.Wrap(engine.DataDir, 9.5f, Ui.Muted);
             dataLabel.RightToLeft = RightToLeft.No;
@@ -2089,6 +2176,25 @@ namespace AzoClinicHost
             input.Margin = Ui.P(0, 2, 0, 2);
             card.Add(input);
             if (hint != null) card.Add(Ui.Wrap(hint, 9f, Ui.Muted));
+        }
+
+        // Shows values changed elsewhere (the /server-admin web page) in this window's fields.
+        void ReloadFields()
+        {
+            var cfg = engine.Config;
+            foreach (var kv in fields)
+            {
+                if (kv.Value is CheckBox) ((CheckBox)kv.Value).Checked = cfg.GetBool(kv.Key);
+                else if (kv.Value is NumericUpDown)
+                {
+                    var n = (NumericUpDown)kv.Value;
+                    n.Value = Math.Max(n.Minimum, Math.Min(n.Maximum, cfg.GetInt(kv.Key, (int)n.Value)));
+                }
+                else if (kv.Key == "BACKUP_DIR") kv.Value.Text = engine.BackupDir;
+                else kv.Value.Text = cfg.Get(kv.Key);
+            }
+            addressKey = "";
+            RefreshUi();
         }
 
         void SaveSettings()
