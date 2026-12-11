@@ -12,6 +12,7 @@ import '../../providers/pharmacy_provider.dart';
 import '../../services/pharmacy_scan_parser.dart';
 import 'drug_form_sheet.dart';
 import 'drug_picker.dart';
+import 'invoice_paste_screen.dart';
 import 'pharmacy_scanner.dart';
 import 'ph_strings.dart';
 
@@ -361,6 +362,14 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
                   },
                   icon: const Icon(Icons.add_circle_outline),
                   label: Text(ph(context, 'create_new_drug')),
+                ),
+                const SizedBox(height: 8),
+                // A whole supplier invoice at once: JSON read off its photo by a free AI chat.
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48), foregroundColor: Colors.indigo),
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const InvoicePasteScreen())),
+                  icon: const Icon(Icons.data_object),
+                  label: Text(ph(context, 'inv_short')),
                 ),
               ]),
             ),

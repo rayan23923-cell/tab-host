@@ -11,6 +11,7 @@ const pharmacyPagePermission = {
   'stock_count': 'pharmacy_stock_count',
   'price_tools': 'pharmacy_price_tools',
   'import_drugs': 'pharmacy_price_tools',
+  'invoice_json': 'pharmacy_tabs_inventory',
   'settings': 'pharmacy_settings',
 };
 

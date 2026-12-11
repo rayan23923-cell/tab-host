@@ -39,6 +39,7 @@ import com.clinicsystem.api.routes.notesRoutes
 import com.clinicsystem.api.routes.cosmeticRoutes
 import com.clinicsystem.api.routes.pharmacyRoutes
 import com.clinicsystem.api.routes.pharmacyStockRoutes
+import com.clinicsystem.api.routes.pharmacyInvoiceImportRoutes
 import com.clinicsystem.api.routes.pharmacyCustomerRoutes
 import com.clinicsystem.api.routes.pharmacyAccountRoutes
 import com.clinicsystem.api.routes.queueRoutes
@@ -372,6 +373,7 @@ fun Application.module(
             jwtService,
         )
         pharmacyStockRoutes(pharmacyDrugService, pharmacyStockService, clinicUsers, jwtService)
+        pharmacyInvoiceImportRoutes(pharmacyDrugService, pharmacySupplierService, pharmacyTransactionService, pharmacyStockService, clinicUsers, jwtService)
         pharmacyCustomerRoutes(pharmacyCustomerService, clinicUsers, jwtService)
         pharmacyAccountRoutes(pharmacySupplierAccountService, pharmacyShiftService, pharmacySettingsService, clinicUsers, jwtService)
         pharmacyDrugImageRoutes(pharmacyDrugImageService, clinicUsers, jwtService)
