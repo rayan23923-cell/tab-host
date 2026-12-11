@@ -59,7 +59,6 @@ import '../providers/clinic_provider.dart';
 import '../providers/printer_provider.dart';
 import '../models/ticket_template.dart';
 import '../widgets/ticket_renderer.dart';
-import '../utils/number_formatter.dart';
 import '../providers/cosmetic_provider.dart';
 import '../widgets/cosmetic/cosmetic_session_card.dart';
 import '../widgets/cosmetic/cosmetic_session_sheet.dart';
@@ -81,6 +80,8 @@ import '../utils/pdf_utils.dart';
 import '../utils/speech_error_messages.dart';
 import '../services/clinic_system_api_service.dart';
 import '../widgets/collage_editor_screen.dart';
+import '../widgets/glass_ui.dart';
+import '../widgets/treatment_plan_card.dart';
 
 /// Sentinel for the Folio tab's case-label filter chip that groups guided-capture photos with
 /// no case label at all, distinct from `null` (which means "All Photos", no filter).
@@ -3484,78 +3485,95 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     return Consumer<CostProvider>(
       builder: (context, costProvider, child) {
         final l10n = context.watch<L10nProvider>();
-        final patientCosts = costProvider.getCostsForPatient(patientId);
+        final canModify = context.read<PermissionProvider>().canModifyData;
+        final patientCosts = List<Cost>.from(costProvider.getCostsForPatient(patientId))..sort((a, b) => b.date.compareTo(a.date));
         final total = costProvider.getTotalAmountForPatient(patientId);
         final paid = costProvider.getPaidAmountForPatient(patientId);
         final remaining = costProvider.getRemainingAmountForPatient(patientId);
         final currency = costProvider.currency;
+        final unpaid = patientCosts.where((c) => c.remainingAmount > 0.5).length;
 
-        return Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              color: Colors.blue.shade50,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  Expanded(child: _buildSummaryItem(l10n.translate('total'), total, currency, Colors.black)),
-                  Expanded(child: _buildSummaryItem(l10n.translate('paid'), paid, currency, Colors.green)),
-                  Expanded(child: _buildSummaryItem(l10n.translate('remaining'), remaining, currency, Colors.red)),
-                ],
-              ),
-            ),
-            Expanded(
-              child: patientCosts.isEmpty
-                  ? Center(child: Text(l10n.translate('no_patients'))) // Or add 'no_costs'
-                  : ListView.builder(
-                      itemCount: patientCosts.length,
-                      itemBuilder: (context, index) {
-                        final cost = patientCosts[index];
-                        return Card(
-                          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          child: ListTile(
-                            title: Text(cost.serviceName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                            subtitle: Text(DateFormat('yyyy-MM-dd HH:mm').format(cost.date)),
-                            trailing: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text('${cost.totalAmount} $currency', style: const TextStyle(fontWeight: FontWeight.bold)),
-                                Text('${l10n.translate('paid')}: ${cost.paidAmount} $currency', style: const TextStyle(fontSize: 12, color: Colors.green)),
-                              ],
-                            ),
-                            onTap: () => _showCostDetailsModal(context, cost, currency),
-                            onLongPress: context.read<PermissionProvider>().canModifyData ? () => _showDeleteCostDialog(context, cost) : null,
-                          ),
-                        );
-                      },
+        return GlassBackground(
+          child: Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                  children: [
+                    _finSummaryCard(
+                      total: total,
+                      paid: paid,
+                      countLine: '${patientCosts.length} ${_finT('خدمة', 'services')}  •  $unpaid ${_finT('غير مسددة', 'unpaid')}',
+                      action: remaining > 0.5
+                          ? GlassBigButton(
+                              icon: Icons.payments_rounded,
+                              label: _finT('تسديد', 'Pay'),
+                              color: kGlassTeal,
+                              onTap: canModify ? () => _payPatientCosts(patientId) : null,
+                            )
+                          : null,
                     ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: ElevatedButton.icon(
-                onPressed: context.read<PermissionProvider>().canModifyData ? () => _showAddCostDialog(context, patientId) : null,
-                icon: const Icon(Icons.add),
-                label: Text(l10n.translate('add_service')),
-                style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                    const SizedBox(height: 12),
+                    if (patientCosts.isEmpty)
+                      GlassEmpty(
+                        icon: Icons.receipt_long_rounded,
+                        text: _finT('لا توجد تكاليف لهذا المريض بعد.', 'No costs for this patient yet.'),
+                      ),
+                    for (final cost in patientCosts) ...[
+                      CostEntryCard(
+                        key: ValueKey(cost.id),
+                        cost: cost,
+                        money: _finMoney,
+                        t: _finT,
+                        doctorName: _finDoctorName(cost.doctorId),
+                        onTap: () => _showCostDetailsModal(context, cost, currency),
+                        onLongPress: canModify ? () => _showDeleteCostDialog(context, cost) : null,
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                  ],
+                ),
               ),
-            ),
-          ],
+              _finBottomButton(
+                icon: Icons.add_circle_rounded,
+                label: l10n.translate('add_service'),
+                onTap: canModify ? () => _showAddCostDialog(context, patientId) : null,
+              ),
+            ],
+          ),
         );
       },
     );
   }
 
-  Widget _buildSummaryItem(String label, double value, String currency, Color color) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(label, style: const TextStyle(fontSize: 11, color: Colors.grey), overflow: TextOverflow.ellipsis),
-        Text('${formatCurrency(value)} $currency', 
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: color),
-          overflow: TextOverflow.ellipsis),
-      ],
+  /// Takes a payment from the patient and spreads it over the oldest unpaid services first,
+  /// the same way the debtors screen does.
+  Future<void> _payPatientCosts(String patientId) async {
+    final provider = context.read<CostProvider>();
+    final costs = List<Cost>.from(provider.getCostsForPatient(patientId))..sort((a, b) => a.date.compareTo(b.date));
+    final owed = costs.fold(0.0, (s, c) => s + (c.remainingAmount > 0 ? c.remainingAmount : 0));
+    if (owed <= 0.5) return;
+    final name = context.read<PatientProvider>().getPatientById(patientId)?.name ?? '';
+    final amount = await showGlassPaymentSheet(
+      context,
+      title: _finT('تسديد دين', 'Receive payment'),
+      name: name,
+      owed: owed,
+      currency: provider.currency,
+      arabic: context.read<L10nProvider>().isArabic,
     );
+    if (amount == null || amount <= 0 || !mounted) return;
+    var left = amount;
+    for (final c in costs) {
+      if (left <= 0) break;
+      final rem = c.remainingAmount;
+      if (rem <= 0) continue;
+      final take = rem < left ? rem : left;
+      await provider.updateCost(c.copyWith(paidAmount: c.paidAmount + take));
+      left -= take;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${_finT('تم تسجيل', 'Recorded')} ${_finMoney(amount)}${name.isEmpty ? '' : ' - $name'}')));
   }
 
   Widget _buildXRayLabTab(BuildContext context, String patientId) {
@@ -4570,159 +4588,125 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
      );
   }
 
+  // ------------------------------------------- treatment plan and costs (glass) ---
+  // Same look as the dental clinic debtors screen: a summary card, one glass card per
+  // item with a paid bar, and big buttons.
+
+  String _finT(String ar, String en) => context.read<L10nProvider>().isArabic ? ar : en;
+
+  String _finMoney(double v) {
+    final cur = context.read<CostProvider>().currency;
+    return '${NumberFormat('#,##0', 'en').format(v.round())} $cur';
+  }
+
+  String? _finDoctorName(String? id) {
+    final key = (id ?? '').trim();
+    if (key.isEmpty) return null;
+    for (final u in context.read<PermissionProvider>().users) {
+      if (u.id == key) return u.username;
+    }
+    return key;
+  }
+
+  Widget _finSummaryCard({required double total, required double paid, required String countLine, Widget? action}) {
+    return GlassMoneySummary(total: total, paid: paid, money: _finMoney, t: _finT, countLine: countLine, action: action);
+  }
+
+  Widget _finBottomButton({required IconData icon, required String label, required VoidCallback? onTap, String? tooltip}) {
+    final button = GlassBigButton(icon: icon, label: label, color: kGlassTeal, onTap: onTap);
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+        child: SizedBox(width: double.infinity, child: tooltip == null ? button : Tooltip(message: tooltip, child: button)),
+      ),
+    );
+  }
+
   Widget _buildTreatmentPlanTab(BuildContext context, Patient patient) {
-    return Column(
-      children: [
-        Expanded(
-          child: patient.treatmentPlans.isEmpty
-              ? Center(child: Text(context.read<L10nProvider>().translate('history_empty')))
-              : ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: patient.treatmentPlans.length,
-                  itemBuilder: (context, index) {
-                    final plan = patient.treatmentPlans[index];
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      elevation: 2,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: Colors.blue.withOpacity(0.1),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Text(
-                                    plan.type,
-                                    style: const TextStyle(color: Colors.blue, fontWeight: FontWeight.bold),
-                                  ),
-                                ),
-                                Text(
-                                  DateFormat('yyyy-MM-dd HH:mm').format(plan.date),
-                                  style: TextStyle(color: Colors.grey[500], fontSize: 12),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            if (plan.toothIds.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 8.0),
-                                child: Text(context.read<L10nProvider>().translate('teeth_label', arguments: {'teeth': plan.toothIds.map((id) => '#${_getToothLabel(id)}').join(", ")}), style: const TextStyle(fontWeight: FontWeight.bold)),
-                              ),
-                            Text(context.read<L10nProvider>().translate('doctor_label', arguments: {'name': plan.doctorName}), style: const TextStyle(fontWeight: FontWeight.w500)),
-                            const SizedBox(height: 12),
-                            Text(context.read<L10nProvider>().translate('services_label'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                            const SizedBox(height: 4),
-                            ...plan.services.map((s) => Padding(
-                              padding: const EdgeInsets.only(bottom: 2),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text('• ${s.name}${s.toothId != null ? " (#${_getToothLabel(s.toothId!)})" : ""}', style: const TextStyle(fontSize: 13)),
-                                  Text('\$${s.cost.toStringAsFixed(2)}', style: const TextStyle(fontSize: 13)),
-                                ],
-                              ),
-                            )),
-                            const Divider(height: 24),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(context.read<L10nProvider>().translate('total_cost_label'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                                Text(
-                                  '\$${NumberFormat("#,###.##").format(plan.totalCost)}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.green),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Paid Amount', style: TextStyle(fontSize: 13, color: Colors.grey)),
-                              Text('\$${plan.totalPaid.toStringAsFixed(2)}', style: const TextStyle(fontSize: 13, color: Colors.blue)),
-                            ],
-                          ),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text('Remaining', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                              Text(
-                                '\$${(plan.totalCost - plan.totalPaid).toStringAsFixed(2)}',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.bold,
-                                  color: (plan.totalCost - plan.totalPaid) > 0 ? Colors.red : Colors.green,
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (plan.payments.isNotEmpty) ...[
-                            const Divider(),
-                            Text(context.read<L10nProvider>().translate('payment_history_label'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                            Column(
-                              children: plan.payments.map((p) => Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(DateFormat('yyyy-MM-dd').format(p.date), style: const TextStyle(fontSize: 10)),
-                                  Text('\$${p.amount.toStringAsFixed(2)}', style: const TextStyle(fontSize: 10)),
-                                ],
-                              )).toList(),
-                            ),
-                          ],
-                            if (plan.notes.isNotEmpty) ...[
-                              const SizedBox(height: 12),
-                              Text('${context.read<L10nProvider>().translate('notes')}: ${plan.notes}', style: TextStyle(color: Colors.grey[600], fontStyle: FontStyle.italic)),
-                            ],
-                            const SizedBox(height: 8),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                IconButton(
-                                  icon: const Icon(Icons.edit_outlined, color: Colors.blue),
-                                  onPressed: context.read<PermissionProvider>().canModifyData ? () => _showTreatmentPlanDialog(context, existingPlan: plan) : null,
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.print_outlined, color: Colors.green),
-                                  onPressed: () => _printTreatmentPlanThermal(plan, patient),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete_outline, color: Colors.red),
-                                  onPressed: context.read<PermissionProvider>().canModifyData ? () => _confirmDeleteTreatmentPlan(context, plan.id) : null,
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
+    context.watch<CostProvider>();
+    context.watch<L10nProvider>();
+    final canModify = context.read<PermissionProvider>().canModifyData;
+    final plans = List<TreatmentPlan>.from(patient.treatmentPlans)..sort((a, b) => b.date.compareTo(a.date));
+    final total = plans.fold(0.0, (s, p) => s + p.totalCost);
+    final paid = plans.fold(0.0, (s, p) => s + p.totalPaid);
+    final open = plans.where((p) => p.totalCost - p.totalPaid > 0.5).length;
+
+    return GlassBackground(
+      child: Column(
+        children: [
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+              children: [
+                _finSummaryCard(
+                  total: total,
+                  paid: paid,
+                  countLine: '${plans.length} ${_finT('خطة علاج', 'plans')}  •  $open ${_finT('غير مسددة', 'unpaid')}',
                 ),
-        ),
-        Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Tooltip(
-            message: context.read<L10nProvider>().translate('add_treatment_plan_desc'),
-            child: ElevatedButton.icon(
-              onPressed: context.read<PermissionProvider>().canModifyData ? () => _showTreatmentPlanDialog(context) : null,
-              icon: const Icon(Icons.add, color: Colors.white),
-              label: Text(context.read<L10nProvider>().translate('add_treatment_plan'), style: const TextStyle(color: Colors.white)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.blueAccent,
-                minimumSize: const Size.fromHeight(50),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
+                const SizedBox(height: 12),
+                if (plans.isEmpty)
+                  GlassEmpty(
+                    icon: Icons.assignment_rounded,
+                    text: _finT('لا توجد خطة علاج بعد.\nأضف أول علاج من الزر في الأسفل.', 'No treatment plan yet.\nAdd the first treatment with the button below.'),
+                  ),
+                for (final plan in plans) ...[
+                  TreatmentPlanCard(
+                    key: ValueKey(plan.id),
+                    plan: plan,
+                    money: _finMoney,
+                    t: _finT,
+                    toothLabel: _getToothLabel,
+                    onPay: canModify ? () => _payTreatmentPlan(plan) : null,
+                    onEdit: canModify ? () => _showTreatmentPlanDialog(context, existingPlan: plan) : null,
+                    onPrint: () => _printTreatmentPlanThermal(plan, patient),
+                    onDelete: canModify ? () => _confirmDeleteTreatmentPlan(context, plan.id) : null,
+                  ),
+                  const SizedBox(height: 10),
+                ],
+              ],
             ),
           ),
-        ),
-      ],
+          _finBottomButton(
+            icon: Icons.add_circle_rounded,
+            label: context.read<L10nProvider>().translate('add_treatment_plan'),
+            tooltip: context.read<L10nProvider>().translate('add_treatment_plan_desc'),
+            onTap: canModify ? () => _showTreatmentPlanDialog(context) : null,
+          ),
+        ],
+      ),
     );
+  }
+
+  /// Records a payment on one treatment plan (adds it to the plan's payments).
+  Future<void> _payTreatmentPlan(TreatmentPlan plan) async {
+    final owed = plan.totalCost - plan.totalPaid;
+    if (owed <= 0.5) return;
+    final amount = await showGlassPaymentSheet(
+      context,
+      title: _finT('تسديد خطة العلاج', 'Pay treatment plan'),
+      name: plan.type,
+      owed: owed,
+      currency: context.read<CostProvider>().currency,
+      arabic: context.read<L10nProvider>().isArabic,
+    );
+    if (amount == null || amount <= 0 || !mounted) return;
+    final updated = TreatmentPlan(
+      id: plan.id,
+      patientId: plan.patientId,
+      type: plan.type,
+      toothIds: plan.toothIds,
+      doctorName: plan.doctorName,
+      doctorId: plan.doctorId,
+      services: plan.services,
+      totalCost: plan.totalCost,
+      notes: plan.notes,
+      payments: [...plan.payments, Payment(amount: amount, date: DateTime.now())],
+      date: plan.date,
+    );
+    await context.read<PatientProvider>().updateTreatmentPlan(widget.patientId, updated);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${_finT('تم تسجيل', 'Recorded')} ${_finMoney(amount)} - ${plan.type}')));
   }
 
   Future<void> _printTreatmentPlanThermal(TreatmentPlan plan, Patient patient) async {
