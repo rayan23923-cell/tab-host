@@ -76,6 +76,7 @@ class ToothGestureHint {
     ToothGestureHint('circle', 'دائرة حول عدة أسنان', 'bridge'),
     ToothGestureHint('circle_x', 'دائرة ثم X فوقها', 'missing'),
     ToothGestureHint('circle_slash', 'دائرة ثم خط مائل', 'to_be_extracted'),
+    ToothGestureHint('circle_check', 'دائرة ثم علامة صح', 'healthy'),
     ToothGestureHint('horizontal', 'خط عرضي على التاج', 'filled'),
     ToothGestureHint('circle', 'دائرة حول سن واحد', 'crowned'),
     ToothGestureHint('zigzag', 'خربشة', 'decayed'),
@@ -117,6 +118,16 @@ class GestureGlyphPainter extends CustomPainter {
         canvas.drawCircle(Offset(w / 2, h / 2), w * .42, p..strokeWidth = 1.8);
         canvas.drawLine(Offset(w * .3, h * .3), Offset(w * .7, h * .7), p..strokeWidth = 2.4);
         canvas.drawLine(Offset(w * .7, h * .3), Offset(w * .3, h * .7), p);
+        break;
+      case 'circle_check':
+        canvas.drawCircle(Offset(w / 2, h / 2), w * .42, p..strokeWidth = 1.8);
+        canvas.drawPath(
+          Path()
+            ..moveTo(w * .30, h * .52)
+            ..lineTo(w * .45, h * .68)
+            ..lineTo(w * .72, h * .34),
+          p..strokeWidth = 2.4,
+        );
         break;
       case 'circle_slash':
         canvas.drawCircle(Offset(w / 2, h / 2), w * .42, p..strokeWidth = 1.8);

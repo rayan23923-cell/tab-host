@@ -10,6 +10,7 @@ import 'dart:ui';
 /// * a closed loop (circle around the tooth) -> `crowned` (تاج)
 /// * a zig-zag / scribble -> `decayed` (تسوس)
 /// * one single diagonal stroke -> `to_be_extracted` (يحتاج قلع)
+/// * a check mark (✓), alone or inside a circle -> `healthy` (سليم)
 ///
 /// Works on raw pixel points so angles are not distorted by the tooth's tall
 /// aspect ratio. Pure Dart so it can be unit tested.
@@ -63,6 +64,7 @@ class ToothGestureRecognizer {
       stroke.length >= 2 && _length(stroke) >= minStrokeLength && _features(stroke).isClosedLoop;
 
   static String? _single(List<Offset> s) {
+    if (isCheckMark(s)) return 'healthy';
     final f = _features(s);
     if (f.isScribble) return 'decayed';
     if (f.isClosedLoop) return 'crowned';
@@ -72,6 +74,30 @@ class ToothGestureRecognizer {
       return 'to_be_extracted';
     }
     return null;
+  }
+
+  /// A check mark: goes down to a low point, then up again with a longer arm
+  /// (drawn left-to-right or right-to-left).
+  static bool isCheckMark(List<Offset> raw) {
+    if (raw.length < 3 || _length(raw) < minStrokeLength * 2) return false;
+    final pts = _resample(raw, 24);
+    var k = 0;
+    for (var i = 1; i < pts.length; i++) {
+      if (pts[i].dy > pts[k].dy) k = i;
+    }
+    if (k < 2 || k > pts.length - 3) return false;
+    final a = pts.first, v = pts[k], b = pts.last;
+    final arm1 = v - a;
+    final arm2 = b - v;
+    if (arm1.dy <= 0 || arm2.dy >= 0) return false; // down, then up
+    if (arm1.dx.sign == 0 || arm1.dx.sign != arm2.dx.sign) return false; // keeps moving the same way sideways
+    if (arm2.distance < arm1.distance * 0.9) return false; // second arm is the long one
+    if (arm2.dy.abs() < arm1.dy.abs() * 0.8) return false;
+    // both arms roughly straight
+    double armLen(int from, int to) => _length(pts.sublist(from, to + 1));
+    if (armLen(0, k) > arm1.distance * 1.35 || armLen(k, pts.length - 1) > arm2.distance * 1.35) return false;
+    final xRev = _reversals(pts.map((p) => p.dx).toList(), 4);
+    return xRev == 0;
   }
 
   static _StrokeFeatures _features(List<Offset> raw) {
