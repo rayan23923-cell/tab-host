@@ -63,20 +63,7 @@ fun Route.pharmacyStockRoutes(
         return caller to clinicId
     }
 
-    suspend fun StockOperationResult.toResponse(): PharmacyStockOperationResponse {
-        val drugIds = (allocations.map { it.drugId } + shortfalls.keys).toMutableSet()
-        // A receipt has no allocations: read the drug ids off its line items.
-        Regex("\"drugId\":\"([^\"]+)\"").findAll(transaction.itemsJson).forEach { drugIds += it.groupValues[1] }
-        return PharmacyStockOperationResponse(
-            transaction = transaction.toResponse(),
-            allocations = allocations.map {
-                PharmacyAllocationResponse(it.drugId, it.drugName, it.batchId, it.batchNumber, it.expiryDate, it.quantity, it.unitPrice, it.unitCost)
-            },
-            shortfalls = shortfalls,
-            duplicate = duplicate,
-            drugs = drugIds.mapNotNull { id -> runCatching { drugs.getDrug(id) }.getOrNull()?.toResponse() },
-        )
-    }
+    suspend fun StockOperationResult.toResponse(): PharmacyStockOperationResponse = toOperationResponse(drugs)
 
     route("/api/v1/clinics/{clinicId}/pharmacy-batches") {
         get {
@@ -262,3 +249,19 @@ private fun PharmacyStockMovement.toResponse() = PharmacyStockMovementResponse(
     id = id, drugId = drugId, batchId = batchId, type = type, quantityDelta = quantityDelta, unitCost = unitCost,
     unitPrice = unitPrice, reason = reason, referenceId = referenceId, userId = userId, userName = userName, createdAt = createdAt,
 )
+
+/** The drugs a stock operation touched are sent back with their new totals. */
+internal suspend fun StockOperationResult.toOperationResponse(drugs: PharmacyDrugService): PharmacyStockOperationResponse {
+    val drugIds = (allocations.map { it.drugId } + shortfalls.keys).toMutableSet()
+    // A receipt has no allocations: read the drug ids off its line items.
+    Regex("\"drugId\":\"([^\"]+)\"").findAll(transaction.itemsJson).forEach { drugIds += it.groupValues[1] }
+    return PharmacyStockOperationResponse(
+        transaction = transaction.toResponse(),
+        allocations = allocations.map {
+            PharmacyAllocationResponse(it.drugId, it.drugName, it.batchId, it.batchNumber, it.expiryDate, it.quantity, it.unitPrice, it.unitCost)
+        },
+        shortfalls = shortfalls,
+        duplicate = duplicate,
+        drugs = drugIds.mapNotNull { id -> runCatching { drugs.getDrug(id) }.getOrNull()?.toResponse() },
+    )
+}

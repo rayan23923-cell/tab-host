@@ -8,6 +8,7 @@ import '../printer_screen.dart';
 import 'customers_screen.dart';
 import 'label_studio_screen.dart';
 import 'import_drugs_screen.dart';
+import 'invoice_paste_screen.dart';
 import 'pharmacy_lists_screen.dart';
 import 'ph_strings.dart';
 import 'price_tools_screen.dart';
@@ -35,6 +36,7 @@ class PharmacySettingsScreen extends StatelessWidget {
       ('pharmacy_tabs_inventory', Icons.fact_check, 'stock_count', (_) => const StockCountScreen()),
       ('pharmacy_tabs_inventory', Icons.price_change, 'price_tools', (_) => const PriceToolsScreen()),
       ('pharmacy_tabs_inventory', Icons.upload_file, 'import_drugs', (_) => const ImportDrugsScreen()),
+      ('pharmacy_tabs_inventory', Icons.data_object, 'inv_title', (_) => const InvoicePasteScreen()),
     ];
 
     return Scaffold(

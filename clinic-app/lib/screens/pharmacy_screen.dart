@@ -14,6 +14,7 @@ import '../widgets/health_beauty_loading.dart';
 import 'pharmacy/accounts_screens.dart';
 import 'pharmacy/customers_screen.dart';
 import 'pharmacy/import_drugs_screen.dart';
+import 'pharmacy/invoice_paste_screen.dart';
 import 'pharmacy/insights_screen.dart';
 import 'pharmacy/price_tools_screen.dart';
 import 'pharmacy/stock_count_screen.dart';
@@ -85,6 +86,7 @@ class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStat
       'stock_count' => const StockCountScreen(),
       'price_tools' => const PriceToolsScreen(),
       'import_drugs' => const ImportDrugsScreen(),
+      'invoice_json' => const InvoicePasteScreen(),
       _ => const PharmacySettingsScreen(),
     };
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
@@ -220,6 +222,7 @@ class _PharmacyScreenState extends State<PharmacyScreen> with TickerProviderStat
                   PopupMenuItem(value: 'insights', child: ListTile(leading: const Icon(Icons.insights), title: Text(ph(ctx, 'insights')))),
                   PopupMenuItem(value: 'stock_count', child: ListTile(leading: const Icon(Icons.fact_check), title: Text(ph(ctx, 'stock_count')))),
                   PopupMenuItem(value: 'price_tools', child: ListTile(leading: const Icon(Icons.price_change), title: Text(ph(ctx, 'price_tools')))),
+                  PopupMenuItem(value: 'invoice_json', child: ListTile(leading: const Icon(Icons.data_object), title: Text(ph(ctx, 'inv_title')))),
                   PopupMenuItem(value: 'import_drugs', child: ListTile(leading: const Icon(Icons.upload_file), title: Text(ph(ctx, 'import_drugs')))),
                   PopupMenuItem(value: 'settings', child: ListTile(leading: const Icon(Icons.settings), title: Text(ph(ctx, 'settings')))),
                   ])

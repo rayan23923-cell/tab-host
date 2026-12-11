@@ -1437,6 +1437,8 @@ class PharmacyProvider with ChangeNotifier {
     String? invoiceNumber,
     /// 'credit' when bought on credit from [supplierId] ("آجل"); 'cash' when paid on delivery.
     String paymentMethod = 'cash',
+    /// The invoice's date; now when left out.
+    DateTime? date,
   }) async {
     await _ensureOutboxLoaded();
     final clinicId = _clinicIdOrDefault;
@@ -1447,7 +1449,7 @@ class PharmacyProvider with ChangeNotifier {
       'supplierId': supplierId,
       'invoiceNumber': invoiceNumber,
       'paymentMethod': supplierId == null ? 'cash' : paymentMethod,
-      'date': DateTime.now().toUtc().toIso8601String(),
+      'date': (date ?? DateTime.now()).toUtc().toIso8601String(),
       'items': lines.map((l) {
         final drug = _drugs.where((d) => d.id == l.drugId).firstOrNull;
         final upp = drug?.unitsPerPack ?? 1;
