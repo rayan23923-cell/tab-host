@@ -16,7 +16,13 @@ sealed class HotspotState {
     object Starting : HotspotState()
     /** [note] is set when the saved custom name/password couldn't be applied and Android's own
      * generated ones are in use instead (most phones don't let normal apps pick them). */
-    data class On(val ssid: String, val password: String, val note: String? = null) : HotspotState()
+    data class On(
+        val ssid: String,
+        val password: String,
+        val note: String? = null,
+        /** True when this phone refused the fixed name/password, so the UI offers the phone's own hotspot settings. */
+        val customDenied: Boolean = false,
+    ) : HotspotState()
     data class Failed(val reason: String) : HotspotState()
 }
 
@@ -88,7 +94,7 @@ object HotspotManager {
             val customCallback = makeCallback(note = null, onFailedOverride = { reason ->
                 // The platform accepted the call but refused the custom config: retry with
                 // Android's own name/password rather than leaving the hotspot off.
-                startPlain(wifiManager, fallbackNote(reason))
+                startPlain(wifiManager, fallbackNote(reason), customDenied = true)
             })
             val error = try {
                 startWithCustomCredentials(context, wifiManager, customCallback, trimmedSsid, trimmedPassword)
@@ -96,22 +102,24 @@ object HotspotManager {
             } catch (e: Throwable) {
                 unwrap(e)
             }
-            if (error != null) startPlain(wifiManager, fallbackNote(describe(error)))
+            if (error != null) startPlain(wifiManager, fallbackNote(describe(error)), customDenied = true)
         } else {
             startPlain(
                 wifiManager,
-                if (wantsCustom) "Android ${Build.VERSION.RELEASE} doesn't support a custom hotspot name; Android chose these." else null,
+                if (wantsCustom) "أندرويد ${Build.VERSION.RELEASE} لا يسمح للتطبيقات باختيار اسم الشبكة، فاختاره أندرويد بنفسه." else null,
+                customDenied = wantsCustom,
             )
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun fallbackNote(reason: String): String =
-        "This phone doesn't let apps set the hotspot name/password ($reason), so Android chose " +
-            "the name and password above. Devices should join using these."
+        "هذا الهاتف لا يسمح للتطبيقات باختيار اسم الشبكة وكلمة السر، لذلك اختارهما أندرويد بنفسه " +
+            "وقد يتغيّران في كل مرة. تتصل الأجهزة بالاسم وكلمة السر الظاهرين أعلاه."
 
-    private fun startPlain(wifiManager: WifiManager, note: String?) {
+    private fun startPlain(wifiManager: WifiManager, note: String?, customDenied: Boolean = false) {
         try {
-            wifiManager.startLocalOnlyHotspot(makeCallback(note, onFailedOverride = null), Handler(Looper.getMainLooper()))
+            wifiManager.startLocalOnlyHotspot(makeCallback(note, onFailedOverride = null, customDenied), Handler(Looper.getMainLooper()))
         } catch (e: Throwable) {
             reservation = null
             status.value = HotspotState.Failed(describe(unwrap(e)))
@@ -121,6 +129,7 @@ object HotspotManager {
     private fun makeCallback(
         note: String?,
         onFailedOverride: ((String) -> Unit)?,
+        customDenied: Boolean = false,
     ) = object : WifiManager.LocalOnlyHotspotCallback() {
         override fun onStarted(res: WifiManager.LocalOnlyHotspotReservation) {
             reservation = res
@@ -145,6 +154,7 @@ object HotspotManager {
                 ssid = (ssid ?: "(unknown)").trim('"'),
                 password = password ?: "(unknown)",
                 note = note,
+                customDenied = customDenied,
             )
         }
 
@@ -225,6 +235,27 @@ object HotspotManager {
         }
         // Android 11-12 (and some later builds): setSsid(String).
         builderClass.getMethod("setSsid", String::class.java).invoke(builder, ssid)
+    }
+
+    /**
+     * Opens the phone's own hotspot (tethering) settings, where the user can set a fixed name and password that
+     * Android won't let this app set. There is no public intent for it, so the known screens are tried in turn,
+     * ending with the general wireless settings.
+     */
+    fun openSystemHotspotSettings(context: Context): Boolean {
+        val intents = listOf(
+            android.content.Intent("android.settings.TETHER_SETTINGS"),
+            android.content.Intent().setClassName("com.android.settings", "com.android.settings.TetherSettings"),
+            android.content.Intent().setClassName("com.android.settings", "com.android.settings.Settings\$TetherSettingsActivity"),
+            android.content.Intent().setClassName("com.android.settings", "com.android.settings.Settings\$WifiApSettingsActivity"),
+            android.content.Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS),
+            android.content.Intent(android.provider.Settings.ACTION_SETTINGS),
+        )
+        for (intent in intents) {
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(intent) }.isSuccess) return true
+        }
+        return false
     }
 
     fun stop() {

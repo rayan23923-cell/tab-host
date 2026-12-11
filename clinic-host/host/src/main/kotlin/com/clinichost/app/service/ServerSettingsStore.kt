@@ -128,6 +128,23 @@ class ServerSettingsStore(context: Context) {
         get() = prefs.getString(KEY_HOTSPOT_PASSWORD, null)
         set(value) = prefs.edit().putString(KEY_HOTSPOT_PASSWORD, value).apply()
 
+    /** Set once this phone refused a fixed hotspot name, so the dashboard points to the phone's own hotspot settings. */
+    var hotspotCustomDenied: Boolean
+        get() = prefs.getBoolean(KEY_HOTSPOT_CUSTOM_DENIED, false)
+        set(value) = prefs.edit().putBoolean(KEY_HOTSPOT_CUSTOM_DENIED, value).apply()
+
+    /**
+     * Name/password of the phone's own hotspot (set in Android's settings), typed here by the user because apps
+     * can't read them; only used to draw the "join the network" QR code.
+     */
+    var systemHotspotSsid: String?
+        get() = prefs.getString(KEY_SYSTEM_HOTSPOT_SSID, null)
+        set(value) = prefs.edit().putString(KEY_SYSTEM_HOTSPOT_SSID, value).apply()
+
+    var systemHotspotPassword: String?
+        get() = prefs.getString(KEY_SYSTEM_HOTSPOT_PASSWORD, null)
+        set(value) = prefs.edit().putString(KEY_SYSTEM_HOTSPOT_PASSWORD, value).apply()
+
     /**
      * Fixed name + HTTPS inside the clinic (clinic-system's LocalHttps): the DuckDNS sub-domain this server keeps
      * pointed at its LAN address and gets a Let's Encrypt certificate for. Both this and [duckDnsToken] must be
@@ -249,6 +266,9 @@ class ServerSettingsStore(context: Context) {
         private const val KEY_ADMIN_USERNAME = "admin_username"
         private const val KEY_HOTSPOT_SSID = "hotspot_ssid"
         private const val KEY_HOTSPOT_PASSWORD = "hotspot_password"
+        private const val KEY_HOTSPOT_CUSTOM_DENIED = "hotspot_custom_denied"
+        private const val KEY_SYSTEM_HOTSPOT_SSID = "system_hotspot_ssid"
+        private const val KEY_SYSTEM_HOTSPOT_PASSWORD = "system_hotspot_password"
         private const val KEY_TUNNEL_ENABLED = "tunnel_enabled"
         private const val KEY_TUNNEL_HOST = "tunnel_host"
         private const val KEY_TUNNEL_PORT = "tunnel_port"

@@ -1,0 +1,5 @@
+{
+  "ar": "• شبكة العيادة (هوتسبوت): في الهواتف التي لا تسمح باسم ثابت للشبكة، يظهر زر «فتح إعدادات نقطة الاتصال في الهاتف» لتضع الاسم وكلمة السر التي تريدها من إعدادات الهاتف. يكتشف التطبيق نقطة الاتصال هذه ويعمل الخادم عليها، وتكتب الاسم وكلمة السر مرة واحدة ليظهر رمزا المسح.\n• ملاحظة رفض الاسم الثابت صارت بالعربي.",
+  "en": "• Clinic hotspot: on phones that don't allow a fixed network name, a button opens the phone's own hotspot settings to set a fixed name and password. The app detects that hotspot, the server works on it, and you type the name/password once so both QR codes appear.\n• The 'fixed name refused' note is now in Arabic.",
+  "mandatory": false
+}
