@@ -201,6 +201,29 @@ class ServerSettingsStore(context: Context) {
         )
     }
 
+    /**
+     * The server password (PBKDF2 hash, see [com.clinicsystem.api.control.ServerPassword]) that protects the
+     * `/server-admin` web page. Null until set here or, the first time, from a browser on this device.
+     */
+    var serverPasswordHash: String?
+        get() = prefs.getString(KEY_SERVER_PASSWORD_HASH, null)
+        set(value) = prefs.edit().putString(KEY_SERVER_PASSWORD_HASH, value).apply()
+
+    /** Start/stop/restart/status by SMS (see [SmsCommandReceiver]); off until a code is set and this is on. */
+    var smsControlEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SMS_CONTROL, false)
+        set(value) = prefs.edit().putBoolean(KEY_SMS_CONTROL, value).apply()
+
+    /** The secret word every SMS command must carry, e.g. «تشغيل 4821». */
+    var smsControlCode: String?
+        get() = prefs.getString(KEY_SMS_CODE, null)
+        set(value) = prefs.edit().putString(KEY_SMS_CODE, value?.trim()?.takeIf { it.isNotEmpty() }).apply()
+
+    /** Comma-separated phone numbers allowed to send commands; empty = any number that knows the code. */
+    var smsControlNumbers: String
+        get() = prefs.getString(KEY_SMS_NUMBERS, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_SMS_NUMBERS, value.trim()).apply()
+
     private fun generateSecret(byteLength: Int = 32): String {
         val bytes = ByteArray(byteLength)
         SecureRandom().nextBytes(bytes)
@@ -234,6 +257,10 @@ class ServerSettingsStore(context: Context) {
         private const val KEY_TUNNEL_HOST_KEY = "tunnel_host_key"
         private const val KEY_TUNNEL_REMOTE_PORT = "tunnel_remote_port"
         private const val KEY_TUNNEL_PUBLIC_URL = "tunnel_public_url"
+        private const val KEY_SERVER_PASSWORD_HASH = "server_password_hash"
+        private const val KEY_SMS_CONTROL = "sms_control_enabled"
+        private const val KEY_SMS_CODE = "sms_control_code"
+        private const val KEY_SMS_NUMBERS = "sms_control_numbers"
         const val DEFAULT_PORT = 8080
         const val DEFAULT_ADMIN_EMAIL = "admin@clinic.local"
         const val DEFAULT_ADMIN_USERNAME = "admin"

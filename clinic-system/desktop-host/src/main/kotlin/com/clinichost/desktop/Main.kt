@@ -1,6 +1,7 @@
 package com.clinichost.desktop
 
 import com.clinicsystem.api.ServerHandle
+import com.clinicsystem.api.control.ServerControlCenter
 import com.clinicsystem.api.startServer
 import com.clinicsystem.core.config.AppConfig
 import com.clinicsystem.core.sms.NoOpSmsSender
@@ -91,6 +92,9 @@ fun main() {
             else -> null
         }
     }
+
+    // The /server-admin page changes the Windows panel's settings (only when the panel runs this server).
+    if (managed) ServerControlCenter.host = PanelHostControl(baseDir)
 
     val handle: ServerHandle
     try {

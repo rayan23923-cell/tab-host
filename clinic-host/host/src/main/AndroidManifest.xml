@@ -17,6 +17,9 @@
     <!-- Only used if this device actually has a SIM/cellular radio — see SmsReminderSender's
          hasSystemFeature(FEATURE_TELEPHONY) guard; declaring it here doesn't require one. -->
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Remote control by SMS (SmsCommandReceiver): asked for only when the owner turns it on. -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -95,6 +98,17 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/clinic_host_tailscale_reconnect_service" />
         </service>
+
+        <!-- «تشغيل <رمز>» / «إيقاف <رمز>» … by SMS; ignored unless turned on with a code in the app. The
+             BROADCAST_SMS permission means only the system's telephony can deliver to it. -->
+        <receiver
+            android:name=".service.SmsCommandReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".service.BootReceiver"

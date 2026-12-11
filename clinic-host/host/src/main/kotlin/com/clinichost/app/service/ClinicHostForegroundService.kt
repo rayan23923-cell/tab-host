@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import com.clinichost.app.R
 import com.clinichost.app.ui.MainActivity
 import com.clinicsystem.api.ServerHandle
+import com.clinicsystem.api.control.ServerControlCenter
 import com.clinicsystem.api.startServer
 import com.clinicsystem.core.config.AppConfig
 import java.io.File
@@ -36,6 +37,8 @@ import kotlinx.coroutines.launch
 class ClinicHostForegroundService : Service() {
 
     private var handle: ServerHandle? = null
+    private var serverJob: kotlinx.coroutines.Job? = null
+    private var restartJob: kotlinx.coroutines.Job? = null
 
     /** Android drops multicast on Wi-Fi without this, so `<name>.local` (mDNS) would never answer. */
     private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
@@ -44,7 +47,23 @@ class ClinicHostForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (handle != null) return START_STICKY // already running
+        if (intent?.action == ACTION_RESTART && serverJob != null) {
+            // From the /server-admin page: let its response go out first, then start again with the saved settings.
+            restartJob?.cancel()
+            restartJob = scope.launch {
+                delay(1_000)
+                serverJob?.cancel()
+                serverJob = null
+                runCatching { handle?.stop() }
+                handle = null
+                DiscoveryResponder.stop()
+                PublicTunnelHost.stop()
+                val config = buildConfig(ServerSettingsStore(applicationContext))
+                serverJob = scope.launch { if (startServerOnce(config)) watchdogLoop(config) }
+            }
+            return START_STICKY
+        }
+        if (handle != null || serverJob?.isActive == true) return START_STICKY // already running or starting
 
         startForeground(NOTIFICATION_ID, buildNotification(contentText = getString(R.string.clinic_host_notification_channel_description)))
         status.value = ServerStatus.Starting
@@ -59,59 +78,61 @@ class ClinicHostForegroundService : Service() {
         // triggers logback's one-time static init.
         System.setProperty("LOG_DIR", File(applicationContext.filesDir, "logs").absolutePath)
 
-        val settings = ServerSettingsStore(applicationContext)
-        val config = AppConfig.load { key ->
-            when (key) {
-                "SERVER_PORT" -> settings.port.toString()
-                "DATABASE_PATH" -> File(applicationContext.filesDir, "clinicsystem.db").absolutePath
-                // Same relative-path problem as LOG_DIR above: the default "./data/uploads"
-                // resolves against a working directory this process can't write to. Unlike
-                // LOG_DIR this one *is* read through AppConfig's own env lookup (not a separate
-                // system property), so overriding it here is enough on its own.
-                "UPLOADS_PATH" -> File(applicationContext.filesDir, "uploads").absolutePath
-                // xerial's desktop-only sqlite-jdbc driver (clinic-system's own default) cannot
-                // load on Android; SQLDroid was tried first but its connect() hung indefinitely
-                // on a real device (see AndroidSqliteDriver's doc comment for the full story).
-                "JDBC_DRIVER_CLASS_NAME" -> "com.clinichost.app.jdbc.AndroidSqliteDriver"
-                // Confirmed on a real device: HikariCP's own connection setup calls
-                // Connection.getNetworkTimeout() unconditionally, which doesn't exist on
-                // Android's runtime java.sql.Connection interface at all (a JDBC 4.1 addition
-                // Android's core libraries never picked up) — an unrecoverable NoSuchMethodError
-                // at the interface-dispatch level, regardless of what this app's own Connection
-                // class implements. See AppConfig.useConnectionPool's doc comment.
-                "JDBC_USE_CONNECTION_POOL" -> "false"
-                "JWT_SECRET" -> settings.jwtSecret
-                "ADMIN_BOOTSTRAP_EMAIL" -> settings.adminEmail
-                "ADMIN_BOOTSTRAP_PASSWORD" -> settings.adminPassword
-                // Deliberately not "production": that mode is for an internet-facing deployment
-                // behind its own TLS/reverse-proxy story (see clinic-system/README.md), which is
-                // out of scope for a LAN-only kiosk device. The secrets above are still real,
-                // per-install generated values, never the well-known development defaults.
-                "ENVIRONMENT" -> "development"
-                "AI_ENABLED" -> settings.aiEnabled.toString()
-                "ANTHROPIC_API_KEY" -> settings.anthropicApiKey
-                "AI_MOCK_MODE" -> settings.aiMockMode.toString()
-                "DUCKDNS_DOMAIN" -> settings.duckDnsDomain
-                "DUCKDNS_TOKEN" -> settings.duckDnsToken
-                "HTTPS_PORT" -> settings.httpsPort.toString()
-                "TLS_DIR" -> File(applicationContext.filesDir, "tls").absolutePath
-                "LOCAL_HTTPS" -> settings.localHttpsEnabled.toString()
-                "LOCAL_HOSTNAME" -> settings.localHostName
-                else -> null
-            }
-        }
+        ServerControlCenter.host = AndroidServerHostControl(applicationContext)
+        val config = buildConfig(ServerSettingsStore(applicationContext))
 
         // startServer() blocks on HikariCP acquiring its first connection (SQLDroid's SQLite
         // access needs the calling thread's Looper free to complete a round trip) — calling it
         // directly on this Service's main-thread onStartCommand deadlocks the process instantly
         // (the main thread waits on itself). Run it on a background dispatcher instead.
-        scope.launch {
+        serverJob = scope.launch {
             if (startServerOnce(config)) {
                 watchdogLoop(config)
             }
         }
 
         return START_STICKY
+    }
+
+    private fun buildConfig(settings: ServerSettingsStore): AppConfig = AppConfig.load { key ->
+        when (key) {
+            "SERVER_PORT" -> settings.port.toString()
+            "DATABASE_PATH" -> File(applicationContext.filesDir, "clinicsystem.db").absolutePath
+            // Same relative-path problem as LOG_DIR above: the default "./data/uploads"
+            // resolves against a working directory this process can't write to. Unlike
+            // LOG_DIR this one *is* read through AppConfig's own env lookup (not a separate
+            // system property), so overriding it here is enough on its own.
+            "UPLOADS_PATH" -> File(applicationContext.filesDir, "uploads").absolutePath
+            // xerial's desktop-only sqlite-jdbc driver (clinic-system's own default) cannot
+            // load on Android; SQLDroid was tried first but its connect() hung indefinitely
+            // on a real device (see AndroidSqliteDriver's doc comment for the full story).
+            "JDBC_DRIVER_CLASS_NAME" -> "com.clinichost.app.jdbc.AndroidSqliteDriver"
+            // Confirmed on a real device: HikariCP's own connection setup calls
+            // Connection.getNetworkTimeout() unconditionally, which doesn't exist on
+            // Android's runtime java.sql.Connection interface at all (a JDBC 4.1 addition
+            // Android's core libraries never picked up) — an unrecoverable NoSuchMethodError
+            // at the interface-dispatch level, regardless of what this app's own Connection
+            // class implements. See AppConfig.useConnectionPool's doc comment.
+            "JDBC_USE_CONNECTION_POOL" -> "false"
+            "JWT_SECRET" -> settings.jwtSecret
+            "ADMIN_BOOTSTRAP_EMAIL" -> settings.adminEmail
+            "ADMIN_BOOTSTRAP_PASSWORD" -> settings.adminPassword
+            // Deliberately not "production": that mode is for an internet-facing deployment
+            // behind its own TLS/reverse-proxy story (see clinic-system/README.md), which is
+            // out of scope for a LAN-only kiosk device. The secrets above are still real,
+            // per-install generated values, never the well-known development defaults.
+            "ENVIRONMENT" -> "development"
+            "AI_ENABLED" -> settings.aiEnabled.toString()
+            "ANTHROPIC_API_KEY" -> settings.anthropicApiKey
+            "AI_MOCK_MODE" -> settings.aiMockMode.toString()
+            "DUCKDNS_DOMAIN" -> settings.duckDnsDomain
+            "DUCKDNS_TOKEN" -> settings.duckDnsToken
+            "HTTPS_PORT" -> settings.httpsPort.toString()
+            "TLS_DIR" -> File(applicationContext.filesDir, "tls").absolutePath
+            "LOCAL_HTTPS" -> settings.localHttpsEnabled.toString()
+            "LOCAL_HOSTNAME" -> settings.localHostName
+            else -> null
+        }
     }
 
     /** Starts the server once and updates [statusFlow]; returns whether it succeeded. */
@@ -241,6 +262,7 @@ class ClinicHostForegroundService : Service() {
 
     companion object {
         private const val TAG = "ClinicHostForegroundService"
+        private const val ACTION_RESTART = "com.clinichost.app.action.RESTART_SERVER"
         private const val CHANNEL_ID = "clinic_server"
         private const val NOTIFICATION_ID = 1
         private const val HEALTH_CHECK_INTERVAL_MS = 60_000L
@@ -252,6 +274,11 @@ class ClinicHostForegroundService : Service() {
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, ClinicHostForegroundService::class.java))
+        }
+
+        /** Restarts the running server in place with the current settings (no-op when it is not running). */
+        fun restart(context: Context) {
+            context.startService(Intent(context, ClinicHostForegroundService::class.java).setAction(ACTION_RESTART))
         }
 
         fun stop(context: Context) {
