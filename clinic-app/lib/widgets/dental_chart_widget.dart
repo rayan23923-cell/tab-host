@@ -74,6 +74,15 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
   bool? _drawMode; // null = decide from the screen width
   bool _showHelp = true;
   bool _helpExpanded = false;
+
+  // zoom (pinch with two fingers, or the − / + / fit buttons)
+  double _zoom = 1.0;
+  static const double _minZoom = 0.45;
+  static const double _maxZoom = 2.2;
+  final Map<int, Offset> _touches = {};
+  bool _pinching = false;
+  double _pinchStartDist = 1;
+  double _pinchStartZoom = 1;
   Set<String> _flashTeeth = const {};
   Set<String> _loopTeeth = const {}; // teeth inside a circle that is waiting for an X / line
   Timer? _flashTimer;
@@ -157,15 +166,22 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
                   const SizedBox(height: 12),
                   Directionality(
                     textDirection: TextDirection.ltr,
-                    child: SingleChildScrollView(
-                      controller: _hScroll,
-                      scrollDirection: Axis.horizontal,
-                      physics: drawMode ? const NeverScrollableScrollPhysics() : null,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(minWidth: constraints.maxWidth - 24),
-                        child: Center(
-                          child: _buildChart(context, primary: _isPrimaryView, drawMode: drawMode),
+                    child: Listener(
+                      behavior: HitTestBehavior.translucent,
+                      onPointerDown: _touchDown,
+                      onPointerMove: _touchMove,
+                      onPointerUp: _touchUp,
+                      onPointerCancel: _touchUp,
+                      child: SingleChildScrollView(
+                        controller: _hScroll,
+                        scrollDirection: Axis.horizontal,
+                        physics: drawMode ? const NeverScrollableScrollPhysics() : null,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(minWidth: constraints.maxWidth - 24),
+                          child: Center(
+                            child: _zoomed(_buildChart(context, primary: _isPrimaryView, drawMode: drawMode)),
+                          ),
                         ),
                       ),
                     ),
@@ -173,6 +189,11 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
                   const SizedBox(height: 14),
                   _buildLegend(context),
                 ],
+              ),
+              Positioned(
+                left: 16,
+                bottom: _canEdit ? 84 : 16,
+                child: _buildZoomControls(context, constraints.maxWidth),
               ),
               if (_canEdit) Positioned(left: 16, bottom: 16, child: _buildFloatingModeToggle(context, drawMode)),
               if (_canEdit && drawMode && _pending.isNotEmpty && ToothGestureRecognizer.isClosedLoop(_pending.first))
@@ -189,6 +210,111 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
     );
   }
 
+  // ------------------------------------------------------------------ zoom ---
+
+  /// Width of the chart at 100 % (sum of the tooth columns + divider + padding).
+  double _naturalWidth(bool primary) {
+    double quadrant(List<int> ids) =>
+        ids.fold(0.0, (sum, n) => sum + toothBoxSize(n % 10, isPrimary: _isPrimaryTooth('$n')).width + 4);
+    final upper = primary
+        ? quadrant(_upperRightPrimary) + quadrant(_upperLeftPrimary)
+        : quadrant(_upperRightPermanent) + quadrant(_upperLeftPermanent);
+    return upper + 14 + 24;
+  }
+
+  Widget _zoomed(Widget chart) {
+    if ((_zoom - 1).abs() < 0.01) return chart;
+    return SizedBox(
+      width: _naturalWidth(_isPrimaryView) * _zoom,
+      child: FittedBox(fit: BoxFit.fitWidth, alignment: Alignment.topCenter, child: chart),
+    );
+  }
+
+  void _setZoom(double z) {
+    setState(() => _zoom = z.clamp(_minZoom, _maxZoom));
+    _centred = false;
+    _centreChart();
+  }
+
+  void _cancelDrawing() {
+    _commitTimer?.cancel();
+    _current = null;
+    _pending.clear();
+    _loopTeeth = const {};
+  }
+
+  void _touchDown(PointerDownEvent e) {
+    _touches[e.pointer] = e.position;
+    if (_touches.length == 2) {
+      final pts = _touches.values.toList();
+      setState(() {
+        _pinching = true;
+        _pinchStartDist = (pts[0] - pts[1]).distance.clamp(1.0, double.infinity);
+        _pinchStartZoom = _zoom;
+        _cancelDrawing();
+      });
+    }
+  }
+
+  void _touchMove(PointerMoveEvent e) {
+    if (!_touches.containsKey(e.pointer)) return;
+    _touches[e.pointer] = e.position;
+    if (_pinching && _touches.length >= 2) {
+      final pts = _touches.values.toList();
+      final z = (_pinchStartZoom * (pts[0] - pts[1]).distance / _pinchStartDist).clamp(_minZoom, _maxZoom);
+      if ((z - _zoom).abs() > 0.01) setState(() => _zoom = z);
+    }
+  }
+
+  void _touchUp(PointerEvent e) {
+    _touches.remove(e.pointer);
+    if (_touches.isEmpty && _pinching) setState(() => _pinching = false);
+  }
+
+  Widget _buildZoomControls(BuildContext context, double viewportWidth) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget btn(IconData icon, String tip, VoidCallback? onTap) => IconButton(
+      tooltip: tip,
+      iconSize: 26,
+      constraints: const BoxConstraints(minWidth: 46, minHeight: 46),
+      onPressed: onTap,
+      icon: Icon(icon, color: onTap == null ? scheme.outline : scheme.primary),
+    );
+    final fit = ((viewportWidth - 24) / _naturalWidth(_isPrimaryView)).clamp(_minZoom, _maxZoom);
+    return Container(
+      decoration: ShapeDecoration(
+        color: scheme.surface.withOpacity(0.96),
+        shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
+        shadows: const [BoxShadow(color: Color(0x29000000), blurRadius: 14, offset: Offset(0, 4))],
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            btn(Icons.zoom_out, 'تصغير', _zoom > _minZoom + 0.01 ? () => _setZoom(_zoom - 0.15) : null),
+            GestureDetector(
+              onTap: () => _setZoom(1),
+              child: SizedBox(
+                width: 52,
+                child: Text(
+                  '${(_zoom * 100).round()}%',
+                  textAlign: TextAlign.center,
+                  textDirection: TextDirection.ltr,
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: scheme.onSurface),
+                ),
+              ),
+            ),
+            btn(Icons.zoom_in, 'تكبير', _zoom < _maxZoom - 0.01 ? () => _setZoom(_zoom + 0.15) : null),
+            Container(width: 1, height: 26, color: scheme.outlineVariant),
+            btn(Icons.fit_screen_outlined, 'كل الأسنان بالشاشة', () => _setZoom(fit)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _loopHint(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
@@ -199,7 +325,7 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
       child: const Padding(
         padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Text(
-          'تم تحديد الأسنان: ارسم X للقلع، أو خط مائل لـ«يحتاج قلع»، أو انتظر لتسجيلها جسر',
+          'تم تحديد الأسنان: ارسم X للقلع، خط مائل لـ«يحتاج قلع»، علامة صح لإرجاعها سليمة، أو انتظر لتسجيلها جسر',
           textAlign: TextAlign.center,
           style: TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.bold),
         ),
@@ -935,6 +1061,11 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
   bool get _pendingIsLoop => _pending.isNotEmpty && ToothGestureRecognizer.isClosedLoop(_pending.first);
 
   void _strokeStart(Offset p) {
+    // A second finger means pinch-to-zoom, not drawing.
+    if (_pinching || _touches.isNotEmpty) {
+      setState(_cancelDrawing);
+      return;
+    }
     _commitTimer?.cancel();
     // A new stroke on another tooth finishes the previous drawing, unless that
     // drawing started with a circle (the X / line over a circle may start
@@ -947,13 +1078,13 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
   }
 
   void _strokeMove(Offset p) {
-    if (_current == null) return;
+    if (_current == null || _pinching) return;
     setState(() => _current!.add(p));
   }
 
   void _strokeEnd() {
     final stroke = _current;
-    if (stroke == null) return;
+    if (stroke == null || _pinching) return;
     setState(() {
       _pending.add(stroke);
       _current = null;
@@ -1541,7 +1672,7 @@ class _ToothDrawPadState extends State<_ToothDrawPad> {
         ),
         const SizedBox(height: 8),
         Text(
-          _message ?? 'X = مقلوع · خط على الجذر = حشوة جذر · خط عرضي = حشوة · دائرة = تاج · خربشة = تسوس',
+          _message ?? 'X = مقلوع · خط على الجذر = حشوة جذر · خط عرضي = حشوة · دائرة = تاج · خربشة = تسوس · صح = سليم',
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 13,
