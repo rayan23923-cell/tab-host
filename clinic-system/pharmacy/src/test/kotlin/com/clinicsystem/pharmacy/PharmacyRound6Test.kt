@@ -103,4 +103,13 @@ class PharmacyRound6Test {
         f.stock.returnSale("c1", actor, sale.transaction.id, listOf(ReturnLine(d.id, 4)), null) // 6000 back → −6
         assertEquals(1, f.customers.list("c1").single().points)
     }
+
+    @Test
+    fun `doctor percentages are stored per doctor and odd keys are refused`() = runTest {
+        val f = fixture()
+        f.settings.save("c1", mapOf("doctor_pct_u-1" to "40", "doctor_pct_" to "5", "doctor_pct_a b" to "9"))
+        assertEquals(mapOf("doctor_pct_u-1" to "40"), f.settings.all("c1"))
+        f.settings.save("c1", mapOf("doctor_pct_u-1" to ""))
+        assertEquals(emptyMap(), f.settings.all("c1"))
+    }
 }
