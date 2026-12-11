@@ -23,6 +23,15 @@ object PharmacySettingKeys {
     const val LOYALTY_POINT_VALUE = "loyalty_point_value"
 
     val all = setOf(USD_RATE, LOYALTY_PER_AMOUNT, LOYALTY_POINT_VALUE)
+
+    /**
+     * A doctor's share of the dental clinic's income, in percent: `doctor_pct_<userId>`.
+     * Kept here so every device of the clinic sees the same percentages without a new table.
+     */
+    const val DOCTOR_PERCENT_PREFIX = "doctor_pct_"
+    private val doctorKey = Regex("^doctor_pct_[A-Za-z0-9_.@:-]{1,80}$")
+
+    fun isAllowed(key: String): Boolean = key in all || doctorKey.matches(key)
 }
 
 data class LoyaltyEntry(val id: String, val points: Int, val referenceId: String?, val note: String?, val createdAt: String)
@@ -41,7 +50,7 @@ class PharmacySettingsService(private val database: Database, private val clock:
     suspend fun save(clinicId: String, values: Map<String, String?>): Map<String, String> {
         tx {
             val at = clock().toString()
-            values.filterKeys { it in PharmacySettingKeys.all }.forEach { (key, raw) ->
+            values.filterKeys { PharmacySettingKeys.isAllowed(it) }.forEach { (key, raw) ->
                 val value = raw?.trim().orEmpty()
                 val exists = PharmacySettingsTable.selectAll()
                     .where { (PharmacySettingsTable.clinicId eq clinicId) and (PharmacySettingsTable.key eq key) }.any()

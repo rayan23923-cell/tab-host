@@ -89,6 +89,15 @@ class _PatientListScreenState extends State<PatientListScreen> {
           ? l10n.translate('patients') 
           : DateFormat('yyyy-MM-dd').format(_filterDate!)),
         actions: [
+          if (context.watch<PermissionProvider>().canAccess('cost') || context.watch<PermissionProvider>().canAccess('patient_tabs_costs'))
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 4),
+              child: FilledButton.tonalIcon(
+                onPressed: () => Navigator.pushNamed(context, '/dental_accounts'),
+                icon: const Icon(Icons.account_balance_wallet_rounded, size: 20),
+                label: Text(l10n.isArabic ? 'الحسابات' : 'Accounts'),
+              ),
+            ),
           IconButton(
             icon: const Icon(Icons.calendar_month),
             onPressed: () async {

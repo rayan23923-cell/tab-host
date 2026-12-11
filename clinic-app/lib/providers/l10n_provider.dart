@@ -205,7 +205,7 @@ class L10nProvider with ChangeNotifier {
     if (lang == 'ar') {
       return {
         'dashboard': 'لوحة التحكم',
-        'patients': 'المرضى',
+        'patients': 'عيادة الأسنان',
         'cost': 'التكاليف',
         'queue': 'الدور',
         'settings': 'الإعدادات',
@@ -1604,7 +1604,7 @@ class L10nProvider with ChangeNotifier {
     } else {
       return {
         'dashboard': 'Dashboard',
-        'patients': 'Patients',
+        'patients': 'Dental Clinic',
         'cost': 'Costs',
         'queue': 'Queue',
         'settings': 'Settings',

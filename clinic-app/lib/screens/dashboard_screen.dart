@@ -1020,6 +1020,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ];
 
     final financialActions = [
+      if (show('patients') && (permissions.canAccess('cost') || permissions.canAccess('patient_tabs_costs')))
+        _actionData(l10n.isArabic ? 'المديونون ونسب الأطباء' : 'Debtors & doctor shares', Icons.account_balance_wallet_rounded, const Color(0xFF0F766E), () => Navigator.pushNamed(context, '/dental_accounts')),
       if (show('cost'))
         _actionData(l10n.translate('cost'), Icons.attach_money, Colors.green.shade700, () => Navigator.pushNamed(context, '/costs')),
       if (show('expenses'))

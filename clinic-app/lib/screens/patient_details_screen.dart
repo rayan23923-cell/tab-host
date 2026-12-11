@@ -4145,10 +4145,32 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
                       ),
                     ],
                   ),
-                  TextField(
-                    decoration: InputDecoration(labelText: l10n.translate('fin_doctor_id')),
-                    onChanged: (val) => docId = val,
-                  ),
+                  Builder(builder: (context) {
+                    // Pick the doctor from the clinic's doctors so their percentage
+                    // (dental clinic accounts screen) adds up; free text never matched anyone.
+                    final perms = context.read<PermissionProvider>();
+                    final doctors = perms.users
+                        .where((u) => u.isActive && (u.defaultRole == UserRole.doctor || u.defaultRole == UserRole.dentist))
+                        .toList();
+                    final me = perms.currentUser;
+                    if (docId == null && me != null && doctors.any((d) => d.id == me.id)) docId = me.id;
+                    if (doctors.isEmpty) {
+                      return TextField(
+                        decoration: InputDecoration(labelText: l10n.translate('fin_doctor_id')),
+                        onChanged: (val) => docId = val,
+                      );
+                    }
+                    return DropdownButtonFormField<String>(
+                      value: doctors.any((d) => d.id == docId) ? docId : null,
+                      isExpanded: true,
+                      decoration: InputDecoration(labelText: l10n.isArabic ? 'الطبيب' : 'Doctor'),
+                      items: [
+                        DropdownMenuItem<String>(value: null, child: Text(l10n.isArabic ? 'بدون طبيب' : 'No doctor')),
+                        for (final d in doctors) DropdownMenuItem<String>(value: d.id, child: Text(d.username, overflow: TextOverflow.ellipsis)),
+                      ],
+                      onChanged: (val) => setState(() => docId = val),
+                    );
+                  }),
                   TextField(
                     decoration: InputDecoration(labelText: l10n.translate('fin_technician_id')),
                     onChanged: (val) => techId = val,
