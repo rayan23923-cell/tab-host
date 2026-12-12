@@ -12,6 +12,9 @@ import com.clinicsystem.api.plugins.configureWebSockets
 import com.clinicsystem.api.routes.aiRoutes
 import com.clinicsystem.api.routes.smsRoutes
 import com.clinicsystem.api.routes.printRoutes
+import com.clinicsystem.api.routes.cameraRoutes
+import com.clinicsystem.api.camera.CameraDiagnostics
+import com.clinicsystem.api.camera.CameraService
 import com.clinicsystem.api.printing.PrintCenter
 import com.clinicsystem.api.printing.PrintService
 import com.clinicsystem.core.printing.PrinterTransport
@@ -278,6 +281,9 @@ fun Application.module(
         java.io.File(config.databasePath).absoluteFile.parentFile ?: java.io.File("."),
         emptyList(),
     ),
+    cameraService: CameraService = CameraService(
+        java.io.File(config.databasePath).absoluteFile.parentFile ?: java.io.File("."),
+    ),
 ) {
     val refreshTokens = ExposedRefreshTokenRepository(database)
     val jwtService = JwtService(config.jwtSecret)
@@ -392,6 +398,7 @@ fun Application.module(
         aiRoutes(aiService, clinicUsers, jwtService, patientService)
         smsRoutes(smsSender, clinicUsers, jwtService)
         printRoutes(printService, clinicUsers, jwtService)
+        cameraRoutes(cameraService, CameraDiagnostics(cameraService), clinicUsers, jwtService)
         realtimeRoutes(clinicUsers, jwtService)
         // Server settings page for the host program (Android app / Windows panel), behind the server password.
         serverAdminRoutes()

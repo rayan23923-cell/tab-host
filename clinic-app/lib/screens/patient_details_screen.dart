@@ -45,7 +45,7 @@ import 'patient_report_screen.dart';
 import '../models/photo_template.dart';
 import '../widgets/photo_template_settings_sheet.dart';
 import '../widgets/guided_capture_camera_screen.dart';
-import '../widgets/anesok_live_camera_tab.dart';
+import '../widgets/live_camera_tab.dart';
 import '../widgets/patient_models_tab.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../providers/queue_provider.dart';
@@ -502,7 +502,8 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         // live while the doctor is looking at it.
         _MediaSubTab(
           Tab(icon: const Icon(Icons.videocam), text: l10n.translate('tab_live_camera')),
-          (active) => AnesokLiveCameraTab(patientId: patient.id, active: active),
+          // In the browser it shows the cameras the clinic server relays (live_camera_tab.dart).
+          (active) => LiveCameraTab(patientId: patient.id, active: active),
         ),
       if (canStl)
         // STL scans (intraoral scanner / lab): stored in the patient record, viewed in 3D.
