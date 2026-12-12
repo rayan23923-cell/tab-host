@@ -96,6 +96,30 @@ void main() {
     expect(camera.startCommands, greaterThanOrEqualTo(3));
   });
 
+  test('moves to the camera Wi-Fi when it appears and makes the socket again there', () async {
+    final camera = await FakeCamera.start(ignoreFirst: 2);
+    var calls = 0;
+    final client = CameraClient(
+      cameraIp: '127.0.0.1',
+      commandPort: camera.socket.port,
+      announceIpv4: const [0, 0, 0, 0],
+      retryInterval: const Duration(milliseconds: 50),
+      streamTimeout: const Duration(milliseconds: 40),
+      // No camera Wi-Fi at start (the doctor joins it after opening the tab), then it appears.
+      useCameraNetwork: () async => ++calls == 2,
+    );
+    addTearDown(() async {
+      await client.dispose();
+      camera.close();
+    });
+
+    final frame = client.frames.first;
+    await client.start();
+    expect(await frame.timeout(const Duration(seconds: 3)), FakeCamera.jpeg);
+    expect(calls, greaterThanOrEqualTo(2));
+    expect(camera.startCommands, greaterThanOrEqualTo(3));
+  });
+
   test('stop() releases the socket and goes idle', () async {
     final camera = await FakeCamera.start();
     final client = CameraClient(cameraIp: '127.0.0.1', commandPort: camera.socket.port, announceIpv4: const [0, 0, 0, 0]);

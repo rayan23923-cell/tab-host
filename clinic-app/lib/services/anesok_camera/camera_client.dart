@@ -22,7 +22,12 @@ class CameraClient {
     List<int>? announceIpv4,
     this.retryInterval = const Duration(seconds: 1),
     this.streamTimeout = const Duration(seconds: 3),
+    this.useCameraNetwork,
   }) : _announceIpv4 = announceIpv4;
+
+  /// Puts the app on the camera's Wi-Fi when the phone also has another network (see
+  /// CameraNetworkBinder); returns true when that just changed, so the socket is made again on it.
+  final Future<bool> Function()? useCameraNetwork;
 
   final String cameraIp;
   final int commandPort;
@@ -57,17 +62,30 @@ class CameraClient {
     if (!_state.isClosed) _state.add(s);
   }
 
+  bool _starting = false;
+  bool _ticking = false;
+
   Future<void> start() async {
-    if (_socket != null) return;
-    if (_announceIpv4 == null) await _resolveLocalIp();
-    if (_socket != null) return; // start() raced with another start()
+    if (_socket != null || _starting) return;
+    _starting = true;
+    try {
+      await useCameraNetwork?.call();
+      if (_announceIpv4 == null) await _resolveLocalIp();
+      if (_socket != null) return;
+      await _openSocket();
+      _setState(CameraState.connecting);
+      _sendStart();
+      _watchdog = Timer.periodic(retryInterval, (_) => unawaited(_tick()));
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<void> _openSocket() async {
     final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
     _enlargeReceiveBuffer(socket);
     _socket = socket;
     socket.listen(_onEvent);
-    _setState(CameraState.connecting);
-    _sendStart();
-    _watchdog = Timer.periodic(retryInterval, (_) => _tick());
   }
 
   /// A frame is 24+ datagrams arriving back to back at ~30 frames/s. The default socket buffer (~208 KB,
@@ -102,12 +120,26 @@ class CameraClient {
     }
   }
 
-  void _tick() {
+  Future<void> _tick() async {
     final last = _lastVideo;
     final stale = last == null || DateTime.now().difference(last) > streamTimeout;
-    if (stale) {
+    if (!stale || _ticking) return;
+    _ticking = true;
+    try {
       _setState(CameraState.connecting);
+      // The doctor often opens this tab first and joins the camera's Wi-Fi after, so look again for
+      // the phone's address on the camera network and for that network itself on every retry.
+      if (_announceIpv4 == null) await _resolveLocalIp();
+      final moved = await useCameraNetwork?.call() ?? false;
+      if (_socket == null) return; // stopped meanwhile
+      if (moved) {
+        _socket?.close();
+        _socket = null;
+        await _openSocket();
+      }
       _sendStart();
+    } finally {
+      _ticking = false;
     }
   }
 
@@ -134,6 +166,7 @@ class CameraClient {
   Future<void> _resolveLocalIp() async {
     final cam = InternetAddress.tryParse(cameraIp)?.rawAddress;
     if (cam == null || cam.length != 4) return;
+    _resolvedIp = null;
     for (final iface in await NetworkInterface.list(type: InternetAddressType.IPv4)) {
       for (final a in iface.addresses) {
         final r = a.rawAddress;

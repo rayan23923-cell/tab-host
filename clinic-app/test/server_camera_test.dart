@@ -195,6 +195,7 @@ void main() {
       expect(cameraErrorText(ClinicSystemApiException('INVALID_CAMERA', 'Camera name is required'), arabic: true), 'اكتب اسماً للكاميرا.');
       expect(cameraErrorText(ClinicSystemApiException('INVALID_CAMERA', 'Camera address is required'), arabic: false), contains('address'));
       expect(cameraErrorText(ClinicSystemApiException('X', 'something else'), arabic: true), 'something else');
+      expect(cameraErrorText(ClinicSystemApiException('NOT_FOUND', 'Not found', statusCode: 404), arabic: true), contains('حدّث تطبيق السيرفر'));
     });
 
     testWidgets('a new camera can be checked before it has a name, but not saved without one', (tester) async {
@@ -209,7 +210,8 @@ void main() {
 
       await tester.tap(find.text('فحص'));
       await tester.pumpAndSettle();
-      expect(service.checked.last.name, '');
+      // An older server still wants a name, so the address stands in for it during a check.
+      expect(service.checked.last.name, '192.168.1.1');
       expect(service.checked.last.address, '192.168.1.1');
       expect(find.text('كل شيء يعمل، والصورة تصل.'), findsOneWidget);
       await tester.tap(find.text('إغلاق'));

@@ -10,6 +10,12 @@ import '../services/server_camera_service.dart';
 /// A server error about a camera in plain words, in the user's language.
 String cameraErrorText(Object error, {required bool arabic}) {
   final message = error is ClinicSystemApiException ? error.message : '$error';
+  // A clinic server from before 1.0.77 has no cameras at all.
+  if (error is ClinicSystemApiException && error.statusCode == 404 && error.code != 'NO_CAMERA') {
+    return arabic
+        ? 'تطبيق السيرفر على جهاز العيادة أقدم من هذا التطبيق ولا يعرف الكاميرات. حدّث تطبيق السيرفر ثم أعد المحاولة.'
+        : 'The server app on the clinic machine is older than this app and has no cameras. Update the server app, then try again.';
+  }
   if (message.contains('name is required')) return arabic ? 'اكتب اسماً للكاميرا.' : 'Type a name for the camera.';
   if (message.contains('address is required')) {
     return arabic ? 'اكتب عنوان الكاميرا (IP)، مثل 192.168.1.1.' : "Type the camera's address (IP), such as 192.168.1.1.";
@@ -312,9 +318,11 @@ class _CameraEditorState extends State<_CameraEditor> {
     super.dispose();
   }
 
-  ServerCameraInfo _current() => ServerCameraInfo(
+  /// [forCheck]: a check needs no name, but a server older than this app still asks for one, so the
+  /// address stands in for it.
+  ServerCameraInfo _current({bool forCheck = false}) => ServerCameraInfo(
         id: widget.camera?.id ?? '',
-        name: _name.text.trim(),
+        name: _name.text.trim().isEmpty && forCheck ? _address.text.trim() : _name.text.trim(),
         kind: _kind,
         address: _address.text.trim(),
         port: int.tryParse(_port.text.trim()) ?? 0,
@@ -428,7 +436,7 @@ class _CameraEditorState extends State<_CameraEditor> {
             setState(() => _error = null);
             showServerCameraCheckDialog(context,
               title: _name.text.trim().isEmpty ? _address.text.trim() : _name.text.trim(),
-              run: () => widget.service.check(camera: _current(), password: _password.text, arabic: ar));
+              run: () => widget.service.check(camera: _current(forCheck: true), password: _password.text, arabic: ar));
           },
           icon: const Icon(Icons.network_check),
           label: Text(ar ? 'فحص' : 'Check'),
