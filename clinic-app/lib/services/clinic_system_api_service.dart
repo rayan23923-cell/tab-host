@@ -71,6 +71,7 @@ const List<String> kPatientClinicalDataKeys = [
   'ratings',
   'followUps',
   'perioExams',
+  'orthoRecord',
 ];
 
 /// HTTP client for the clinic-system Ktor backend (`clinic-system/` in this
