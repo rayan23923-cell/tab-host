@@ -6,7 +6,7 @@
     "background_color": "#0F6E5C",
     "theme_color": "#0F6E5C",
     "description": "A-ZO Clinic Manager",
-    "orientation": "portrait-primary",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

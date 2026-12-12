@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../platform/browser_screen.dart';
 import '../models/treatment_plan.dart';
 import 'chart_focus.dart';
 import 'dental_chart/realistic_tooth_painter.dart';
@@ -337,7 +338,7 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
           tooltip: 'خروج من ملء الشاشة',
           onPressed: () => Navigator.of(context).maybePop(),
         ),
-        if (_canRotate) ChartRailButton(icon: Icons.screen_rotation_alt_rounded, tooltip: 'تدوير الشاشة', onPressed: _rotate),
+        if (_rotateOffered) ChartRailButton(icon: Icons.screen_rotation_alt_rounded, tooltip: 'تدوير الشاشة', onPressed: _rotate),
         const ChartRailDivider(),
         ChartRailButton(
           icon: Icons.zoom_in,
@@ -488,7 +489,7 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
             Container(width: 1, height: 26, color: scheme.outlineVariant),
             btn(Icons.fit_screen_outlined, 'كل الأسنان بالشاشة', () => _setZoom(_fitZoom(viewportWidth))),
             Container(width: 1, height: 26, color: scheme.outlineVariant),
-            if (_isFullscreen && _canRotate) btn(Icons.screen_rotation_alt_rounded, 'تدوير الشاشة', _rotate),
+            if (_rotateOffered) btn(Icons.screen_rotation_alt_rounded, 'تدوير الشاشة', _rotate),
             if (_isFullscreen)
               btn(Icons.fullscreen_exit_rounded, 'خروج من ملء الشاشة', () => Navigator.of(context).maybePop())
             else
@@ -508,15 +509,23 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
   bool get _canRotate =>
       !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 
+  /// The rotate button shows in full screen on phones and tablets, and in the browser on a phone.
+  bool get _rotateOffered => _isFullscreen && (_canRotate || (widget._fullscreen?.webPhone ?? false));
+
   /// Opens the chart on a page of its own with the status and navigation bars
   /// hidden. A phone turns to landscape so the whole arch fits; the rotate
   /// button turns it back, and leaving gives the screen back to the device.
   Future<void> _openFullscreen() async {
     if (_source != null || !mounted) return;
-    final link = _FullscreenLink(zoom: _zoom, primary: _isPrimaryView, drawMode: _drawMode);
+    final webPhone = kIsWeb && MediaQuery.sizeOf(context).shortestSide < 600;
+    final link = _FullscreenLink(zoom: _zoom, primary: _isPrimaryView, drawMode: _drawMode, webPhone: webPhone);
     final source = _source = ValueNotifier<DentalChartWidget>(widget);
     final phone = _canRotate && MediaQuery.sizeOf(context).shortestSide < 600;
     _cancelDrawing();
+    // In the browser: real full screen, asked for while the press is still being handled (the
+    // browser refuses it later), then a landscape lock on a phone. Where the browser refuses the
+    // lock (iPhone Safari), the page turns the chart itself instead (link.webTurned).
+    if (kIsWeb) unawaited(_enterWebFullscreen(link));
     try {
       // not awaited: the page opens at once and the device turns while it fades in
       unawaited(_setSystemUi(SystemUiMode.immersiveSticky));
@@ -531,6 +540,10 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
       );
     } finally {
       if (_canRotate) unawaited(_setOrientations(const [])); // back to the device's own rotation
+      if (kIsWeb) {
+        unlockBrowserOrientation();
+        unawaited(exitBrowserFullscreen());
+      }
       unawaited(_setSystemUi(SystemUiMode.edgeToEdge));
       if (identical(_source, source)) _source = null;
       source.dispose();
@@ -548,8 +561,30 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
   /// Turns the full-screen chart between landscape and portrait.
   Future<void> _rotate() async {
     final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
-    _cancelDrawing();
+    setState(_cancelDrawing);
+    final link = widget._fullscreen;
+    if (kIsWeb && link != null) {
+      // The browser turns the screen where it lets the page lock it; otherwise the chart turns.
+      if (link.webLocked && await lockBrowserOrientation(landscape: !landscape)) {
+        link.webTurned.value = false;
+        return;
+      }
+      link.webLocked = false;
+      link.webTurned.value = !link.webTurned.value;
+      return;
+    }
     await _setOrientations(landscape ? _portrait : _landscape);
+  }
+
+  /// Browser full screen and, on a phone, landscape: by the browser's own lock when it allows it,
+  /// else by turning the chart on the page.
+  static Future<void> _enterWebFullscreen(_FullscreenLink link) async {
+    if (link.webPhone) link.webTurned.value = true; // at once; undone below if the browser turns
+    await enterBrowserFullscreen();
+    if (!link.webPhone) return;
+    final locked = await lockBrowserOrientation(landscape: true);
+    link.webLocked = locked;
+    if (locked) link.webTurned.value = false;
   }
 
   static Future<void> _setOrientations(List<DeviceOrientation> orientations) async {
@@ -1969,7 +2004,20 @@ class _FullscreenLink {
   bool primary;
   bool? drawMode;
 
-  _FullscreenLink({required this.zoom, required this.primary, required this.drawMode});
+  /// The browser version on a phone: the page offers turning to landscape.
+  final bool webPhone;
+
+  /// The browser locked the screen's orientation for us (Chrome on Android in full screen).
+  bool webLocked = false;
+
+  /// The browser can't turn the screen (iPhone Safari): the page shows the chart turned a quarter,
+  /// as landscape, while the screen stands upright.
+  final ValueNotifier<bool> webTurned = ValueNotifier<bool>(false);
+
+  /// Keeps the chart (its scroll, a stroke being drawn) when the page turns it or stops turning it.
+  final GlobalKey chartKey = GlobalKey();
+
+  _FullscreenLink({required this.zoom, required this.primary, required this.drawMode, this.webPhone = false});
 }
 
 /// The dental chart alone on the screen, for editing on small devices. It
@@ -1982,13 +2030,55 @@ class _DentalChartFullscreenPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chart = ValueListenableBuilder<DentalChartWidget>(
+      valueListenable: source,
+      builder: (_, chart, __) => DentalChartWidget._fullscreen(chart, link),
+    );
     return Scaffold(
       body: SafeArea(
-        child: ValueListenableBuilder<DentalChartWidget>(
-          valueListenable: source,
-          builder: (_, chart, __) => DentalChartWidget._fullscreen(chart, link),
+        child: ValueListenableBuilder<bool>(
+          valueListenable: link.webTurned,
+          builder: (context, turned, child) => LayoutBuilder(
+            builder: (context, box) {
+              final upright = box.maxHeight > box.maxWidth;
+              if (!turned || !upright) return child!;
+              return QuarterTurnedLandscape(child: child!);
+            },
+          ),
+          child: KeyedSubtree(key: link.chartKey, child: chart),
         ),
       ),
+    );
+  }
+}
+
+/// Shows [child] turned a quarter clockwise, laid out as landscape, on an upright screen: the
+/// browser's full screen on an iPhone, where the page can't lock the screen to landscape. Touches
+/// follow the turn, so taps and drawing land on the tooth under the finger.
+class QuarterTurnedLandscape extends StatelessWidget {
+  final Widget child;
+
+  const QuarterTurnedLandscape({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final media = MediaQuery.of(context);
+        return RotatedBox(
+          quarterTurns: 1,
+          child: MediaQuery(
+            // the chart sees a landscape screen; the safe area was already taken outside
+            data: media.copyWith(
+              size: Size(box.maxHeight, box.maxWidth),
+              padding: EdgeInsets.zero,
+              viewPadding: EdgeInsets.zero,
+              viewInsets: EdgeInsets.zero,
+            ),
+            child: child,
+          ),
+        );
+      },
     );
   }
 }

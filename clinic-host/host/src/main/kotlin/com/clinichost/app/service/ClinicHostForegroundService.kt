@@ -66,6 +66,8 @@ class ClinicHostForegroundService : Service() {
         if (handle != null || serverJob?.isActive == true) return START_STICKY // already running or starting
 
         startForeground(NOTIFICATION_ID, buildNotification(contentText = getString(R.string.clinic_host_notification_channel_description)))
+        // The first start after an update (the server app restarts itself): the web app's icon.
+        runCatching { WebAppShortcut.onAppStart(applicationContext) }
         status.value = ServerStatus.Starting
 
         // logback.xml resolves ${LOG_DIR:-./logs} via System.getProperty/getenv directly — it

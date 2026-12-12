@@ -97,6 +97,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = ServerSettingsStore(applicationContext)
+        // First open after an install or update: the web app's home-screen icon (asks once).
+        com.clinichost.app.service.WebAppShortcut.onAppStart(this)
         autoMove = savedInstanceState == null && intent.getBooleanExtra(com.clinichost.app.service.ServerMove.EXTRA_MOVE, false)
 
         val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -220,6 +222,7 @@ private fun ClinicHostScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) { ServerMoveSection(autoMove = autoMove) }
+            Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) { WebAppSection() }
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
