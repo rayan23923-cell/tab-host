@@ -575,6 +575,29 @@ class PatientProvider with ChangeNotifier {
     }
   }
 
+  /// Saves a plan from the treatment window (new or edited) and, when it names a
+  /// doctor, marks that doctor on the plan's teeth in the main dental chart.
+  Future<void> saveTreatmentPlanAndTeeth(String patientId, TreatmentPlan plan) async {
+    final index = _patients.indexWhere((p) => p.id == patientId);
+    if (index == -1) return;
+    final patient = _patients[index];
+    final plans = List<TreatmentPlan>.from(patient.treatmentPlans);
+    final pIndex = plans.indexWhere((tp) => tp.id == plan.id);
+    if (pIndex == -1) {
+      plans.add(plan);
+    } else {
+      plans[pIndex] = plan;
+    }
+    final doctors = Map<String, String>.from(patient.toothDoctors);
+    final doctor = plan.doctorName.trim();
+    if (doctor.isNotEmpty) {
+      for (final tooth in plan.toothIds) {
+        doctors[tooth] = doctor;
+      }
+    }
+    await _persistAndSync(index, patient.copyWith(treatmentPlans: plans, toothDoctors: doctors));
+  }
+
   Future<void> updateTreatmentPlan(String patientId, TreatmentPlan plan) async {
      final index = _patients.indexWhere((p) => p.id == patientId);
     if (index != -1) {

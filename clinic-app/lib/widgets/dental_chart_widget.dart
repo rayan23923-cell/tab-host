@@ -9,6 +9,7 @@ import '../models/treatment_plan.dart';
 import 'dental_chart/realistic_tooth_painter.dart';
 import 'dental_chart/tooth_gesture_recognizer.dart';
 import 'dental_chart/tooth_status_info.dart';
+import 'tooth_selection_chart.dart' show ToothDoctorBadge;
 
 export 'dental_chart/tooth_status_info.dart';
 
@@ -895,31 +896,46 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
   }
 
   Widget _buildDoctorAvatar(BuildContext context, String toothId, {required bool isUpper}) {
-    final doctorName = widget.toothDoctors[toothId];
-    final hasDoctor = doctorName != null && doctorName.isNotEmpty;
+    final doctorName = widget.toothDoctors[toothId]?.trim() ?? '';
+    final hasDoctor = doctorName.isNotEmpty;
+    final plans = widget.treatmentPlans.where((p) => p.toothIds.contains(toothId)).toList();
+    final shownName = doctorName.startsWith('د') || doctorName.toLowerCase().startsWith('dr') ? doctorName : 'د. $doctorName';
     final avatar = GestureDetector(
       onTap: hasDoctor
           ? () => showDialog(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: const Text('الطبيب المعالج'),
-                content: Text('د. $doctorName'),
-                actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً'))],
-              ),
-            )
-          : null,
-      child: CircleAvatar(
-        radius: 8,
-        backgroundColor: hasDoctor ? Colors.blue.shade900 : Colors.transparent,
-        child: hasDoctor
-            ? Text(
-                doctorName[0].toUpperCase(),
-                style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.bold),
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Row(
+                    children: [
+                      ToothDoctorBadge(name: doctorName, size: 34),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text('الطبيب المعالج للسن ${_toothLabel(toothId)}', style: const TextStyle(fontSize: 17))),
+                    ],
+                  ),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(shownName, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                      for (final p in plans) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            const Icon(Icons.assignment_turned_in_rounded, size: 16, color: Color(0xFF0F766E)),
+                            const SizedBox(width: 6),
+                            Expanded(child: Text(p.doctorName.trim().isEmpty ? p.type : '${p.type} • ${p.doctorName}')),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                  actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('حسناً'))],
+                ),
               )
-            : null,
-      ),
+          : null,
+      child: hasDoctor ? ToothDoctorBadge(name: doctorName, size: 18) : const SizedBox(width: 18, height: 18),
     );
-    final line = Container(width: 1, height: 6, color: hasDoctor ? Colors.grey[400] : Colors.transparent);
+    final line = Container(width: 1, height: 5, color: hasDoctor ? const Color(0x8014B8A6) : Colors.transparent);
     return Column(mainAxisSize: MainAxisSize.min, children: isUpper ? [avatar, line] : [line, avatar]);
   }
 
