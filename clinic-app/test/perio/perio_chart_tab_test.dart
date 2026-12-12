@@ -130,8 +130,8 @@ void main() {
         PerioExam(id: 'b', date: DateTime(2026, 6, 5), teeth: {'16': const PerioTooth(probing: {'BD': 4, 'BC': 5})}),
       ],
     );
-    expect(find.text('قارن مع فحص آخر'), findsOneWidget);
-    await tester.tap(find.text('قارن مع فحص آخر'));
+    expect(find.text('بدون مقارنة'), findsOneWidget);
+    await tester.tap(find.text('بدون مقارنة'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('قارن مع 2026-01-05').last);
     await tester.pumpAndSettle();
