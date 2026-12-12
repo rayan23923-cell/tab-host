@@ -1,11 +1,33 @@
 import 'package:flutter/material.dart';
-import 'dart:math' as math;
 
+import 'dental_chart/realistic_tooth_painter.dart';
+
+const _teal = Color(0xFF0F766E);
+const _tealLight = Color(0xFF14B8A6);
+
+const _upperRight = [18, 17, 16, 15, 14, 13, 12, 11];
+const _upperLeft = [21, 22, 23, 24, 25, 26, 27, 28];
+const _lowerRight = [48, 47, 46, 45, 44, 43, 42, 41];
+const _lowerLeft = [31, 32, 33, 34, 35, 36, 37, 38];
+const _upperRightPrimary = [55, 54, 53, 52, 51];
+const _upperLeftPrimary = [61, 62, 63, 64, 65];
+const _lowerRightPrimary = [85, 84, 83, 82, 81];
+const _lowerLeftPrimary = [71, 72, 73, 74, 75];
+
+/// Tooth picker used in the treatment plan: the same realistic glassy teeth as
+/// the patient's dental chart, sized to fit the width (no sideways scrolling).
+/// Tap a tooth to pick it, or slide a finger along a row to pick several.
 class ToothSelectionChart extends StatefulWidget {
   final bool isMultiSelect;
   final List<String> selectedTeeth;
   final void Function(List<String>)? onSelectionChanged;
   final bool showAllOption;
+
+  /// Data from the patient's main dental chart, so both charts show the same teeth.
+  final Map<String, String> toothStatuses;
+  final Map<String, String> toothDoctors;
+  final Set<String> teethWithRadiographs;
+  final Set<String> teethWithPlans;
 
   const ToothSelectionChart({
     super.key,
@@ -13,6 +35,10 @@ class ToothSelectionChart extends StatefulWidget {
     required this.selectedTeeth,
     this.onSelectionChanged,
     this.showAllOption = false,
+    this.toothStatuses = const {},
+    this.toothDoctors = const {},
+    this.teethWithRadiographs = const {},
+    this.teethWithPlans = const {},
   });
 
   @override
@@ -20,296 +46,352 @@ class ToothSelectionChart extends StatefulWidget {
 }
 
 class _ToothSelectionChartState extends State<ToothSelectionChart> {
-  bool _isPrimaryView = false;
+  late bool _primary = widget.selectedTeeth.isNotEmpty && widget.selectedTeeth.every(_isPrimaryId);
+  final Map<String, GlobalKey> _keys = {};
 
-  void _onToothTap(String toothId) {
-    List<String> newSelection = List.from(widget.selectedTeeth);
+  // Slide-to-select state.
+  bool? _dragAdds;
+  final Set<String> _dragSeen = {};
+  List<String> _dragSelection = [];
+
+  static bool _isPrimaryId(String id) => (int.tryParse(id) ?? 0) >= 51;
+
+  bool get _enabled => widget.onSelectionChanged != null;
+  bool get _arabic => Directionality.of(context) == TextDirection.rtl;
+  String t(String ar, String en) => _arabic ? ar : en;
+
+  List<int> get _upper => _primary ? [..._upperRightPrimary, ..._upperLeftPrimary] : [..._upperRight, ..._upperLeft];
+  List<int> get _lower => _primary ? [..._lowerRightPrimary, ..._lowerLeftPrimary] : [..._lowerRight, ..._lowerLeft];
+
+  void _emit(List<String> selection) => widget.onSelectionChanged?.call(selection);
+
+  void _tap(String id) {
+    if (!_enabled) return;
+    final sel = List<String>.of(widget.selectedTeeth);
     if (widget.isMultiSelect) {
-      if (newSelection.contains(toothId)) {
-        newSelection.remove(toothId);
-      } else {
-        newSelection.add(toothId);
-      }
+      sel.contains(id) ? sel.remove(id) : sel.add(id);
     } else {
-      newSelection = [toothId];
+      sel
+        ..clear()
+        ..add(id);
     }
-    widget.onSelectionChanged?.call(newSelection);
+    _emit(sel);
   }
 
-  void _selectAll() {
-    final List<int> permanentTeeth = [
-      18, 17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27, 28,
-      48, 47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37, 38
-    ];
-    final List<int> primaryTeeth = [
-      55, 54, 53, 52, 51, 61, 62, 63, 64, 65,
-      85, 84, 83, 82, 81, 71, 72, 73, 74, 75
-    ];
-    
-    final List<int> target = _isPrimaryView ? primaryTeeth : permanentTeeth;
-    widget.onSelectionChanged?.call(target.map((e) => e.toString()).toList());
+  /// Adds the teeth, or takes them off when all of them are already picked.
+  void _toggleMany(List<int> ids) {
+    final sel = List<String>.of(widget.selectedTeeth);
+    final strIds = ids.map((e) => '$e').toList();
+    if (strIds.every(sel.contains)) {
+      sel.removeWhere(strIds.contains);
+    } else {
+      for (final id in strIds) {
+        if (!sel.contains(id)) sel.add(id);
+      }
+    }
+    _emit(sel);
   }
 
-  void _selectAllBoth() {
-    final List<int> allTeeth = [
-      18, 17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27, 28,
-      48, 47, 46, 45, 44, 43, 42, 41, 31, 32, 33, 34, 35, 36, 37, 38,
-      55, 54, 53, 52, 51, 61, 62, 63, 64, 65,
-      85, 84, 83, 82, 81, 71, 72, 73, 74, 75
-    ];
-    widget.onSelectionChanged?.call(allTeeth.map((e) => e.toString()).toList());
+  String? _toothAt(Offset global) {
+    for (final e in _keys.entries) {
+      final box = e.value.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) continue;
+      if (box.paintBounds.contains(box.globalToLocal(global))) return e.key;
+    }
+    return null;
   }
 
-  void _clearAll() {
-  void _clearAll() {
-    widget.onSelectionChanged?.call([]);
+  void _dragAt(Offset global) {
+    final id = _toothAt(global);
+    if (id == null || _dragSeen.contains(id)) return;
+    _dragSeen.add(id);
+    _dragAdds ??= !_dragSelection.contains(id);
+    if (_dragAdds!) {
+      if (!_dragSelection.contains(id)) _dragSelection.add(id);
+    } else {
+      _dragSelection.remove(id);
+    }
+    _emit(List.of(_dragSelection));
   }
+
+  String _label(String id) {
+    final n = int.tryParse(id) ?? 0;
+    if (n >= 51 && n % 10 >= 1 && n % 10 <= 5) return String.fromCharCode(64 + n % 10);
+    return id;
   }
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final canDrag = _enabled && widget.isMultiSelect;
     return Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          width: double.infinity,
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: false, label: Text('Adult'), icon: Icon(Icons.person)),
-                ButtonSegment(value: true, label: Text('Child'), icon: Icon(Icons.child_care)),
-              ],
-              selected: {_isPrimaryView},
-              onSelectionChanged: (val) => setState(() => _isPrimaryView = val.first),
-              showSelectedIcon: false,
-              style: SegmentedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-              ),
+        Row(
+          children: [
+            _Segment(
+              items: [t('بالغ', 'Adult'), t('طفل', 'Child')],
+              index: _primary ? 1 : 0,
+              onChanged: (i) => setState(() => _primary = i == 1),
             ),
-            if (widget.isMultiSelect && widget.showAllOption)
-              Wrap(
-                spacing: 4,
-                children: [
-                   TextButton(
-                    onPressed: _selectAll, 
-                    child: Text(_isPrimaryView ? 'All Primary' : 'All Adult', style: const TextStyle(fontSize: 11))
-                   ),
-                   TextButton(
-                    onPressed: _selectAllBoth, 
-                    child: const Text('All Both', style: TextStyle(fontSize: 11))
-                   ),
-                   TextButton(
-                    onPressed: _clearAll, 
-                    child: const Text('Clear', style: TextStyle(fontSize: 11))
-                   ),
-                ],
+            const Spacer(),
+            if (widget.isMultiSelect && widget.selectedTeeth.isNotEmpty && _enabled)
+              TextButton.icon(
+                onPressed: () => _emit([]),
+                icon: const Icon(Icons.close_rounded, size: 18),
+                label: Text(t('مسح', 'Clear')),
+                style: TextButton.styleFrom(foregroundColor: const Color(0xFFD64545), visualDensity: VisualDensity.compact),
               ),
           ],
         ),
-      ),
-        const SizedBox(height: 12),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 4.0),
-            child: _isPrimaryView ? _buildPrimaryTeeth() : _buildPermanentTeeth(),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: dark ? [const Color(0x14FFFFFF), const Color(0x08FFFFFF)] : [const Color(0xFFF7FBFD), const Color(0xFFEAF3F7)],
+            ),
+          ),
+          child: GestureDetector(
+            onHorizontalDragStart: canDrag
+                ? (d) {
+                    _dragAdds = null;
+                    _dragSeen.clear();
+                    _dragSelection = List.of(widget.selectedTeeth);
+                    _dragAt(d.globalPosition);
+                  }
+                : null,
+            onHorizontalDragUpdate: canDrag ? (d) => _dragAt(d.globalPosition) : null,
+            onHorizontalDragEnd: canDrag ? (_) => _dragAdds = null : null,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Directionality(
+                // Drawn as the dentist faces the patient, whatever the app language.
+                textDirection: TextDirection.ltr,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _row(_upper, upper: true),
+                    Container(
+                      width: _primary ? 420 : 720,
+                      height: 1.5,
+                      margin: const EdgeInsets.symmetric(vertical: 6),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(colors: [
+                          Colors.blueGrey.withOpacity(0),
+                          Colors.blueGrey.withOpacity(0.35),
+                          Colors.blueGrey.withOpacity(0),
+                        ]),
+                      ),
+                    ),
+                    _row(_lower, upper: false),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
-      ],
-    );
-  }
-
-  Widget _buildPermanentTeeth() {
-    return Row(
-      children: [
-        _buildQuadrant([18, 17, 16, 15, 14, 13, 12, 11], [48, 47, 46, 45, 44, 43, 42, 41]),
-        const VerticalDivider(width: 20, color: Colors.grey),
-        _buildQuadrant([21, 22, 23, 24, 25, 26, 27, 28], [31, 32, 33, 34, 35, 36, 37, 38]),
-      ],
-    );
-  }
-
-  Widget _buildPrimaryTeeth() {
-    return Row(
-      children: [
-        _buildQuadrant([55, 54, 53, 52, 51], [85, 84, 83, 82, 81]),
-        const VerticalDivider(width: 20, color: Colors.grey),
-        _buildQuadrant([61, 62, 63, 64, 65], [71, 72, 73, 74, 75]),
-      ],
-    );
-  }
-
-  Widget _buildQuadrant(List<int> upper, List<int> lower) {
-    return Column(
-      children: [
-        Row(
-          children: upper.map((id) => _buildToothWidget(id.toString(), true)).toList(),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: lower.map((id) => _buildToothWidget(id.toString(), false)).toList(),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildToothWidget(String id, bool isUpper) {
-    final isSelected = widget.selectedTeeth.contains(id);
-    return GestureDetector(
-      onTap: () => _onToothTap(id),
-      child: Container(
-        padding: const EdgeInsets.all(2),
-        decoration: BoxDecoration(
-          color: isSelected ? Colors.blue.withOpacity(0.15) : Colors.transparent,
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: isSelected ? Colors.blue : Colors.transparent, width: 1),
-        ),
-        child: Column(
-          children: [
-            if (!isUpper) Text(_getToothLabel(id), style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold)),
-            CustomPaint(
-              size: const Size(32, 45),
-              painter: ToothPainter(
-                toothId: id,
-                isSelected: isSelected,
-              ),
+        if (canDrag) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _QuickChip(label: t('الفك العلوي', 'Upper jaw'), onTap: () => _toggleMany(_upper)),
+              _QuickChip(label: t('الفك السفلي', 'Lower jaw'), onTap: () => _toggleMany(_lower)),
+              _QuickChip(label: t('كل الأسنان', 'All teeth'), onTap: () => _toggleMany([..._upper, ..._lower])),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              t('اضغط على السن لاختياره، أو اسحب إصبعك على الصف لاختيار عدة أسنان', 'Tap a tooth to pick it, or slide along a row to pick several'),
+              style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
             ),
-            if (isUpper) Text(_getToothLabel(id), style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold)),
-          ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _row(List<int> ids, {required bool upper}) {
+    final half = ids.length ~/ 2;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: upper ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < ids.length; i++) ...[
+          if (i == half) const SizedBox(width: 14),
+          _tooth('${ids[i]}', upper: upper),
+        ],
+      ],
+    );
+  }
+
+  Widget _tooth(String id, {required bool upper}) {
+    final n = int.parse(id);
+    final position = n % 10;
+    final quadrant = n ~/ 10;
+    final primary = quadrant >= 5;
+    final mirror = quadrant == 2 || quadrant == 3 || quadrant == 6 || quadrant == 7;
+    final size = toothBoxSize(position, isPrimary: primary);
+    final selected = widget.selectedTeeth.contains(id);
+    final key = _keys.putIfAbsent(id, () => GlobalKey());
+    final status = widget.toothStatuses[id] ?? 'healthy';
+    final doctor = widget.toothDoctors[id]?.trim() ?? '';
+    final hasPhoto = widget.teethWithRadiographs.contains(id);
+    final hasPlan = widget.teethWithPlans.contains(id);
+
+    final number = AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      height: 34,
+      constraints: const BoxConstraints(minWidth: 40),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(17),
+        gradient: selected ? const LinearGradient(colors: [_teal, _tealLight]) : null,
+      ),
+      child: Text(
+        _label(id),
+        style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800, color: selected ? Colors.white : Colors.blueGrey.shade500),
+      ),
+    );
+
+    final tooth = RepaintBoundary(
+      child: SizedBox(
+        width: size.width,
+        height: size.height,
+        child: CustomPaint(
+          painter: RealisticToothPainter(
+            position: position,
+            isUpper: upper,
+            isPrimary: primary,
+            mirror: mirror,
+            status: status,
+            highlight: selected,
+          ),
         ),
       ),
     );
-  }
 
-  String _getToothLabel(String toothId) {
-    final id = int.tryParse(toothId) ?? 0;
-    if (id >= 51 && id <= 85) {
-      final position = id % 10;
-      if (position >= 1 && position <= 5) {
-        return String.fromCharCode(64 + position);
-      }
-    }
-    return toothId;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '${t('سن', 'Tooth')} ${_label(id)}',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _enabled ? () => _tap(id) : null,
+        child: AnimatedContainer(
+          key: key,
+          duration: const Duration(milliseconds: 160),
+          width: size.width + 4,
+          margin: const EdgeInsets.symmetric(horizontal: 1),
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            color: selected ? _tealLight.withOpacity(0.14) : Colors.transparent,
+            border: Border.all(color: selected ? _tealLight.withOpacity(0.7) : Colors.transparent, width: 1.5),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: upper ? [_badges(doctor, hasPhoto, hasPlan), number, tooth] : [tooth, number, _badges(doctor, hasPhoto, hasPlan)],
+          ),
+        ),
+      ),
+    );
   }
 }
 
-class ToothPainter extends CustomPainter {
-  final String toothId;
-  final bool isSelected;
+/// Doctor initial, picture and plan marks over a tooth, as on the main chart.
+Widget _badges(String doctor, bool hasPhoto, bool hasPlan) {
+  return SizedBox(
+    height: 30,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (doctor.isNotEmpty) ToothDoctorBadge(name: doctor, size: 28),
+        if (hasPhoto) const Padding(padding: EdgeInsets.only(left: 2), child: Icon(Icons.image_rounded, size: 24, color: Color(0xFF2F6FDB))),
+        if (hasPlan) const Padding(padding: EdgeInsets.only(left: 2), child: Icon(Icons.assignment_turned_in_rounded, size: 22, color: _teal)),
+      ],
+    ),
+  );
+}
 
-  ToothPainter({required this.toothId, required this.isSelected});
+/// Round teal badge with the first letter of a doctor's name ("د. علي" shows "ع").
+class ToothDoctorBadge extends StatelessWidget {
+  final String name;
+  final double size;
+  const ToothDoctorBadge({super.key, required this.name, this.size = 18});
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final id = int.tryParse(toothId) ?? 0;
-    final isUpper = (id >= 11 && id <= 28) || (id >= 51 && id <= 65);
-    final isPrimary = id >= 51;
-    final position = id % 10;
-    
-    final paint = Paint()
-      ..color = isSelected ? Colors.blue.shade300 : Colors.white
-      ..style = PaintingStyle.fill;
-      
-    final borderPaint = Paint()
-      ..color = isSelected ? Colors.blue.shade900 : Colors.grey.shade400
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0;
-
-    final groovePaint = Paint()
-      ..color = Colors.grey.withOpacity(0.3)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.5;
-
-    double crownHeight = size.height * 0.35; // Better proportion
-    double rootHeight = size.height * 0.65;
-    double crownY = isUpper ? rootHeight : 0;
-    double rootY = isUpper ? 0 : crownHeight;
-
-    Path crownPath = Path();
-    Path groovesPath = Path();
-    Path rootPath = Path();
-
-    double w = size.width;
-    double h = crownHeight;
-    double y = crownY;
-
-    if (position <= 2) {
-      // --- Incisors ---
-      crownPath.moveTo(w * 0.25, y + (isUpper ? 0 : h)); // Neck
-      crownPath.lineTo(w * 0.15, y + (isUpper ? h : 0)); // Edge
-      crownPath.lineTo(w * 0.85, y + (isUpper ? h : 0)); // Edge
-      crownPath.lineTo(w * 0.75, y + (isUpper ? 0 : h)); // Neck
-      crownPath.quadraticBezierTo(w * 0.5, y + (isUpper ? h * -0.1 : h * 1.1), w * 0.25, y + (isUpper ? 0 : h));
-      crownPath.close();
-
-      groovesPath.moveTo(w * 0.4, y + (isUpper ? h * 0.3 : h * 0.7));
-      groovesPath.lineTo(w * 0.4, y + (isUpper ? h * 0.7 : h * 0.3));
-    } else if (position == 3) {
-      // --- Canines ---
-      crownPath.moveTo(w * 0.3, y + (isUpper ? 0 : h)); 
-      crownPath.lineTo(w * 0.15, y + (isUpper ? h * 0.6 : h * 0.4)); 
-      crownPath.lineTo(w * 0.5, y + (isUpper ? h : 0)); // Cusp
-      crownPath.lineTo(w * 0.85, y + (isUpper ? h * 0.6 : h * 0.4));
-      crownPath.lineTo(w * 0.7, y + (isUpper ? 0 : h));
-      crownPath.quadraticBezierTo(w * 0.5, y + (isUpper ? h * -0.15 : h * 1.15), w * 0.3, y + (isUpper ? 0 : h));
-      crownPath.close();
-    } else if (position <= 5) {
-      // --- Premolars ---
-      crownPath.addOval(Rect.fromLTWH(w * 0.1, y, w * 0.8, h));
-      groovesPath.moveTo(w * 0.3, y + h * 0.5);
-      groovesPath.lineTo(w * 0.7, y + h * 0.5);
-    } else {
-      // --- Molars ---
-      crownPath.moveTo(w * 0.1, y + h * 0.2);
-      crownPath.quadraticBezierTo(w * 0.5, y, w * 0.9, y + h * 0.2);
-      crownPath.lineTo(w * 0.95, y + h * 0.8);
-      crownPath.quadraticBezierTo(w * 0.5, y + h, w * 0.05, y + h * 0.8);
-      crownPath.close();
-
-      groovesPath.moveTo(w * 0.2, y + h * 0.3);
-      groovesPath.lineTo(w * 0.8, y + h * 0.3);
-      groovesPath.moveTo(w * 0.5, y + h * 0.3);
-      groovesPath.lineTo(w * 0.5, y + h * 0.7);
+  static String initial(String name) {
+    var n = name.trim();
+    for (final prefix in ['د.', 'د ', 'Dr.', 'Dr ', 'dr.', 'dr ']) {
+      if (n.startsWith(prefix)) n = n.substring(prefix.length).trim();
     }
-
-    // --- Roots ---
-    double visualRootLen = rootHeight * 0.95;
-    double rootNeckY = isUpper ? rootHeight : crownHeight;
-    double rootTipY = isUpper ? (rootHeight - visualRootLen) : (crownHeight + visualRootLen);
-
-    if (position <= 3 || (position <= 5 && !isUpper)) {
-      // Single Root
-      rootPath.moveTo(w * 0.3, rootNeckY);
-      rootPath.quadraticBezierTo(w * 0.5, rootTipY, w * 0.7, rootNeckY);
-    } else if (position <= 5 || (!isUpper && position >= 6)) {
-      // Double Root
-      rootPath.moveTo(w * 0.25, rootNeckY);
-      rootPath.quadraticBezierTo(w * 0.35, rootTipY, w * 0.45, rootNeckY);
-      rootPath.moveTo(w * 0.55, rootNeckY);
-      rootPath.quadraticBezierTo(w * 0.65, rootTipY, w * 0.75, rootNeckY);
-    } else {
-      // Triple Root (Upper Molars)
-      rootPath.moveTo(w * 0.15, rootNeckY);
-      rootPath.quadraticBezierTo(w * 0.25, rootTipY, w * 0.35, rootNeckY);
-      rootPath.moveTo(w * 0.45, rootNeckY);
-      rootPath.quadraticBezierTo(w * 0.5, rootTipY * 0.8, w * 0.55, rootNeckY);
-      rootPath.moveTo(w * 0.65, rootNeckY);
-      rootPath.quadraticBezierTo(w * 0.75, rootTipY, w * 0.85, rootNeckY);
-    }
-
-    canvas.drawPath(rootPath, paint);
-    canvas.drawPath(rootPath, borderPaint);
-    canvas.drawPath(crownPath, paint);
-    canvas.drawPath(crownPath, borderPaint);
-    canvas.drawPath(groovesPath, groovePaint);
+    return n.isEmpty ? '?' : n.characters.first.toUpperCase();
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+  Widget build(BuildContext context) => Tooltip(
+        message: name,
+        child: Container(
+          width: size,
+          height: size,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [_teal, _tealLight])),
+          child: Text(initial(name), style: TextStyle(color: Colors.white, fontSize: size * 0.55, fontWeight: FontWeight.w900, height: 1.1)),
+        ),
+      );
+}
+
+class _Segment extends StatelessWidget {
+  final List<String> items;
+  final int index;
+  final ValueChanged<int> onChanged;
+  const _Segment({required this.items, required this.index, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(color: Colors.blueGrey.withOpacity(0.10), borderRadius: BorderRadius.circular(20)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < items.length; i++)
+            GestureDetector(
+              onTap: () => onChanged(i),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(17),
+                  gradient: i == index ? const LinearGradient(colors: [_teal, _tealLight]) : null,
+                ),
+                child: Text(items[i], style: TextStyle(fontWeight: FontWeight.w800, color: i == index ? Colors.white : null)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickChip extends StatelessWidget {
+  final String label;
+  final VoidCallback onTap;
+  const _QuickChip({required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => ActionChip(
+        label: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+        onPressed: onTap,
+        visualDensity: VisualDensity.compact,
+      );
 }

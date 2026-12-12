@@ -6,7 +6,6 @@ import 'package:azo_clinic/widgets/dicom_viewer_widget.dart';
 import 'package:azo_clinic/widgets/dicom_thumbnail_widget.dart';
 import '../widgets/pdf_zoom_viewer_widget.dart';
 import '../widgets/full_screen_text_editor.dart';
-import 'package:uuid/uuid.dart';
 import 'package:provider/provider.dart';
 import '../utils/widget_capture.dart';
 import 'package:image_picker/image_picker.dart';
@@ -25,7 +24,6 @@ import '../models/cost.dart';
 import 'package:intl/intl.dart';
 import '../models/treatment_plan.dart';
 import '../providers/service_provider.dart';
-import '../models/service_item.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
@@ -82,6 +80,8 @@ import '../services/clinic_system_api_service.dart';
 import '../widgets/collage_editor_screen.dart';
 import '../widgets/glass_ui.dart';
 import '../widgets/treatment_plan_card.dart';
+import '../widgets/treatment_entry_sheets.dart';
+import '../services/doctor_share_store.dart';
 
 /// Sentinel for the Folio tab's case-label filter chip that groups guided-capture photos with
 /// no case label at all, distinct from `null` (which means "All Photos", no filter).
@@ -134,6 +134,7 @@ class PatientDetailsScreen extends StatefulWidget {
 }
 
 class _PatientDetailsScreenState extends State<PatientDetailsScreen> with TickerProviderStateMixin {
+  final DoctorShareStore _finShares = DoctorShareStore();
   late TabController _mainTabController;
   late TabController _innerPatientTabController;
   final _picker = ImagePicker();
@@ -4048,206 +4049,24 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     );
   }
 
-  void _showAddCostDialog(BuildContext context, String patientId) {
-    final serviceController = TextEditingController();
-    final totalController = TextEditingController();
-    final paidController = TextEditingController();
-    String? selectedDepartment;
-    ServiceItem? selectedService;
-    String? docId;
-    String? techId;
-    bool isDevice = false;
-    bool isMaterial = false;
-
-    showDialog(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setState) {
-          final l10n = context.read<L10nProvider>();
-          final services = context.read<ServiceProvider>().services;
-          final departments = ['Clinic', 'Pharmacy', 'Laboratory', 'X-Ray'];
-          final deptLabels = {
-            'Clinic': 'dept_clinic',
-            'Pharmacy': 'dept_pharmacy',
-            'Laboratory': 'tab_laboratory',
-            'X-Ray': 'dept_xray',
-          };
-          
-          return AlertDialog(
-            title: Text(l10n.translate('fin_add_service')),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DropdownButtonFormField<String>(
-                    value: selectedDepartment,
-                    decoration: InputDecoration(labelText: l10n.translate('fin_dept_required')),
-                    items: departments.map((d) => DropdownMenuItem(value: d, child: Text(l10n.translate(deptLabels[d] ?? d)))).toList(),
-                    onChanged: (val) => setState(() => selectedDepartment = val),
-                    validator: (val) => val == null ? l10n.translate('required_field') : null,
-                  ),
-                  const SizedBox(height: 16),
-                  DropdownButtonFormField<ServiceItem>(
-                    value: selectedService,
-                    decoration: InputDecoration(labelText: l10n.translate('fin_select_service')),
-                    items: services.map((s) => DropdownMenuItem(
-                      value: s,
-                      child: Text('${s.name} (${context.read<CostProvider>().currency}${s.cost})'),
-                    )).toList(),
-                    onChanged: (val) {
-                      setState(() {
-                        selectedService = val;
-                        if (val != null) {
-                          serviceController.text = val.name;
-                          totalController.text = val.cost.toString();
-                        }
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(controller: serviceController, decoration: InputDecoration(labelText: l10n.translate('fin_service_name'))),
-                  TextField(
-                    controller: totalController, 
-                    decoration: InputDecoration(labelText: l10n.translate('fin_total_amount')), 
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                      TextInputFormatter.withFunction((oldValue, newValue) {
-                        try {
-                          final text = newValue.text;
-                          if (text.isEmpty) return newValue;
-                          if (text.split('.').length > 2) return oldValue;
-                          return newValue;
-                        } catch (e) { return oldValue; }
-                      }),
-                    ],
-                    onChanged: (val) => setState(() {}),
-                  ),
-                  TextField(
-                    controller: paidController, 
-                    decoration: InputDecoration(labelText: l10n.translate('fin_paid_amount')), 
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                      TextInputFormatter.withFunction((oldValue, newValue) {
-                        try {
-                          final text = newValue.text;
-                          if (text.isEmpty) return newValue;
-                          if (text.split('.').length > 2) return oldValue;
-                          return newValue;
-                        } catch (e) { return oldValue; }
-                      }),
-                    ],
-                    onChanged: (val) => setState(() {}),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: CheckboxListTile(
-                          title: Text(l10n.translate('fin_device'), style: const TextStyle(fontSize: 12)),
-                          value: isDevice,
-                          onChanged: (val) => setState(() => isDevice = val ?? false),
-                          controlAffinity: ListTileControlAffinity.leading,
-                          contentPadding: EdgeInsets.zero,
-                        ),
-                      ),
-                      Expanded(
-                        child: CheckboxListTile(
-                          title: Text(l10n.translate('fin_material'), style: const TextStyle(fontSize: 12)),
-                          value: isMaterial,
-                          onChanged: (val) => setState(() => isMaterial = val ?? false),
-                          controlAffinity: ListTileControlAffinity.leading,
-                          contentPadding: EdgeInsets.zero,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Builder(builder: (context) {
-                    // Pick the doctor from the clinic's doctors so their percentage
-                    // (dental clinic accounts screen) adds up; free text never matched anyone.
-                    final perms = context.read<PermissionProvider>();
-                    final doctors = perms.users
-                        .where((u) => u.isActive && (u.defaultRole == UserRole.doctor || u.defaultRole == UserRole.dentist))
-                        .toList();
-                    final me = perms.currentUser;
-                    if (docId == null && me != null && doctors.any((d) => d.id == me.id)) docId = me.id;
-                    if (doctors.isEmpty) {
-                      return TextField(
-                        decoration: InputDecoration(labelText: l10n.translate('fin_doctor_id')),
-                        onChanged: (val) => docId = val,
-                      );
-                    }
-                    return DropdownButtonFormField<String>(
-                      value: doctors.any((d) => d.id == docId) ? docId : null,
-                      isExpanded: true,
-                      decoration: InputDecoration(labelText: l10n.isArabic ? 'الطبيب' : 'Doctor'),
-                      items: [
-                        DropdownMenuItem<String>(value: null, child: Text(l10n.isArabic ? 'بدون طبيب' : 'No doctor')),
-                        for (final d in doctors) DropdownMenuItem<String>(value: d.id, child: Text(d.username, overflow: TextOverflow.ellipsis)),
-                      ],
-                      onChanged: (val) => setState(() => docId = val),
-                    );
-                  }),
-                  TextField(
-                    decoration: InputDecoration(labelText: l10n.translate('fin_technician_id')),
-                    onChanged: (val) => techId = val,
-                  ),
-                  const SizedBox(height: 16),
-                  Builder(
-                    builder: (context) {
-                      final total = double.tryParse(totalController.text) ?? 0;
-                      final paid = double.tryParse(paidController.text) ?? 0;
-                      final remaining = total - paid;
-                      return Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('${l10n.translate('fin_remaining')}:', style: const TextStyle(fontWeight: FontWeight.bold)),
-                          Text(
-                            '${remaining.toStringAsFixed(2)} ${context.read<CostProvider>().currency}',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              color: remaining > 0 ? Colors.red : Colors.green,
-                            ),
-                          ),
-                        ],
-                      );
-                    }
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-              TextButton(
-                onPressed: context.read<PermissionProvider>().canModifyData ? () {
-                  if (selectedDepartment == null) {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please select a department')));
-                    return;
-                  }
-                  final cost = Cost(
-                    id: DateTime.now().millisecondsSinceEpoch.toString(),
-                    patientId: patientId,
-                    serviceName: serviceController.text,
-                    totalAmount: double.tryParse(totalController.text) ?? 0,
-                    paidAmount: double.tryParse(paidController.text) ?? 0,
-                    date: DateTime.now(),
-                    department: selectedDepartment,
-                    doctorId: docId,
-                    technicianId: techId,
-                    isDevice: isDevice,
-                    isMaterial: isMaterial,
-                  );
-                  context.read<CostProvider>().addCost(cost);
-                  Navigator.pop(context);
-                } : null,
-                child: const Text('Add'),
-              ),
-            ],
-          );
-        }
-      ),
+  Future<void> _showAddCostDialog(BuildContext context, String patientId) async {
+    final costProvider = context.read<CostProvider>();
+    final perms = context.read<PermissionProvider>();
+    final doctors = _finDoctorOptions();
+    final shares = await _finLoadShares();
+    if (!mounted) return;
+    final cost = await showAddCostSheet(
+      this.context,
+      patientId: patientId,
+      arabic: context.read<L10nProvider>().isArabic,
+      currency: costProvider.currency,
+      catalog: context.read<ServiceProvider>().services,
+      doctors: doctors,
+      doctorPercent: shares.percentFor,
+      defaultDoctor: _finDefaultDoctor(doctors),
+      canModify: perms.canModifyData,
     );
+    if (cost != null && mounted) costProvider.addCost(cost);
   }
 
   void _showCostDetailsModal(BuildContext context, Cost cost, String currency) {
@@ -4759,429 +4578,66 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     );
   }
 
-  void _showTreatmentPlanDialog(BuildContext context, {String? initialToothId, TreatmentPlan? existingPlan}) {
-    final TextEditingController doctorController = TextEditingController(text: existingPlan?.doctorName ?? '');
-    final TextEditingController typeController = TextEditingController(text: existingPlan?.type ?? '');
-    final TextEditingController notesController = TextEditingController(text: existingPlan?.notes ?? '');
-    final TextEditingController remainingController = TextEditingController();
-    
-    List<ServicePerformed> selectedServices = existingPlan != null ? List.from(existingPlan.services) : [];
-    List<Payment> payments = existingPlan != null ? List.from(existingPlan.payments) : [];
-    final Map<int, Map<String, dynamic>> rowStates = {};
+  /// Doctors to pick from: clinic doctors and dentists, or every active account when none has that role.
+  List<DoctorOption> _finDoctorOptions() {
+    final perms = context.read<PermissionProvider>();
+    final active = perms.users.where((u) => u.isActive).toList();
+    final docs = active.where((u) => u.defaultRole == UserRole.doctor || u.defaultRole == UserRole.dentist).toList();
+    return [for (final u in (docs.isNotEmpty ? docs : active)) DoctorOption(id: u.id, name: u.username)];
+  }
 
-    List<String> selectedToothIds = initialToothId != null 
-        ? [initialToothId] 
-        : (existingPlan?.toothIds ?? []);
-    
-    final patient = context.read<PatientProvider>().getPatientById(widget.patientId);
-    if (existingPlan == null && initialToothId != null && patient != null) {
-      doctorController.text = patient.toothDoctors[initialToothId] ?? '';
+  /// The doctor picked first: the tooth's doctor, or the signed-in user when they are on the list.
+  DoctorOption? _finDefaultDoctor(List<DoctorOption> doctors, {String? name}) {
+    if (name != null && name.trim().isNotEmpty) {
+      final m = doctors.where((d) => d.name == name.trim());
+      return m.isNotEmpty ? m.first : DoctorOption(name: name.trim());
     }
+    final me = context.read<PermissionProvider>().currentUser;
+    final m = doctors.where((d) => d.id == me?.id);
+    return m.isNotEmpty ? m.first : null;
+  }
 
-    void updateRemaining(double total) {
-      final totalPaid = payments.fold(0.0, (sum, p) => sum + p.amount);
-      final remaining = total - totalPaid;
-      remainingController.text = NumberFormat("#,###.##").format(remaining);
+  Future<DoctorShareStore> _finLoadShares() async {
+    final clinicId = context.read<PermissionProvider>().currentUser?.clinicId ?? 'main_clinic';
+    try {
+      await _finShares.load(clinicId).timeout(const Duration(seconds: 3));
+    } catch (_) {
+      // Cached percentages (if any) are already loaded; the sheet still opens.
     }
+    return _finShares;
+  }
 
-    void showEditServiceFinancials(BuildContext ctx, int index, ServicePerformed service, Function(ServicePerformed) onUpdate) {
-      final priceCtrl = TextEditingController(text: service.cost.toString());
-      final expenseCtrl = TextEditingController(text: service.expense.toString());
-      final pctCtrl = TextEditingController(text: service.doctorPercentage.toString());
-
-      showDialog(
-        context: ctx,
-        builder: (dCtx) => AlertDialog(scrollable: true, 
-          title: Text('Edit Service Financials: ${service.name}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: priceCtrl,
-                decoration: const InputDecoration(labelText: 'Price (Patient Pays)', suffixText: 'IQD'),
-                keyboardType: TextInputType.number,
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: expenseCtrl,
-                decoration: const InputDecoration(labelText: 'Clinic Expense (Cost)', suffixText: 'IQD'),
-                keyboardType: TextInputType.number,
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: pctCtrl,
-                decoration: const InputDecoration(labelText: 'Doctor Percentage', suffixText: '%'),
-                keyboardType: TextInputType.number,
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
-            ElevatedButton(
-              onPressed: () {
-                final newService = ServicePerformed(
-                  name: service.name,
-                  toothId: service.toothId,
-                  cost: double.tryParse(priceCtrl.text) ?? 0,
-                  expense: double.tryParse(expenseCtrl.text) ?? 0,
-                  doctorPercentage: double.tryParse(pctCtrl.text) ?? 0,
-                );
-                onUpdate(newService);
-                Navigator.pop(dCtx);
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      );
-    }
-
-    showDialog(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setModalState) {
-          final services = context.read<ServiceProvider>().services;
-          final totalCost = selectedServices.fold(0.0, (sum, s) => sum + s.cost);
-          final totalExpense = selectedServices.fold(0.0, (sum, s) => sum + s.expense);
-          final totalIncome = totalCost - totalExpense;
-          final totalDoctorShare = selectedServices.fold(0.0, (sum, s) => sum + s.doctorShare);
-          final netIncome = totalIncome - totalDoctorShare;
-          
-          if (remainingController.text.isEmpty) {
-            updateRemaining(totalCost);
-          }
-
-          return Dialog(
-            insetPadding: const EdgeInsets.all(16),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(20),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(existingPlan != null ? 'Edit Treatment Details' : 'Add Treatment Details', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 20),
-                    TextField(
-                      controller: typeController,
-                      decoration: const InputDecoration(labelText: 'Treatment Type (Ex: Exo, Endo, Cleaning...)', border: OutlineInputBorder()),
-                    ),
-                    const SizedBox(height: 16),
-                    Consumer<PermissionProvider>(
-                       builder: (context, permissionProvider, child) {
-                        final doctors = permissionProvider.users.where((u) => u.defaultRole == UserRole.doctor).toList();
-                        final doctorNames = doctors.map((u) => u.username).toList();
-                        if (doctorController.text.isEmpty && doctorNames.isNotEmpty) {
-                          doctorController.text = doctorNames.first;
-                        }
-                        return DropdownButtonFormField<String>(
-                          value: doctorNames.contains(doctorController.text) ? doctorController.text : (doctorNames.isNotEmpty ? doctorNames.first : null),
-                          decoration: const InputDecoration(labelText: 'Doctor Name', border: OutlineInputBorder(), prefixIcon: Icon(Icons.person)),
-                          items: doctorNames.map((name) => DropdownMenuItem(value: name, child: Text(name))).toList(),
-                          onChanged: (value) { if (value != null) doctorController.text = value; },
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 16),
-                    ToothSelectionChart(
-                      isMultiSelect: true,
-                      selectedTeeth: selectedToothIds,
-                      onSelectionChanged: context.read<PermissionProvider>().canModifyData ? (List<String> selection) => setModalState(() => selectedToothIds = List.from(selection)) : null,
-                    ),
-                    const SizedBox(height: 20),
-                    const Text('Select Services', style: TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      children: services.map((s) {
-                        final isSelected = selectedServices.any((item) => item.name == s.name);
-                        return FilterChip(
-                          label: Text('${s.name} (\$${s.cost})'),
-                          selected: isSelected,
-                          onSelected: context.read<PermissionProvider>().canModifyData ? (selected) {
-                            setModalState(() {
-                              if (selected) {
-                                if (selectedToothIds.isEmpty) {
-                                  selectedServices.add(ServicePerformed(name: s.name, cost: s.cost));
-                                } else {
-                                  for (final toothId in selectedToothIds) {
-                                    selectedServices.add(ServicePerformed(name: s.name, cost: s.cost, toothId: toothId));
-                                  }
-                                }
-                              } else {
-                                selectedServices.removeWhere((item) => item.name == s.name);
-                              }
-                              updateRemaining(totalCost);
-                            });
-                          } : null,
-                        );
-                      }).toList(),
-                    ),
-                    if (selectedServices.isNotEmpty) ...[
-                      const SizedBox(height: 16),
-                      const Text('Applied Services (Tap to Edit Financials):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                      const SizedBox(height: 8),
-                      Container(
-                        constraints: const BoxConstraints(maxHeight: 250),
-                        decoration: BoxDecoration(
-                          color: Colors.grey[100], 
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.grey[300]!),
-                        ),
-                        child: ListView.separated(
-                          shrinkWrap: true,
-                          itemCount: selectedServices.length,
-                          separatorBuilder: (ctx, i) => const Divider(height: 1),
-                          itemBuilder: (context, idx) {
-                            final s = selectedServices[idx];
-                            return ListTile(
-                              dense: true,
-                              title: Text('${s.name} ${s.toothId != null ? "(#${_getToothLabel(s.toothId!)})" : ""}'),
-                              subtitle: Text(
-                                'Exp: \$${s.expense.toStringAsFixed(0)} | Dr: ${s.doctorPercentage.toStringAsFixed(0)}% (\$${s.doctorShare.toStringAsFixed(0)})',
-                                style: TextStyle(fontSize: 11, color: Colors.grey[600]),
-                              ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text('\$${s.cost.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                                  const SizedBox(width: 8),
-                                  IconButton(
-                                    icon: const Icon(Icons.edit, size: 18, color: Colors.blue),
-                                    onPressed: context.read<PermissionProvider>().canModifyData ? () => showEditServiceFinancials(context, idx, s, (updated) {
-                                      setModalState(() {
-                                        selectedServices[idx] = updated;
-                                        updateRemaining(selectedServices.fold(0.0, (sum, s) => sum + s.cost));
-                                      });
-                                    }) : null,
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.remove_circle_outline, size: 18, color: Colors.red),
-                                    onPressed: context.read<PermissionProvider>().canModifyData ? () {
-                                      setModalState(() {
-                                        selectedServices.removeAt(idx);
-                                        updateRemaining(selectedServices.fold(0.0, (sum, s) => sum + s.cost));
-                                      });
-                                    } : null,
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.teal.shade50,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.teal.shade200),
-                        ),
-                        child: Column(
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text('Total Rev (Patient Pays):', style: TextStyle(fontSize: 12)),
-                                Text('\$${totalCost.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                              ],
-                            ),
-                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text('Total Clinic Expense:', style: TextStyle(fontSize: 12, color: Colors.red)),
-                                Text('-\$${totalExpense.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
-                              ],
-                            ),
-                            const Divider(),
-                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text('Est. Doctor Share:', style: TextStyle(fontSize: 12, color: Colors.orange)),
-                                Text('-\$${totalDoctorShare.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.orange)),
-                              ],
-                            ),
-                             Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text('Net Clinic Income:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.green)),
-                                Text('\$${netIncome.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green, fontSize: 13)),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 20),
-                    TextField(
-                      controller: notesController,
-                      maxLines: 2,
-                      decoration: const InputDecoration(labelText: 'Notes', border: OutlineInputBorder()),
-                    ),
-                    const SizedBox(height: 24),
-                    const Text('Payments', style: TextStyle(fontWeight: FontWeight.bold)),
-                         IconButton(
-                          icon: const Icon(Icons.add_circle, color: Colors.green),
-                          onPressed: context.read<PermissionProvider>().canModifyData ? () {
-                            setModalState(() {
-                              payments.add(Payment(amount: 0, date: DateTime.now()));
-                              updateRemaining(totalCost);
-                            });
-                          } : null,
-                        ),
-                    ...payments.asMap().entries.map((entry) {
-                      final idx = entry.key;
-                      final p = entry.value;
-                      final NumberFormat formatter = NumberFormat("#,###.##");
-                      final initialText = p.amount == 0 ? '' : formatter.format(p.amount);
-                      final amtController = TextEditingController(text: initialText);
-                      
-                      rowStates.putIfAbsent(idx, () => {'isUSD': false, 'exchangeRate': 1.0, 'usdAmount': 0.0});
-
-                      return StatefulBuilder(
-                        builder: (context, setRowState) {
-                          final state = rowStates[idx]!;
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 12.0),
-                            child: Column(
-                              children: [
-                                Row(
-                                  children: [
-                                    const Text('IQD'),
-                                    Switch(
-                                      value: state['isUSD'],
-                                      onChanged: (val) => setRowState(() => state['isUSD'] = val),
-                                    ),
-                                    const Text('USD'),
-                                    const Spacer(),
-                                    IconButton(
-                                      icon: const Icon(Icons.remove_circle, color: Colors.red),
-                                      onPressed: context.read<PermissionProvider>().canModifyData ? () {
-                                        setModalState(() {
-                                          payments.removeAt(idx);
-                                          rowStates.remove(idx);
-                                          updateRemaining(totalCost);
-                                        });
-                                      } : null,
-                                    ),
-                                  ],
-                                ),
-                                if (state['isUSD'])
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: TextField(
-                                          decoration: const InputDecoration(labelText: 'USD \$', border: OutlineInputBorder()),
-                                          keyboardType: TextInputType.number,
-                                          onChanged: (val) {
-                                            state['usdAmount'] = double.tryParse(val.replaceAll(',', '')) ?? 0;
-                                            final calculatedIQD = state['usdAmount'] * state['exchangeRate'];
-                                            amtController.text = formatter.format(calculatedIQD);
-                                            payments[idx] = Payment(amount: calculatedIQD, date: p.date, currency: 'USD', exchangeRate: state['exchangeRate'], originalAmount: state['usdAmount']);
-                                            setModalState(() => updateRemaining(totalCost));
-                                          },
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: TextField(
-                                          decoration: const InputDecoration(labelText: 'Rate', border: OutlineInputBorder()),
-                                          keyboardType: TextInputType.number,
-                                          onChanged: (val) {
-                                            state['exchangeRate'] = double.tryParse(val.replaceAll(',', '')) ?? 1.0;
-                                            final calculatedIQD = state['usdAmount'] * state['exchangeRate'];
-                                            amtController.text = formatter.format(calculatedIQD);
-                                            payments[idx] = Payment(amount: calculatedIQD, date: p.date, currency: 'USD', exchangeRate: state['exchangeRate'], originalAmount: state['usdAmount']);
-                                            setModalState(() => updateRemaining(totalCost));
-                                          },
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                const SizedBox(height: 8),
-                                TextField(
-                                  controller: amtController,
-                                  keyboardType: TextInputType.number,
-                                  readOnly: state['isUSD'], 
-                                  decoration: const InputDecoration(labelText: 'Amount (IQD)', border: OutlineInputBorder()),
-                                  onChanged: (val) {
-                                    if (!state['isUSD']) {
-                                      final numericVal = double.tryParse(val.replaceAll(',', '')) ?? 0;
-                                      payments[idx] = Payment(amount: numericVal, date: p.date, currency: 'IQD');
-                                      setModalState(() => updateRemaining(totalCost));
-                                    }
-                                  },
-                                ),
-                                OutlinedButton(
-                                  onPressed: () async {
-                                    final picked = await showDatePicker(context: context, initialDate: p.date, firstDate: DateTime(2000), lastDate: DateTime(2100));
-                                    if (picked != null) setModalState(() => payments[idx] = Payment(amount: p.amount, date: picked, currency: p.currency));
-                                  },
-                                  child: Text(DateFormat('yyyy-MM-dd').format(p.date)),
-                                ),
-                                const Divider(),
-                              ],
-                            ),
-                          );
-                        }
-                      );
-                    }).toList(),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: remainingController,
-                      readOnly: true,
-                      decoration: const InputDecoration(labelText: 'Remaining Balance (Auto)', border: OutlineInputBorder()),
-                    ),
-                    const SizedBox(height: 24),
-                    Row(
-                      children: [
-                        Expanded(child: OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel'))),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: ElevatedButton(
-                            onPressed: context.read<PermissionProvider>().canModifyData ? () {
-                              if (typeController.text.isEmpty) {
-                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please enter treatment type')));
-                                return;
-                              }
-                              final plan = TreatmentPlan(
-                                id: existingPlan?.id ?? const Uuid().v4(),
-                                patientId: widget.patientId,
-                                type: typeController.text,
-                                toothIds: selectedToothIds,
-                                doctorName: doctorController.text,
-                                services: selectedServices,
-                                totalCost: totalCost,
-                                notes: notesController.text,
-                                payments: payments,
-                                date: existingPlan?.date ?? DateTime.now(),
-                              );
-
-                              if (existingPlan == null) context.read<PatientProvider>().addTreatmentPlan(widget.patientId, plan);
-                              else context.read<PatientProvider>().updateTreatmentPlan(widget.patientId, plan);
-                              
-                              if (initialToothId == null) {
-                                // Logic updating cost records (omitted for brevity)
-                              }
-                              Navigator.pop(context);
-                            } : null,
-                            style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
-                            child: const Text('Save Details', style: TextStyle(color: Colors.white)),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
+  Future<void> _showTreatmentPlanDialog(BuildContext context, {String? initialToothId, TreatmentPlan? existingPlan}) async {
+    final patientProvider = context.read<PatientProvider>();
+    final perms = context.read<PermissionProvider>();
+    final patient = patientProvider.getPatientById(widget.patientId);
+    final doctors = _finDoctorOptions();
+    final shares = await _finLoadShares();
+    if (!mounted) return;
+    final toothDoctor = (existingPlan == null && initialToothId != null) ? patient?.toothDoctors[initialToothId] : null;
+    final plan = await showTreatmentPlanSheet(
+      this.context,
+      patientId: widget.patientId,
+      arabic: context.read<L10nProvider>().isArabic,
+      currency: context.read<CostProvider>().currency,
+      catalog: context.read<ServiceProvider>().services,
+      doctors: doctors,
+      doctorPercent: shares.percentFor,
+      toothLabel: _getToothLabel,
+      existingPlan: existingPlan,
+      initialToothId: initialToothId,
+      defaultDoctor: _finDefaultDoctor(doctors, name: toothDoctor),
+      canModify: perms.canModifyData,
+      toothStatuses: patient?.dentalChart ?? const {},
+      toothDoctors: patient?.toothDoctors ?? const {},
+      teethWithRadiographs: {for (final tags in (patient?.radiographTags.values ?? const <List<String>>[])) ...tags},
+      teethWithPlans: {
+        for (final p in (patient?.treatmentPlans ?? const <TreatmentPlan>[]))
+          if (p.id != existingPlan?.id) ...p.toothIds,
+      },
     );
+    if (plan == null || !mounted) return;
+    await patientProvider.saveTreatmentPlanAndTeeth(widget.patientId, plan);
   }
 
   Widget _buildOralExaminationTab(BuildContext context, Patient patient) {
