@@ -1,0 +1,5 @@
+{
+  "ar": "• عرض الكاميرا المباشر يتصل بالكاميرا حتى مع تشغيل بيانات الجوال، ويعيد المحاولة تلقائياً بعد الاتصال بواي فاي الكاميرا.\n• فحص الكاميرا في نافذة «إضافة كاميرا» يعمل أيضاً مع سيرفر أقدم، وتظهر رسالة تطلب تحديث تطبيق السيرفر إذا كان أقدم من أن يدعم الكاميرات.",
+  "en": "• The direct camera view connects to the camera even with mobile data on, and retries by itself after joining the camera's Wi-Fi.\n• The camera check in the \"Add camera\" window also works with an older server, and a server too old for cameras shows a message to update it.",
+  "mandatory": false
+}
