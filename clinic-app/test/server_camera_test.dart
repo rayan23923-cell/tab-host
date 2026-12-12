@@ -5,8 +5,10 @@ import 'dart:typed_data';
 import 'package:azo_clinic/platform/camera_socket.dart';
 import 'package:azo_clinic/providers/l10n_provider.dart';
 import 'package:azo_clinic/providers/permission_provider.dart';
+import 'package:azo_clinic/services/clinic_system_api_service.dart';
 import 'package:azo_clinic/services/server_camera_service.dart';
 import 'package:azo_clinic/widgets/server_camera_live_tab.dart';
+import 'package:azo_clinic/widgets/server_camera_settings_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -37,6 +39,12 @@ class FakeService implements ServerCameraService {
   final List<ServerCameraInfo> cameras;
   @override
   Future<ServerCameraList> list() async => ServerCameraList(cameras: cameras);
+  final checked = <ServerCameraInfo>[];
+  @override
+  Future<CameraCheckReport> check({String? id, ServerCameraInfo? camera, String password = '', required bool arabic}) async {
+    if (camera != null) checked.add(camera);
+    return const CameraCheckReport(ok: true, steps: [CameraCheckStep(key: 'device', ok: true, title: 'الكاميرا ترد', detail: '')]);
+  }
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -179,6 +187,37 @@ void main() {
       expect(live.currentStatus.state, ServerCameraState.error);
       expect(live.currentStatus.code, 'SERVER_UNREACHABLE');
       await live.dispose();
+    });
+  });
+
+  group('camera settings', () {
+    test('server validation errors read in plain words', () {
+      expect(cameraErrorText(ClinicSystemApiException('INVALID_CAMERA', 'Camera name is required'), arabic: true), 'اكتب اسماً للكاميرا.');
+      expect(cameraErrorText(ClinicSystemApiException('INVALID_CAMERA', 'Camera address is required'), arabic: false), contains('address'));
+      expect(cameraErrorText(ClinicSystemApiException('X', 'something else'), arabic: true), 'something else');
+    });
+
+    testWidgets('a new camera can be checked before it has a name, but not saved without one', (tester) async {
+      final service = FakeService(const []);
+      await tester.pumpWidget(ChangeNotifierProvider<L10nProvider>.value(
+        value: FakeL10n(),
+        child: MaterialApp(home: ServerCameraSettingsSheet(service: service)),
+      ));
+      await tester.pump();
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('فحص'));
+      await tester.pumpAndSettle();
+      expect(service.checked.last.name, '');
+      expect(service.checked.last.address, '192.168.1.1');
+      expect(find.text('كل شيء يعمل، والصورة تصل.'), findsOneWidget);
+      await tester.tap(find.text('إغلاق'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('حفظ'));
+      await tester.pump();
+      expect(find.textContaining('اكتب اسماً للكاميرا'), findsOneWidget);
     });
   });
 

@@ -4,7 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/l10n_provider.dart';
+import '../services/clinic_system_api_service.dart';
 import '../services/server_camera_service.dart';
+
+/// A server error about a camera in plain words, in the user's language.
+String cameraErrorText(Object error, {required bool arabic}) {
+  final message = error is ClinicSystemApiException ? error.message : '$error';
+  if (message.contains('name is required')) return arabic ? 'اكتب اسماً للكاميرا.' : 'Type a name for the camera.';
+  if (message.contains('address is required')) {
+    return arabic ? 'اكتب عنوان الكاميرا (IP)، مثل 192.168.1.1.' : "Type the camera's address (IP), such as 192.168.1.1.";
+  }
+  if (message.contains('Port must be')) return arabic ? 'المنفذ يجب أن يكون رقماً بين 1 و65535.' : 'The port must be a number from 1 to 65535.';
+  if (message.contains('Unknown camera type')) return arabic ? 'نوع الكاميرا غير معروف.' : 'Unknown camera type.';
+  return message;
+}
 
 /// Runs a connection check and shows each step with ✓ / ✗, in plain words.
 Future<void> showServerCameraCheckDialog(
@@ -34,7 +47,8 @@ Future<void> showServerCameraCheckDialog(
               );
             }
             if (snap.hasError) {
-              return Text(ar ? 'تعذر تشغيل الفحص على السيرفر: ${snap.error}' : 'Could not run the check on the server: ${snap.error}');
+              final why = cameraErrorText(snap.error!, arabic: ar);
+              return Text(ar ? 'تعذر تشغيل الفحص على السيرفر: $why' : 'Could not run the check on the server: $why');
             }
             final report = snap.data!;
             return SingleChildScrollView(
@@ -171,7 +185,7 @@ class _ServerCameraSettingsSheetState extends State<ServerCameraSettingsSheet> {
                   Text(ar ? 'قد يستغرق البحث حتى 40 ثانية…' : 'This can take up to 40 seconds…'),
                 ]);
               }
-              if (snap.hasError) return Text('${snap.error}');
+              if (snap.hasError) return Text(cameraErrorText(snap.error!, arabic: ar));
               final found = snap.data!;
               if (found.isEmpty) {
                 return Text(ar
@@ -233,7 +247,8 @@ class _ServerCameraSettingsSheetState extends State<ServerCameraSettingsSheet> {
             Text(ar ? 'عناوين السيرفر: ${addresses.join('، ')}' : 'Server addresses: ${addresses.join(', ')}',
                 style: Theme.of(context).textTheme.bodySmall),
           ],
-          if (_error != null) Padding(padding: const EdgeInsets.all(8), child: Text('$_error', style: const TextStyle(color: Colors.red))),
+          if (_error != null)
+            Padding(padding: const EdgeInsets.all(8), child: Text(cameraErrorText(_error!, arabic: ar), style: const TextStyle(color: Colors.red))),
           const SizedBox(height: 8),
           for (var i = 0; i < cams.length; i++)
             Card(
@@ -309,7 +324,25 @@ class _CameraEditorState extends State<_CameraEditor> {
         enabled: _enabled,
       );
 
+  /// What stops a save, in plain words; null when the form is fine.
+  String? _problem({required bool forSave, required bool ar}) {
+    if (forSave && _name.text.trim().isEmpty) return ar ? 'اكتب اسماً للكاميرا، مثل «كرسي 1».' : 'Type a name for the camera, such as "Chair 1".';
+    if (_address.text.trim().isEmpty) return ar ? 'اكتب عنوان الكاميرا (IP)، مثل 192.168.1.1.' : "Type the camera's address (IP), such as 192.168.1.1.";
+    final port = _port.text.trim();
+    if (port.isNotEmpty && _kind != ServerCameraInfo.kindAnesok) {
+      final n = int.tryParse(port);
+      if (n == null || n < 1 || n > 65535) return ar ? 'المنفذ يجب أن يكون رقماً بين 1 و65535.' : 'The port must be a number from 1 to 65535.';
+    }
+    return null;
+  }
+
   Future<void> _save() async {
+    final ar = context.read<L10nProvider>().isArabic;
+    final problem = _problem(forSave: true, ar: ar);
+    if (problem != null) {
+      setState(() => _error = problem);
+      return;
+    }
     setState(() {
       _saving = true;
       _error = null;
@@ -321,7 +354,7 @@ class _CameraEditorState extends State<_CameraEditor> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = '$e';
+          _error = cameraErrorText(e, arabic: ar);
         });
       }
     }
@@ -341,11 +374,13 @@ class _CameraEditorState extends State<_CameraEditor> {
             const SizedBox(height: 8),
             DropdownButtonFormField<String>(
               initialValue: _kind,
+              // Long type names must shorten on a phone instead of overflowing.
+              isExpanded: true,
               decoration: InputDecoration(labelText: ar ? 'النوع' : 'Type'),
               items: [
-                DropdownMenuItem(value: ServerCameraInfo.kindAnesok, child: Text(ar ? 'كاميرا أسنان ANESOK (Wi-Fi)' : 'ANESOK dental camera (Wi-Fi)')),
-                DropdownMenuItem(value: ServerCameraInfo.kindMjpeg, child: Text(ar ? 'كاميرا IP بث MJPEG' : 'IP camera, MJPEG stream')),
-                DropdownMenuItem(value: ServerCameraInfo.kindSnapshot, child: Text(ar ? 'كاميرا IP صورة JPEG' : 'IP camera, JPEG snapshot')),
+                DropdownMenuItem(value: ServerCameraInfo.kindAnesok, child: Text(ar ? 'كاميرا أسنان ANESOK (Wi-Fi)' : 'ANESOK dental camera (Wi-Fi)', overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: ServerCameraInfo.kindMjpeg, child: Text(ar ? 'كاميرا IP بث MJPEG' : 'IP camera, MJPEG stream', overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: ServerCameraInfo.kindSnapshot, child: Text(ar ? 'كاميرا IP صورة JPEG' : 'IP camera, JPEG snapshot', overflow: TextOverflow.ellipsis)),
               ],
               onChanged: (v) => setState(() => _kind = v ?? _kind),
             ),
@@ -384,9 +419,17 @@ class _CameraEditorState extends State<_CameraEditor> {
       ),
       actions: [
         TextButton.icon(
-          onPressed: () => showServerCameraCheckDialog(context,
+          onPressed: () {
+            final problem = _problem(forSave: false, ar: ar);
+            if (problem != null) {
+              setState(() => _error = problem);
+              return;
+            }
+            setState(() => _error = null);
+            showServerCameraCheckDialog(context,
               title: _name.text.trim().isEmpty ? _address.text.trim() : _name.text.trim(),
-              run: () => widget.service.check(camera: _current(), password: _password.text, arabic: ar)),
+              run: () => widget.service.check(camera: _current(), password: _password.text, arabic: ar));
+          },
           icon: const Icon(Icons.network_check),
           label: Text(ar ? 'فحص' : 'Check'),
         ),

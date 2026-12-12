@@ -1,6 +1,7 @@
 package com.clinicsystem.api.routes
 
 import com.clinicsystem.api.camera.CameraCheckResult
+import com.clinicsystem.api.camera.CameraCheckStep
 import com.clinicsystem.api.camera.CameraDiagnostics
 import com.clinicsystem.api.camera.CameraLiveStatus
 import com.clinicsystem.api.camera.CameraOrderRequest
@@ -91,8 +92,28 @@ fun Route.cameraRoutes(cameras: CameraService, diagnostics: CameraDiagnostics, c
         post("/check") {
             call.requirePermission(jwtService, clinicUsers, PERMISSION_CAMERAS)
             val input = call.receive<ServerCamera>()
+            // A check only needs somewhere to look: no name yet is fine, and no address is a failed step, not an error.
+            if (input.address.isBlank()) {
+                call.respond<CameraCheckResult>(
+                    CameraCheckResult(
+                        ok = false,
+                        steps = listOf(
+                            CameraCheckStep(
+                                key = "address",
+                                ok = false,
+                                titleAr = "عنوان الكاميرا",
+                                titleEn = "Camera address",
+                                detailAr = "اكتب عنوان الكاميرا (IP)، مثل 192.168.1.1، ثم أعد الفحص.",
+                                detailEn = "Type the camera's address (IP), such as 192.168.1.1, then check again.",
+                            ),
+                        ),
+                    ),
+                )
+                return@post
+            }
             val existing = input.id.takeIf { it.isNotBlank() }?.let { cameras.camera(it) }
-            val camera = cameraValidating { cameras.normalize(input, existing) }
+            val named = if (input.name.isBlank()) input.copy(name = input.address.trim()) else input
+            val camera = cameraValidating { cameras.normalize(named, existing) }
             call.respond<CameraCheckResult>(withContext(Dispatchers.IO) { diagnostics.check(camera) })
         }
 
