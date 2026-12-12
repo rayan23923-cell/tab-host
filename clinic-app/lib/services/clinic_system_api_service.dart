@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'connection_monitor.dart';
+import 'server_license.dart';
 import '../config/api_config.dart';
 
 /// Thrown for any non-2xx response from the clinic-system API, carrying the
@@ -172,11 +173,35 @@ class ClinicSystemApiService {
       return decoded;
     }
     final error = (decoded is Map ? decoded['error'] : null) as Map?;
-    throw ClinicSystemApiException(
-      (error?['code'] as String?) ?? 'UNKNOWN_ERROR',
-      (error?['message'] as String?) ?? 'Request failed with status ${response.statusCode}',
-      statusCode: response.statusCode,
-    );
+    final code = (error?['code'] as String?) ?? 'UNKNOWN_ERROR';
+    final message = (error?['message'] as String?) ?? 'Request failed with status ${response.statusCode}';
+    // The server's licence refused it (trial over, or stopped from the licensing portal): every screen shows why.
+    if (response.statusCode == 403) ServerLicense.instance.reportBlocked(code, message);
+    throw ClinicSystemApiException(code, message, statusCode: response.statusCode);
+  }
+
+  /// Activates the server with a code from the licensing portal (an admin). Returns the new licence status.
+  Future<Map<String, dynamic>> activateServerLicense(String code) {
+    return _authorized(() async {
+      final response = await http
+          .post(_uri('/api/v1/license/activate'), headers: _authHeaders, body: jsonEncode({'code': code}))
+          .timeout(const Duration(seconds: 40));
+      final body = Map<String, dynamic>.from(_decode(response) as Map);
+      ServerLicense.instance.set(body);
+      return body;
+    });
+  }
+
+  /// Asks the server to check its licence with the licensing portal now.
+  Future<Map<String, dynamic>> checkServerLicense() {
+    return _authorized(() async {
+      final response = await http
+          .post(_uri('/api/v1/license/check'), headers: _authHeaders)
+          .timeout(const Duration(seconds: 40));
+      final body = Map<String, dynamic>.from(_decode(response) as Map);
+      ServerLicense.instance.set(body);
+      return body;
+    });
   }
 
   /// Logs in and stores the resulting tokens. Returns the raw `user` object

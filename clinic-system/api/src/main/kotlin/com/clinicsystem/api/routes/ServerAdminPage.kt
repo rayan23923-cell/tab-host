@@ -97,6 +97,20 @@ internal fun serverAdminPage(): String = """<!doctype html>
         <button id="logout" class="sec" type="button">خروج</button>
       </div>
     </section>
+    <section class="card" id="licenseCard">
+      <div class="top"><h2>ترخيص السيرفر</h2><span class="pill" id="lstate">…</span></div>
+      <p id="lmsg" class="muted" style="margin-top:0"></p>
+      <div class="kv" id="linfo"></div>
+      <form id="licenseForm">
+        <label class="f" for="lcode">رمز التفعيل</label>
+        <input id="lcode" type="text" class="ltr" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" maxlength="40">
+        <div class="hint">الرمز من إدارة النظام. يُربط بهذا الجهاز ويحتاج اتصالاً بالإنترنت عند التفعيل فقط.</div>
+        <div class="row">
+          <button type="submit" id="lactivate">تفعيل</button>
+          <button type="button" class="sec" id="lcheck">تحقّق الآن</button>
+        </div>
+      </form>
+    </section>
     <form id="settingsForm">
       <div id="groups"></div>
       <div class="card">
@@ -164,7 +178,32 @@ internal fun serverAdminPage(): String = """<!doctype html>
     }).catch(function (e) { say('تعذّر الاتصال بالسيرفر: ' + e.message, false); });
   }
 
+  var lstates = { TRIAL: 'تجريبي', ACTIVE: 'مفعّل', EXPIRED: 'انتهت التجربة', STOPPED: 'موقوف' };
+  function showLicense(l) {
+    var pill = ${'$'}('lstate');
+    pill.textContent = lstates[l.state] || l.state;
+    var good = l.state === 'ACTIVE' || l.state === 'TRIAL';
+    pill.style.background = good ? '' : 'var(--badbg)';
+    pill.style.color = good ? '' : 'var(--bad)';
+    ${'$'}('lmsg').textContent = l.message || '';
+    var info = ${'$'}('linfo'); info.innerHTML = '';
+    function row(label, value, ltr) { if (!value) return; info.appendChild(el('b', null, label)); info.appendChild(el('span', ltr ? { 'class': 'ltr' } : null, value)); }
+    row('رقم الجهاز', l.machineId, true);
+    row('مرخّص لـ', l.licensedTo);
+    row('الرمز', l.code, true);
+    if (l.trialEndsAt) row('تنتهي التجربة', new Date(l.trialEndsAt).toLocaleDateString('ar'));
+    if (l.lastCheckAt) row('آخر تحقّق', new Date(l.lastCheckAt).toLocaleString('ar'));
+    var active = l.state === 'ACTIVE' || l.state === 'STOPPED';
+    show('lcode', !active); ${'$'}('lcode').previousElementSibling.classList.toggle('hidden', active);
+    ${'$'}('lcode').nextElementSibling.classList.toggle('hidden', active);
+    show('lactivate', !active); show('lcheck', active);
+  }
+  function loadLicense() {
+    api('license').then(showLicense).catch(function () { show('licenseCard', false); });
+  }
+
   function loadPanel() {
+    loadLicense();
     api('settings').then(function (d) {
       show('login', false); show('setup', false); show('panel', true);
       var info = ${'$'}('info'); info.innerHTML = '';
@@ -253,6 +292,18 @@ internal fun serverAdminPage(): String = """<!doctype html>
       ['p0', 'p1', 'p2'].forEach(function (id) { ${'$'}(id).value = ''; });
       say('تغيّرت كلمة سر السيرفر.', true);
     }).catch(function (e) { say(e.message, false); });
+  });
+
+  ${'$'}('licenseForm').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    ${'$'}('lactivate').disabled = true;
+    api('license/activate', { code: ${'$'}('lcode').value }).then(function (l) {
+      ${'$'}('lcode').value = ''; showLicense(l); say('تم تفعيل السيرفر.', true);
+    }).catch(function (e) { say(e.message, false); }).then(function () { ${'$'}('lactivate').disabled = false; });
+  });
+  ${'$'}('lcheck').addEventListener('click', function () {
+    api('license/check', {}).then(function (l) { showLicense(l); say(l.message, l.state === 'ACTIVE'); })
+      .catch(function (e) { say(e.message, false); });
   });
 
   ${'$'}('restart').addEventListener('click', function () {

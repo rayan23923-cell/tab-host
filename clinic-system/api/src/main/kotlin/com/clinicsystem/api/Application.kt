@@ -50,6 +50,10 @@ import com.clinicsystem.api.routes.queueWindowRoutes
 import com.clinicsystem.api.routes.xrayRoutes
 import com.clinicsystem.api.routes.httpsSetupRoutes
 import com.clinicsystem.api.routes.serverAdminRoutes
+import com.clinicsystem.api.license.LicenseManager
+import com.clinicsystem.api.control.ServerControlCenter
+import com.clinicsystem.api.license.configureLicenseEnforcement
+import com.clinicsystem.api.license.licenseRoutes
 import com.clinicsystem.api.routes.resolveWebUiSource
 import com.clinicsystem.api.routes.webUiRoutes
 import com.clinicsystem.api.https.HttpsService
@@ -284,7 +288,13 @@ fun Application.module(
     cameraService: CameraService = CameraService(
         java.io.File(config.databasePath).absoluteFile.parentFile ?: java.io.File("."),
     ),
+    license: LicenseManager? = null,
 ) {
+    val licenseManager = license ?: LicenseManager.create(
+        config.databasePath,
+        dataSource,
+        runCatching { ServerControlCenter.host?.machineFingerprint() }.getOrNull(),
+    )
     val refreshTokens = ExposedRefreshTokenRepository(database)
     val jwtService = JwtService(config.jwtSecret)
     val authService = AuthService(clinicUsers, refreshTokens, jwtService, config)
@@ -347,10 +357,13 @@ fun Application.module(
     configureRequestLimits(config.maxRequestBodyBytes, config.maxUploadBytes)
     configureRateLimiting(config.authRateLimitPerMinute)
     configureWebSockets()
+    // The server licence: trial, activation from the licensing portal, and stop/start from there.
+    configureLicenseEnforcement(licenseManager)
 
     routing {
         healthRoutes(dataSource, config)
         apiV1Routes()
+        licenseRoutes(licenseManager, clinicUsers, jwtService)
         rateLimit(AUTH_RATE_LIMIT) {
             authRoutes(authService, jwtService)
         }
@@ -401,7 +414,7 @@ fun Application.module(
         cameraRoutes(cameraService, CameraDiagnostics(cameraService), clinicUsers, jwtService)
         realtimeRoutes(clinicUsers, jwtService)
         // Server settings page for the host program (Android app / Windows panel), behind the server password.
-        serverAdminRoutes()
+        serverAdminRoutes(license = { licenseManager })
         // One-time device setup for the offline HTTPS mode (404 when it is off).
         httpsSetupRoutes()
         // Last and lowest-priority: the browser version of the app at "/", when one is available.

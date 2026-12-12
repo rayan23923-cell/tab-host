@@ -54,6 +54,12 @@ interface ServerHostControl {
     fun passwordHash(): String?
 
     fun savePasswordHash(hash: String)
+
+    /**
+     * This device's own ID for the server licence (e.g. Android's ID), or null to let the server find one itself
+     * (the Windows machine ID, `/etc/machine-id`, or a saved random ID). It is hashed before it is sent anywhere.
+     */
+    fun machineFingerprint(): String? = null
 }
 
 object ServerControlCenter {

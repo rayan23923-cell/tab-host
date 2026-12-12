@@ -3,6 +3,9 @@ package com.clinicsystem.api.routes
 import com.clinicsystem.api.control.ServerControlCenter
 import com.clinicsystem.api.control.ServerHostControl
 import com.clinicsystem.api.control.ServerPassword
+import com.clinicsystem.api.license.LicenseActivationException
+import com.clinicsystem.api.license.LicenseManager
+import com.clinicsystem.api.license.LicenseStatus
 import com.clinicsystem.api.plugins.clientAddress
 import com.clinicsystem.api.plugins.isLoopbackAddress
 import io.ktor.http.ContentType
@@ -20,6 +23,8 @@ import io.ktor.server.routing.route
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -45,6 +50,7 @@ import kotlinx.serialization.json.putJsonArray
 fun Route.serverAdminRoutes(
     host: () -> ServerHostControl? = { ServerControlCenter.host },
     clock: () -> Long = System::currentTimeMillis,
+    license: () -> LicenseManager? = { null },
 ) {
     val sessions = ConcurrentHashMap<String, Long>()
     val failures = ConcurrentHashMap<String, MutableList<Long>>()
@@ -257,6 +263,32 @@ fun Route.serverAdminRoutes(
             val mine = call.request.cookies[COOKIE]
             sessions.keys.removeIf { it != mine }
             call.json(buildJsonObject { put("ok", true) })
+        }
+
+        get("/api/license") {
+            val l = license() ?: return@get call.error("غير متاح.", HttpStatusCode.NotFound)
+            if (host() == null || !call.signedIn()) return@get call.error("سجّل الدخول أولاً.", HttpStatusCode.Unauthorized)
+            call.json(Json.encodeToJsonElement(LicenseStatus.serializer(), l.status()).jsonObject)
+        }
+
+        post("/api/license/activate") {
+            val body = call.postBody(needSession = true) ?: return@post
+            val l = license() ?: return@post call.error("غير متاح.", HttpStatusCode.NotFound)
+            val code = body.text("code").trim()
+            if (code.isEmpty()) return@post call.error("اكتب رمز التفعيل.", HttpStatusCode.BadRequest)
+            val status = try {
+                withContext(Dispatchers.IO) { l.activate(code) }
+            } catch (e: LicenseActivationException) {
+                return@post call.error(e.message, if (e.unreachable) HttpStatusCode.ServiceUnavailable else HttpStatusCode.BadRequest)
+            }
+            call.json(Json.encodeToJsonElement(LicenseStatus.serializer(), status).jsonObject)
+        }
+
+        post("/api/license/check") {
+            call.postBody(needSession = true) ?: return@post
+            val l = license() ?: return@post call.error("غير متاح.", HttpStatusCode.NotFound)
+            withContext(Dispatchers.IO) { l.checkIn() }
+            call.json(Json.encodeToJsonElement(LicenseStatus.serializer(), l.status()).jsonObject)
         }
 
         post("/api/restart") {

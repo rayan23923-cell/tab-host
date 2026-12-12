@@ -46,6 +46,7 @@ object TestSupport {
         dbFile: File,
         extraEnv: Map<String, String> = emptyMap(),
         smsSender: SmsSender = NoOpSmsSender,
+        license: ((javax.sql.DataSource) -> com.clinicsystem.api.license.LicenseManager)? = null,
     ): AppConfig {
         val uploadsDir = Files.createTempDirectory("clinicsystem-api-test-uploads").toFile()
         uploadsDir.deleteOnExit()
@@ -72,7 +73,8 @@ object TestSupport {
         val clinicUsers = ExposedClinicUserRepository(database)
         runBlocking { AdminBootstrap.ensureAdminExists(clinics, clinicUsers, config.adminBootstrapEmail, config.adminBootstrapPassword) }
 
-        application { module(dataSource, database, config, clinics, clinicUsers, smsSender) }
+        val licenseManager = license?.invoke(dataSource)
+        application { module(dataSource, database, config, clinics, clinicUsers, smsSender, license = licenseManager) }
         return config
     }
 }

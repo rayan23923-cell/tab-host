@@ -1,6 +1,7 @@
 package com.clinichost.app.service
 
 import android.content.Context
+import android.provider.Settings
 import com.clinicsystem.api.control.ApplyResult
 import com.clinicsystem.api.control.HostSetting
 import com.clinicsystem.api.control.ServerHostControl
@@ -87,6 +88,11 @@ class AndroidServerHostControl(context: Context) : ServerHostControl {
     override fun savePasswordHash(hash: String) {
         settings.serverPasswordHash = hash
     }
+
+    /** The server licence is bound to this device: Android's ID (stays the same until a factory reset). */
+    override fun machineFingerprint(): String? =
+        runCatching { Settings.Secure.getString(app.contentResolver, Settings.Secure.ANDROID_ID) }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
 
     private companion object {
         const val NET = "الشبكة والاتصال"
