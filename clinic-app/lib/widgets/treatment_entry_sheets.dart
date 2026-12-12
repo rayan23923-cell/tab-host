@@ -353,6 +353,10 @@ Future<TreatmentPlan?> showTreatmentPlanSheet(
   String? initialToothId,
   DoctorOption? defaultDoctor,
   bool canModify = true,
+  Map<String, String> toothStatuses = const {},
+  Map<String, String> toothDoctors = const {},
+  Set<String> teethWithRadiographs = const {},
+  Set<String> teethWithPlans = const {},
 }) {
   return showModalBottomSheet<TreatmentPlan>(
     context: context,
@@ -370,6 +374,10 @@ Future<TreatmentPlan?> showTreatmentPlanSheet(
       initialToothId: initialToothId,
       defaultDoctor: defaultDoctor,
       canModify: canModify,
+      toothStatuses: toothStatuses,
+      toothDoctors: toothDoctors,
+      teethWithRadiographs: teethWithRadiographs,
+      teethWithPlans: teethWithPlans,
     ),
   );
 }
@@ -386,6 +394,10 @@ class TreatmentPlanSheet extends StatefulWidget {
   final String? initialToothId;
   final DoctorOption? defaultDoctor;
   final bool canModify;
+  final Map<String, String> toothStatuses;
+  final Map<String, String> toothDoctors;
+  final Set<String> teethWithRadiographs;
+  final Set<String> teethWithPlans;
   const TreatmentPlanSheet({
     super.key,
     required this.patientId,
@@ -399,6 +411,10 @@ class TreatmentPlanSheet extends StatefulWidget {
     this.initialToothId,
     this.defaultDoctor,
     this.canModify = true,
+    this.toothStatuses = const {},
+    this.toothDoctors = const {},
+    this.teethWithRadiographs = const {},
+    this.teethWithPlans = const {},
   });
 
   @override
@@ -662,6 +678,10 @@ class _TreatmentPlanSheetState extends State<TreatmentPlanSheet> {
                   isMultiSelect: true,
                   selectedTeeth: _teeth,
                   onSelectionChanged: widget.canModify ? (sel) => setState(() => _teeth = List.of(sel)) : null,
+                  toothStatuses: widget.toothStatuses,
+                  toothDoctors: widget.toothDoctors,
+                  teethWithRadiographs: widget.teethWithRadiographs,
+                  teethWithPlans: widget.teethWithPlans,
                 )
               : Text(t('اضغط السهم لاختيار الأسنان من المخطط', 'Tap the arrow to pick teeth on the chart'), style: TextStyle(color: hint)),
         ),

@@ -1,6 +1,7 @@
 import 'package:azo_clinic/models/cost.dart';
 import 'package:azo_clinic/models/service_item.dart';
 import 'package:azo_clinic/models/treatment_plan.dart';
+import 'package:azo_clinic/widgets/tooth_selection_chart.dart';
 import 'package:azo_clinic/widgets/treatment_entry_sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -129,5 +130,36 @@ void main() {
     expect(saved!.paidAmount, 25000);
     expect(saved!.doctorId, 'u1');
     expect(saved!.department, 'Clinic');
+  });
+
+  testWidgets('tooth chart: tap picks a tooth, jaw chip picks the jaw, shows the doctor from the main chart', (tester) async {
+    var selection = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(
+          builder: (context, setState) => ToothSelectionChart(
+            isMultiSelect: true,
+            selectedTeeth: selection,
+            onSelectionChanged: (s) => setState(() => selection = s),
+            toothStatuses: const {'16': 'filled'},
+            toothDoctors: const {'16': 'Dr Ali'},
+          ),
+        ),
+      ),
+    ));
+    expect(find.byType(ToothDoctorBadge), findsOneWidget);
+    expect(ToothDoctorBadge.initial('د. علي'), 'ع');
+    await tester.tap(find.text('16'));
+    await tester.pump();
+    expect(selection, ['16']);
+    await tester.tap(find.text('Upper jaw'));
+    await tester.pump();
+    expect(selection.length, 16);
+    await tester.tap(find.text('Upper jaw'));
+    await tester.pump();
+    expect(selection, isEmpty);
+    await tester.tap(find.text('Child'));
+    await tester.pump();
+    expect(find.text('A'), findsNWidgets(4));
   });
 }

@@ -4628,13 +4628,16 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
       initialToothId: initialToothId,
       defaultDoctor: _finDefaultDoctor(doctors, name: toothDoctor),
       canModify: perms.canModifyData,
+      toothStatuses: patient?.dentalChart ?? const {},
+      toothDoctors: patient?.toothDoctors ?? const {},
+      teethWithRadiographs: {for (final tags in (patient?.radiographTags.values ?? const <List<String>>[])) ...tags},
+      teethWithPlans: {
+        for (final p in (patient?.treatmentPlans ?? const <TreatmentPlan>[]))
+          if (p.id != existingPlan?.id) ...p.toothIds,
+      },
     );
     if (plan == null || !mounted) return;
-    if (existingPlan == null) {
-      patientProvider.addTreatmentPlan(widget.patientId, plan);
-    } else {
-      patientProvider.updateTreatmentPlan(widget.patientId, plan);
-    }
+    await patientProvider.saveTreatmentPlanAndTeeth(widget.patientId, plan);
   }
 
   Widget _buildOralExaminationTab(BuildContext context, Patient patient) {
