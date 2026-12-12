@@ -86,7 +86,13 @@ class PerioChartView extends StatelessWidget {
     this.onCellTap,
     this.onToothTap,
     this.onToothLongPress,
+    this.showUpper = true,
+    this.showLower = true,
   });
+
+  /// Which jaws are drawn (full screen can show one jaw at a time).
+  final bool showUpper;
+  final bool showLower;
 
   static const double cellHeight = 15;
   static const double labelWidth = 74;
@@ -148,13 +154,17 @@ class PerioChartView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _sideLabels(context),
-            _archSide(context, upper: true, side: 'B'),
-            const SizedBox(height: 6),
-            _archSide(context, upper: true, side: 'L'),
-            _jawDivider(context),
-            _archSide(context, upper: false, side: 'L'),
-            const SizedBox(height: 6),
-            _archSide(context, upper: false, side: 'B'),
+            if (showUpper) ...[
+              _archSide(context, upper: true, side: 'B'),
+              const SizedBox(height: 6),
+              _archSide(context, upper: true, side: 'L'),
+            ],
+            if (showUpper && showLower) _jawDivider(context),
+            if (showLower) ...[
+              _archSide(context, upper: false, side: 'L'),
+              const SizedBox(height: 6),
+              _archSide(context, upper: false, side: 'B'),
+            ],
           ],
         ),
       ),

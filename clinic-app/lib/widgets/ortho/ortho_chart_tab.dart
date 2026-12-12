@@ -7,6 +7,7 @@ import 'package:intl/intl.dart' show DateFormat;
 
 import '../../models/ortho_record.dart';
 import '../../utils/widget_capture.dart';
+import '../chart_focus.dart';
 import '../glass_ui.dart';
 import 'ortho_chart_view.dart';
 import 'ortho_labels.dart';
@@ -83,6 +84,30 @@ class OrthoChartTabState extends State<OrthoChartTab> {
   final TextEditingController _notes = TextEditingController();
   final FocusNode _notesFocus = FocusNode();
 
+  // full screen: the chart on a page of its own, with the tools in a panel beside it
+  final ValueNotifier<int> _focusTick = ValueNotifier(0);
+  final GlobalKey _focusChartKey = GlobalKey();
+  final FocusNode _focusNotesFocus = FocusNode();
+  bool _focusOpen = false;
+  bool _focusPanel = true;
+  bool _autoFit = true;
+  Size? _fittedArea;
+
+  // outside full screen: fitted to the width until zoomed by hand
+  bool _userZoomed = false;
+  double? _fittedWidth;
+
+  /// Whether the chart is open on its own full-screen page (for tests).
+  bool get isFullscreen => _focusOpen;
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _focusTick.value++; // the full-screen page shows the same state
+  }
+
+  FocusNode get _activeNotesFocus => _focusOpen ? _focusNotesFocus : _notesFocus;
+
   String _t(String ar, String en) => widget.isArabic ? ar : en;
   OrthoLabels get _l => OrthoLabels(widget.isArabic);
 
@@ -135,6 +160,8 @@ class OrthoChartTabState extends State<OrthoChartTab> {
     if (_dirty && _draft != null) widget.onSave(_draft!);
     _notes.dispose();
     _notesFocus.dispose();
+    _focusNotesFocus.dispose();
+    _focusTick.dispose();
     super.dispose();
   }
 
@@ -340,7 +367,7 @@ class OrthoChartTabState extends State<OrthoChartTab> {
     final v = _draft;
     if (v == null || !widget.canEdit) return;
     if (v.taggedTeeth.contains(tooth)) {
-      _notesFocus.requestFocus();
+      _activeNotesFocus.requestFocus();
       return;
     }
     final text = _notes.text;
@@ -348,7 +375,7 @@ class OrthoChartTabState extends State<OrthoChartTab> {
     _notes.text = next;
     _notes.selection = TextSelection.collapsed(offset: next.length);
     _change(v.copyWith(notes: next));
-    _notesFocus.requestFocus();
+    _activeNotesFocus.requestFocus();
   }
 
   Future<void> _toothSheet(int tooth) async {
@@ -409,7 +436,7 @@ class OrthoChartTabState extends State<OrthoChartTab> {
                   title: Text(_noteAbout(v.notes, tooth)),
                   onTap: () {
                     Navigator.pop(ctx);
-                    _notesFocus.requestFocus();
+                    _activeNotesFocus.requestFocus();
                   },
                 ),
               if (widget.canEdit && !tagged)
@@ -634,7 +661,7 @@ class OrthoChartTabState extends State<OrthoChartTab> {
 
   // ------------------------------------------------------------------ printing
 
-  Future<Uint8List?> _capture() => captureBoundaryPng(_chartKey, pixelRatio: 2.5, settle: const Duration(milliseconds: 100));
+  Future<Uint8List?> _capture() => captureBoundaryPng(_focusOpen ? _focusChartKey : _chartKey, pixelRatio: 2.5, settle: const Duration(milliseconds: 100));
 
   OrthoPrintPage _page(OrthoVisit v, Uint8List? png, int index, int count) => OrthoPrintPage(
     visit: v,
@@ -689,7 +716,168 @@ class OrthoChartTabState extends State<OrthoChartTab> {
     final v = _draft;
     return Directionality(
       textDirection: widget.isArabic ? TextDirection.rtl : TextDirection.ltr,
-      child: GlassBackground(child: v == null ? _empty(context) : _body(context, v)),
+      child: GlassBackground(
+        child: v == null ? _empty(context) : (_focusOpen ? _focusPlaceholder(context) : _body(context, v)),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------ full screen
+
+  /// Opens the chart alone on the screen, fitted so no scrolling is needed, with
+  /// the tools in a panel beside it (or under it when the screen stands up).
+  Future<void> openFullscreen() async {
+    if (_focusOpen || _draft == null) return;
+    final before = _zoom;
+    setState(() {
+      _focusOpen = true;
+      _autoFit = true;
+      _fittedArea = null;
+    });
+    await openChartFocus(context, listenable: _focusTick, builder: _focusPage);
+    if (!mounted) return;
+    setState(() {
+      _focusOpen = false;
+      _zoom = before;
+    });
+  }
+
+  Widget _focusPlaceholder(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        GlassCard(
+          child: GlassEmpty(icon: Icons.fullscreen_rounded, text: _t('المخطط مفتوح بملء الشاشة.', 'The chart is open in full screen.')),
+        ),
+      ],
+    );
+  }
+
+  void _zoomBy(double step) => setState(() {
+        _autoFit = false;
+        _zoom = (_zoom + step).clamp(0.3, 2.0).toDouble();
+      });
+
+  void _fitNow() => setState(() {
+        _autoFit = true;
+        _fittedArea = null;
+      });
+
+  /// Fits the chart to [area] once after the page opens, turns or the panel is shown or hidden.
+  void _maybeFit(Size area) {
+    if (!_autoFit || _fittedArea == area) return;
+    _fittedArea = area;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final natural = _focusChartKey.currentContext?.size;
+      if (!mounted || natural == null) {
+        _fittedArea = null;
+        return;
+      }
+      final z = chartFitZoom(natural, area, min: 0.3, max: 2.0);
+      if ((z - _zoom).abs() > 0.005) setState(() => _zoom = z);
+    });
+  }
+
+  Widget _focusPage(BuildContext ctx) {
+    final v = _draft;
+    if (v == null) return const SizedBox.shrink();
+    final visits = _visits;
+    final index = visits.indexWhere((e) => e.id == v.id);
+    final rail = ChartFocusRail(
+      children: [
+        ChartRailButton(
+          key: const ValueKey('ortho-focus-exit'),
+          icon: Icons.fullscreen_exit_rounded,
+          tooltip: _t('خروج من ملء الشاشة', 'Exit full screen'),
+          onPressed: () => Navigator.of(ctx).maybePop(),
+        ),
+        if (chartFocusCanRotate)
+          ChartRailButton(
+            icon: Icons.screen_rotation_alt_rounded,
+            tooltip: _t('تدوير الشاشة', 'Rotate screen'),
+            onPressed: () => rotateChartFocus(ctx),
+          ),
+        ChartRailButton(
+          key: const ValueKey('ortho-focus-panel'),
+          icon: Icons.tune_rounded,
+          tooltip: _focusPanel ? _t('إخفاء الأدوات', 'Hide tools') : _t('إظهار الأدوات', 'Show tools'),
+          selected: _focusPanel,
+          color: kOrthoPurple,
+          onPressed: () => setState(() {
+            _focusPanel = !_focusPanel;
+            _autoFit = true;
+          }),
+        ),
+        const ChartRailDivider(),
+        ChartRailButton(
+          icon: Icons.zoom_in,
+          tooltip: _t('تكبير', 'Zoom in'),
+          onPressed: _zoom < 2.0 ? () => _zoomBy(0.15) : null,
+        ),
+        ChartRailLabel('${(_zoom * 100).round()}%', onTap: _fitNow),
+        ChartRailButton(
+          icon: Icons.zoom_out,
+          tooltip: _t('تصغير', 'Zoom out'),
+          onPressed: _zoom > 0.31 ? () => _zoomBy(-0.15) : null,
+        ),
+        ChartRailButton(
+          key: const ValueKey('ortho-focus-fit'),
+          icon: Icons.fit_screen_outlined,
+          tooltip: _t('كل الأسنان بالشاشة', 'Fit all teeth'),
+          onPressed: _fitNow,
+        ),
+        const ChartRailDivider(),
+        ChartRailButton(
+          icon: widget.isArabic ? Icons.chevron_right : Icons.chevron_left,
+          tooltip: _t('الزيارة السابقة', 'Previous visit'),
+          onPressed: index > 0 ? () => _go(visits[index - 1]) : null,
+        ),
+        ChartRailLabel('${index + 1}/${visits.length}'),
+        ChartRailButton(
+          icon: widget.isArabic ? Icons.chevron_left : Icons.chevron_right,
+          tooltip: _t('الزيارة التالية', 'Next visit'),
+          onPressed: index < visits.length - 1 ? () => _go(visits[index + 1]) : null,
+        ),
+      ],
+    );
+    final panel = _focusPanel
+        ? ListView(
+            padding: const EdgeInsets.fromLTRB(6, 6, 6, 16),
+            children: [
+              _header(context, v),
+              const SizedBox(height: 8),
+              _toolBar(context, v),
+              const SizedBox(height: 8),
+              if (widget.canEdit && _toolOptions(() {}) != null) ...[
+                GlassCard(padding: const EdgeInsets.all(10), child: _toolOptions(() {})!),
+                const SizedBox(height: 8),
+              ],
+              _logCard(context, v),
+              const SizedBox(height: 8),
+              _notesCard(context, v, focus: _focusNotesFocus),
+            ],
+          )
+        : null;
+    final chart = LayoutBuilder(
+      builder: (_, c) {
+        _maybeFit(Size(c.maxWidth, c.maxHeight));
+        return Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SingleChildScrollView(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.all(8),
+                child: _Zoomed(scale: _zoom, child: _chartView(v, _focusChartKey)),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    return Directionality(
+      textDirection: widget.isArabic ? TextDirection.rtl : TextDirection.ltr,
+      child: GlassBackground(child: ChartFocusLayout(rail: rail, panel: panel, chart: chart)),
     );
   }
 
@@ -721,24 +909,49 @@ class OrthoChartTabState extends State<OrthoChartTab> {
     );
   }
 
+  /// The header, the tools and the chart stay in place; the visits, the log and the notes
+  /// scroll under them. On a short screen everything scrolls together.
   Widget _body(BuildContext context, OrthoVisit v) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-      children: [
-        _header(context, v),
-        const SizedBox(height: 10),
-        if (widget.canEdit) _toolBar(context, v),
-        if (widget.canEdit) const SizedBox(height: 10),
-        _viewBar(context, v),
-        const SizedBox(height: 10),
-        _chart(context, v),
-        const SizedBox(height: 10),
-        _timeline(context, v),
-        const SizedBox(height: 10),
-        _logCard(context, v),
-        const SizedBox(height: 10),
-        _notesCard(context, v),
-      ],
+    return LayoutBuilder(
+      builder: (context, c) {
+        final top = <Widget>[
+          _header(context, v),
+          const SizedBox(height: 6),
+          _toolBar(context, v),
+          const SizedBox(height: 6),
+        ];
+        final rest = <Widget>[
+          _timeline(context, v),
+          const SizedBox(height: 10),
+          _logCard(context, v),
+          const SizedBox(height: 10),
+          _notesCard(context, v),
+        ];
+        if (c.maxHeight < 560) {
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 24),
+            children: [...top, _chart(context, v, c.maxWidth - 20), const SizedBox(height: 10), ...rest],
+          );
+        }
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+              child: Column(mainAxisSize: MainAxisSize.min, children: top),
+            ),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: c.maxHeight * 0.5),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: _chart(context, v, c.maxWidth - 20),
+              ),
+            ),
+            Expanded(
+              child: ListView(padding: const EdgeInsets.fromLTRB(10, 10, 10, 24), children: rest),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -749,79 +962,96 @@ class OrthoChartTabState extends State<OrthoChartTab> {
         ? _t('جارٍ الحفظ…', 'Saving…')
         : (_dirty ? _t('تغييرات لم تُحفظ بعد', 'Unsaved changes') : _t('محفوظ', 'Saved'));
     return GlassCard(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      child: Row(
         children: [
-          Row(
-            children: [
-              const Icon(Icons.linear_scale, color: kOrthoPurple),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
+          IconButton(
+            tooltip: _t('الزيارة السابقة', 'Previous visit'),
+            visualDensity: VisualDensity.compact,
+            onPressed: index > 0 ? () => _go(visits[index - 1]) : null,
+            icon: Icon(widget.isArabic ? Icons.chevron_right : Icons.chevron_left),
+          ),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
                   '${_t('الزيارة', 'Visit')} ${index + 1} ${_t('من', 'of')} ${visits.length}',
                   key: const ValueKey('ortho-visit-title'),
-                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                  maxLines: 1,
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
                 ),
-              ),
-              GlassChip(
-                text: status,
-                color: _dirty || _saving ? kGlassOrange : kGlassTeal,
-                icon: _dirty || _saving ? Icons.sync : Icons.cloud_done_outlined,
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '${widget.patientName} · ${_fmt(v.date)}${v.doctor.isNotEmpty ? ' · ${_t('د.', 'Dr.')} ${v.doctor}' : ''}',
-            style: TextStyle(color: Theme.of(context).hintColor, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              IconButton(
-                tooltip: _t('الزيارة السابقة', 'Previous visit'),
-                onPressed: index > 0 ? () => _go(visits[index - 1]) : null,
-                icon: Icon(widget.isArabic ? Icons.chevron_right : Icons.chevron_left),
-              ),
-              IconButton(
-                tooltip: _t('الزيارة التالية', 'Next visit'),
-                onPressed: index >= 0 && index < visits.length - 1 ? () => _go(visits[index + 1]) : null,
-                icon: Icon(widget.isArabic ? Icons.chevron_left : Icons.chevron_right),
-              ),
-              if (widget.canEdit)
-                OutlinedButton.icon(onPressed: _pickDate, icon: const Icon(Icons.event, size: 18), label: Text(_fmt(v.date))),
-              if (widget.canEdit)
-                ActionChip(
-                  key: const ValueKey('ortho-new-visit'),
-                  avatar: const Icon(Icons.add, size: 18, color: Colors.white),
-                  backgroundColor: kOrthoPurple,
-                  label: Text(_t('زيارة جديدة', 'New visit'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
-                  onPressed: newVisit,
+                InkWell(
+                  onTap: widget.canEdit ? _pickDate : null,
+                  child: Text(
+                    '${_fmt(v.date)}${v.doctor.isNotEmpty ? ' · ${_t('د.', 'Dr.')} ${v.doctor}' : ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor, fontWeight: FontWeight.w600),
+                  ),
                 ),
-              IconButton(
-                key: const ValueKey('ortho-star'),
-                tooltip: _t('زيارة مهمة', 'Important visit'),
-                onPressed: widget.canEdit ? () => _change(v.copyWith(starred: !v.starred)) : null,
-                icon: Icon(v.starred ? Icons.star : Icons.star_border, color: const Color(0xFFF5B400)),
-              ),
-              PopupMenuButton<bool>(
-                tooltip: _t('طباعة', 'Print'),
-                icon: const Icon(Icons.print_outlined),
-                onSelected: (all) => _print(all: all),
-                itemBuilder: (_) => [
-                  PopupMenuItem(value: false, child: Text(_t('طباعة هذه الزيارة', 'Print this visit'))),
-                  PopupMenuItem(value: true, child: Text(_t('طباعة كل الزيارات', 'Print all visits'))),
-                ],
-              ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: _t('الزيارة التالية', 'Next visit'),
+            visualDensity: VisualDensity.compact,
+            onPressed: index >= 0 && index < visits.length - 1 ? () => _go(visits[index + 1]) : null,
+            icon: Icon(widget.isArabic ? Icons.chevron_left : Icons.chevron_right),
+          ),
+          const Spacer(),
+          Tooltip(
+            message: status,
+            child: Icon(
+              _dirty || _saving ? Icons.sync : Icons.cloud_done_outlined,
+              size: 20,
+              color: _dirty || _saving ? kGlassOrange : kGlassTeal,
+            ),
+          ),
+          IconButton(
+            key: const ValueKey('ortho-star'),
+            tooltip: _t('زيارة مهمة', 'Important visit'),
+            visualDensity: VisualDensity.compact,
+            onPressed: widget.canEdit ? () => _change(v.copyWith(starred: !v.starred)) : null,
+            icon: Icon(v.starred ? Icons.star : Icons.star_border, color: const Color(0xFFF5B400)),
+          ),
+          if (widget.canEdit)
+            IconButton(
+              key: const ValueKey('ortho-new-visit'),
+              tooltip: _t('زيارة جديدة', 'New visit'),
+              visualDensity: VisualDensity.compact,
+              onPressed: newVisit,
+              icon: const Icon(Icons.add_circle, color: kOrthoPurple),
+            ),
+          PopupMenuButton<String>(
+            key: const ValueKey('ortho-more'),
+            tooltip: _t('المزيد', 'More'),
+            onSelected: (a) {
+              switch (a) {
+                case 'date':
+                  _pickDate();
+                  break;
+                case 'print':
+                  _print(all: false);
+                  break;
+                case 'print_all':
+                  _print(all: true);
+                  break;
+                case 'delete':
+                  _delete();
+                  break;
+              }
+            },
+            itemBuilder: (_) => [
               if (widget.canEdit)
-                IconButton(
-                  tooltip: _t('حذف الزيارة', 'Delete visit'),
-                  onPressed: _delete,
-                  icon: const Icon(Icons.delete_outline, color: kGlassRed),
+                PopupMenuItem(value: 'date', child: ListTile(leading: const Icon(Icons.event), title: Text(_t('تغيير التاريخ', 'Change date')))),
+              PopupMenuItem(value: 'print', child: ListTile(leading: const Icon(Icons.print_outlined), title: Text(_t('طباعة هذه الزيارة', 'Print this visit')))),
+              PopupMenuItem(value: 'print_all', child: ListTile(leading: const Icon(Icons.print), title: Text(_t('طباعة كل الزيارات', 'Print all visits')))),
+              if (widget.canEdit)
+                PopupMenuItem(
+                  value: 'delete',
+                  child: ListTile(leading: const Icon(Icons.delete_outline, color: kGlassRed), title: Text(_t('حذف الزيارة', 'Delete visit'))),
                 ),
             ],
           ),
@@ -896,7 +1126,8 @@ class OrthoChartTabState extends State<OrthoChartTab> {
     }
   }
 
-  Widget _toolBar(BuildContext context, OrthoVisit v) {
+  /// The settings of the current tool, such as the wire's material and size.
+  Widget? _toolOptions(VoidCallback refresh) {
     Widget chips(List<String> values, String current, String Function(String) label, ValueChanged<String> onPick) => Wrap(
       spacing: 6,
       runSpacing: 6,
@@ -905,86 +1136,269 @@ class OrthoChartTabState extends State<OrthoChartTab> {
           ChoiceChip(
             label: Text(label(val)),
             selected: current == val,
-            onSelected: (_) => setState(() => onPick(val)),
+            onSelected: (_) {
+              setState(() => onPick(val));
+              refresh();
+            },
           ),
       ],
     );
-    Widget? options;
     switch (_tool) {
       case OrthoTool.bracket:
-        options = chips(const ['metal', 'ceramic', 'self_ligating'], _bracketMaterial, _l.bracketMaterial, (m) => _bracketMaterial = m);
-        break;
+        return chips(const ['metal', 'ceramic', 'self_ligating'], _bracketMaterial, _l.bracketMaterial, (m) => _bracketMaterial = m);
       case OrthoTool.chain:
-        options = chips(kOrthoColors.keys.toList(), _chainColor, _l.color, (c) => _chainColor = c);
-        break;
+        return chips(kOrthoColors.keys.toList(), _chainColor, _l.color, (c) => _chainColor = c);
       case OrthoTool.coil:
-        options = chips(const ['open', 'closed'], _coilKind, (k) => k == 'closed' ? _t('مغلق', 'Closed') : _t('مفتوح', 'Open'), (k) => _coilKind = k);
-        break;
+        return chips(const ['open', 'closed'], _coilKind, (k) => k == 'closed' ? _t('مغلق', 'Closed') : _t('مفتوح', 'Open'), (k) => _coilKind = k);
       case OrthoTool.elastic:
-        options = Column(
+        return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             chips(OrthoElastic.all, _elasticKind, _l.elasticKind, (k) {
               _elasticKind = k;
               _pending.clear();
             }),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             chips(const ['1/8', '3/16', '1/4', '5/16', '3/8'], _elasticSize, (s) => '$s"', (s) => _elasticSize = s),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             chips(const ['light', 'medium', 'heavy'], _elasticForce, _l.force, (f) => _elasticForce = f),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             chips(kOrthoColors.keys.toList(), _elasticColor, _l.color, (c) => _elasticColor = c),
           ],
         );
-        break;
       case OrthoTool.wire:
-        options = Column(
+        return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             chips(OrthoWire.materials, _wireMaterial, (m) => orthoWireMaterialName(m, isArabic: widget.isArabic), (m) => _wireMaterial = m),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             chips(OrthoWire.sections, _wireSection, (s) => orthoWireSectionName(s, isArabic: widget.isArabic), (s) {
               _wireSection = s;
               final sizes = OrthoWire.sizes[s] ?? const [];
               if (!sizes.contains(_wireSize) && sizes.isNotEmpty) _wireSize = sizes.first;
             }),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             chips(OrthoWire.sizes[_wireSection] ?? const [], _wireSize, (s) => s, (s) => _wireSize = s),
           ],
         );
-        break;
       default:
-        break;
+        return null;
     }
+  }
+
+  /// A short line for the current tool's settings, shown on its button.
+  String? _toolSummary() {
+    switch (_tool) {
+      case OrthoTool.bracket:
+        return _l.bracketMaterial(_bracketMaterial);
+      case OrthoTool.chain:
+        return _l.color(_chainColor);
+      case OrthoTool.coil:
+        return _coilKind == 'closed' ? _t('مغلق', 'Closed') : _t('مفتوح', 'Open');
+      case OrthoTool.elastic:
+        return '${_l.elasticKind(_elasticKind)} · $_elasticSize" · ${_l.force(_elasticForce)}';
+      case OrthoTool.wire:
+        return '${orthoWireMaterialName(_wireMaterial, isArabic: widget.isArabic)} · '
+            '${orthoWireSectionName(_wireSection, isArabic: widget.isArabic)} · $_wireSize';
+      default:
+        return null;
+    }
+  }
+
+  /// Opens the current tool's settings in a sheet, so they don't push the teeth down.
+  Future<void> openToolOptions() async {
+    if (_toolOptions(() {}) == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Directionality(
+          textDirection: widget.isArabic ? TextDirection.rtl : TextDirection.ltr,
+          child: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Icon(_toolIcon(_tool), color: kOrthoPurple),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(toolLabel(_tool), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                      ),
+                      FilledButton(
+                        key: const ValueKey('ortho-tool-options-done'),
+                        style: FilledButton.styleFrom(backgroundColor: kOrthoPurple),
+                        onPressed: () => Navigator.pop(ctx),
+                        child: Text(_t('تم', 'Done')),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _toolOptions(() => setSheet(() {}))!,
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Opens the view settings (which teeth, grid, layers) in a sheet.
+  Future<void> openViewOptions() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final v = _draft;
+          if (v == null) return const SizedBox.shrink();
+          void update(VoidCallback fn) {
+            setState(fn);
+            setSheet(() {});
+          }
+
+          return Directionality(
+            textDirection: widget.isArabic ? TextDirection.rtl : TextDirection.ltr,
+            child: SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(_t('العرض', 'View'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                    const SizedBox(height: 12),
+                    SegmentedButton<OrthoDentition>(
+                      segments: [
+                        ButtonSegment(value: OrthoDentition.permanent, label: Text(_t('دائمة', 'Permanent'))),
+                        ButtonSegment(value: OrthoDentition.mixed, label: Text(_t('مختلطة', 'Mixed'))),
+                        ButtonSegment(value: OrthoDentition.primary, label: Text(_t('لبنية', 'Primary'))),
+                      ],
+                      selected: {_draft!.dentition},
+                      onSelectionChanged: (sel) {
+                        final d = _draft!;
+                        update(() => _pending.clear());
+                        if (widget.canEdit) {
+                          _change(d.copyWith(dentition: sel.first));
+                        } else {
+                          update(() => _draft = d.copyWith(dentition: sel.first));
+                        }
+                        setSheet(() {});
+                      },
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(_t('شبكة القياس', 'Grid')),
+                      value: _showGrid,
+                      onChanged: (on) => update(() => _showGrid = on),
+                    ),
+                    const Divider(),
+                    Text(_t('الطبقات', 'Layers'), style: const TextStyle(fontWeight: FontWeight.w800)),
+                    for (final l in OrthoLayer.values)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(_layerName(l)),
+                        value: !_hidden.contains(l),
+                        onChanged: (_) => update(() => _hidden.contains(l) ? _hidden.remove(l) : _hidden.add(l)),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  String _dentitionName(OrthoDentition d) {
+    switch (d) {
+      case OrthoDentition.permanent:
+        return _t('دائمة', 'Permanent');
+      case OrthoDentition.mixed:
+        return _t('مختلطة', 'Mixed');
+      case OrthoDentition.primary:
+        return _t('لبنية', 'Primary');
+    }
+  }
+
+  /// One row of tools, then one row with the tool's hint, its settings button and the view buttons.
+  Widget _toolBar(BuildContext context, OrthoVisit v) {
+    final summary = _toolSummary();
     return GlassCard(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                for (final t in OrthoTool.values)
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(end: 6),
-                    child: ChoiceChip(
-                      key: ValueKey('ortho-tool-${t.name}'),
-                      avatar: Icon(_toolIcon(t), size: 18, color: _tool == t ? Colors.white : kOrthoPurple),
-                      label: Text(toolLabel(t)),
-                      selected: _tool == t,
-                      selectedColor: kOrthoPurple,
-                      labelStyle: TextStyle(color: _tool == t ? Colors.white : null, fontWeight: FontWeight.w700),
-                      showCheckmark: false,
-                      onSelected: (_) => selectTool(t),
+          if (widget.canEdit)
+            SizedBox(
+              height: 40,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final t in OrthoTool.values)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 6),
+                      child: ChoiceChip(
+                        key: ValueKey('ortho-tool-${t.name}'),
+                        visualDensity: VisualDensity.compact,
+                        avatar: Icon(_toolIcon(t), size: 17, color: _tool == t ? Colors.white : kOrthoPurple),
+                        label: Text(toolLabel(t)),
+                        selected: _tool == t,
+                        selectedColor: kOrthoPurple,
+                        labelStyle: TextStyle(color: _tool == t ? Colors.white : null, fontWeight: FontWeight.w700),
+                        showCheckmark: false,
+                        onSelected: (_) {
+                          // A second tap on the chosen tool opens its settings.
+                          if (_tool == t) {
+                            openToolOptions();
+                          } else {
+                            selectTool(t);
+                          }
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          Row(
+            children: [
+              if (widget.canEdit && summary != null)
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 4),
+                    child: ActionChip(
+                      key: const ValueKey('ortho-tool-options'),
+                      visualDensity: VisualDensity.compact,
+                      avatar: const Icon(Icons.tune_rounded, size: 17, color: kOrthoPurple),
+                      label: Text(summary, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      onPressed: openToolOptions,
                     ),
                   ),
-              ],
-            ),
+                ),
+              if (widget.canEdit && summary == null)
+                Expanded(
+                  child: Text(
+                    _toolHint(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: Theme.of(context).hintColor),
+                  ),
+                ),
+              if (!widget.canEdit || summary != null) const Spacer(),
+              _viewBar(context, v),
+            ],
           ),
-          const SizedBox(height: 6),
-          Text(_toolHint(), style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
-          if (options != null) ...[const SizedBox(height: 8), options],
+          if (widget.canEdit && summary != null)
+            Text(
+              _toolHint(),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: Theme.of(context).hintColor),
+            ),
         ],
       ),
     );
@@ -1007,52 +1421,39 @@ class OrthoChartTabState extends State<OrthoChartTab> {
     }
   }
 
+  void _zoomTo(double z) => setState(() {
+        if (_focusOpen) {
+          _autoFit = false;
+        } else {
+          _userZoomed = true;
+        }
+        _zoom = z.clamp(0.3, 2.0).toDouble();
+      });
+
   Widget _viewBar(BuildContext context, OrthoVisit v) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    Widget icon(IconData i, String tip, VoidCallback? onTap, {Key? key}) => IconButton(
+          key: key,
+          tooltip: tip,
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+          padding: EdgeInsets.zero,
+          onPressed: onTap,
+          icon: Icon(i, size: 22),
+        );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        SegmentedButton<OrthoDentition>(
-          segments: [
-            ButtonSegment(value: OrthoDentition.permanent, label: Text(_t('دائمة', 'Permanent'))),
-            ButtonSegment(value: OrthoDentition.mixed, label: Text(_t('مختلطة', 'Mixed'))),
-            ButtonSegment(value: OrthoDentition.primary, label: Text(_t('لبنية', 'Primary'))),
-          ],
-          selected: {v.dentition},
-          onSelectionChanged: (s) {
-            setState(() => _pending.clear());
-            if (widget.canEdit) {
-              _change(v.copyWith(dentition: s.first));
-            } else {
-              setState(() => _draft = v.copyWith(dentition: s.first));
-            }
-          },
+        TextButton.icon(
+          key: const ValueKey('ortho-view'),
+          style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+          onPressed: openViewOptions,
+          icon: const Icon(Icons.layers_outlined, size: 19),
+          label: Text(_dentitionName(v.dentition)),
         ),
-        FilterChip(
-          label: Text(_t('شبكة القياس', 'Grid')),
-          selected: _showGrid,
-          onSelected: (on) => setState(() => _showGrid = on),
-        ),
-        PopupMenuButton<OrthoLayer>(
-          tooltip: _t('الطبقات', 'Layers'),
-          onSelected: (l) => setState(() => _hidden.contains(l) ? _hidden.remove(l) : _hidden.add(l)),
-          itemBuilder: (_) => [
-            for (final l in OrthoLayer.values)
-              CheckedPopupMenuItem(value: l, checked: !_hidden.contains(l), child: Text(_layerName(l))),
-          ],
-          child: Chip(avatar: const Icon(Icons.layers_outlined, size: 18), label: Text(_t('الطبقات', 'Layers'))),
-        ),
-        IconButton(
-          tooltip: _t('تصغير', 'Zoom out'),
-          onPressed: _zoom > 0.6 ? () => setState(() => _zoom = _zoom - 0.15 < 0.55 ? 0.55 : _zoom - 0.15) : null,
-          icon: const Icon(Icons.zoom_out),
-        ),
-        IconButton(
-          tooltip: _t('تكبير', 'Zoom in'),
-          onPressed: _zoom < 2.0 ? () => setState(() => _zoom = _zoom + 0.15 > 2.0 ? 2.0 : _zoom + 0.15) : null,
-          icon: const Icon(Icons.zoom_in),
-        ),
+        icon(Icons.zoom_out, _t('تصغير', 'Zoom out'), _zoom > 0.31 ? () => _zoomTo(_zoom - 0.15) : null),
+        icon(Icons.zoom_in, _t('تكبير', 'Zoom in'), _zoom < 2.0 ? () => _zoomTo(_zoom + 0.15) : null),
+        if (!_focusOpen)
+          icon(Icons.fullscreen_rounded, _t('ملء الشاشة', 'Full screen'), openFullscreen, key: const ValueKey('ortho-fullscreen')),
       ],
     );
   }
@@ -1060,9 +1461,37 @@ class OrthoChartTabState extends State<OrthoChartTab> {
   bool get _twoToothTool =>
       _tool == OrthoTool.wire || _tool == OrthoTool.chain || _tool == OrthoTool.coil || _tool == OrthoTool.ligature;
 
-  Widget _chart(BuildContext context, OrthoVisit v) {
-    final chart = RepaintBoundary(
-      key: _chartKey,
+  Widget _chart(BuildContext context, OrthoVisit v, double width) {
+    _fitWidth(width);
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: SingleChildScrollView(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: _Zoomed(scale: _zoom, child: _chartView(v, _chartKey)),
+        ),
+      ),
+    );
+  }
+
+  /// Until the zoom is changed by hand, the chart is sized to show every tooth across the screen.
+  void _fitWidth(double width) {
+    if (_userZoomed || _focusOpen || width <= 0 || _fittedWidth == width) return;
+    _fittedWidth = width;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final natural = _chartKey.currentContext?.size;
+      if (!mounted || natural == null || natural.width <= 0) {
+        _fittedWidth = null;
+        return;
+      }
+      final z = (width / natural.width).clamp(0.3, 1.2).toDouble();
+      if ((z - _zoom).abs() > 0.005) setState(() => _zoom = z);
+    });
+  }
+
+  Widget _chartView(OrthoVisit v, GlobalKey key) {
+    return RepaintBoundary(
+      key: key,
       child: OrthoChartView(
         visit: v,
         dentalChart: widget.dentalChart,
@@ -1075,13 +1504,6 @@ class OrthoChartTabState extends State<OrthoChartTab> {
         onToothLongPress: widget.canEdit ? tagTooth : null,
         onDrag: widget.canEdit && _twoToothTool ? dragTeeth : null,
         onWireTap: widget.canEdit ? editWire : null,
-      ),
-    );
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: _Zoomed(scale: _zoom, child: chart),
       ),
     );
   }
@@ -1182,7 +1604,7 @@ class OrthoChartTabState extends State<OrthoChartTab> {
     );
   }
 
-  Widget _notesCard(BuildContext context, OrthoVisit v) {
+  Widget _notesCard(BuildContext context, OrthoVisit v, {FocusNode? focus}) {
     return GlassCard(
       padding: const EdgeInsets.all(12),
       child: Column(
@@ -1193,7 +1615,7 @@ class OrthoChartTabState extends State<OrthoChartTab> {
           TextField(
             key: const ValueKey('ortho-notes'),
             controller: _notes,
-            focusNode: _notesFocus,
+            focusNode: focus ?? _notesFocus,
             enabled: widget.canEdit,
             minLines: 3,
             maxLines: 8,
