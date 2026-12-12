@@ -1,0 +1,5 @@
+{
+  "ar": "• السيرفر أصبح تطبيقاً مستقلاً (Clinic Host) بتحديثاته الخاصة، وتطبيق العيادة صار للعيادة فقط ويتصل بالسيرفر عبر الشبكة.\n• الجهاز الذي ما زال سيرفره داخل تطبيق العيادة تظهر له بطاقة في شاشة Clinic Host: بضغطة واحدة يُثبَّت تطبيق السيرفر وتُنقل إليه قاعدة البيانات والصور والشهادات وكل الإعدادات على نفس المنفذ، دون تسجيل خروج أحد.\n• بعد النقل، التحديث التالي لتطبيق العيادة يثبّت نسخة العيادة فقط.",
+  "en": "• The server is now its own app (Clinic Host) with its own updates, and the clinic app is clinic-only, reaching the server over the network.\n• A device whose server still runs inside the clinic app gets a card in its Clinic Host screen: one tap installs the server app and moves the database, photos, certificates and every setting to it on the same port, without logging anyone out.\n• After the move, the clinic app's next update installs the clinic-only edition.",
+  "mandatory": false
+}
