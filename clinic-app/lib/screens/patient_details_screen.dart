@@ -84,6 +84,7 @@ import '../widgets/glass_ui.dart';
 import '../widgets/treatment_plan_card.dart';
 import '../widgets/treatment_entry_sheets.dart';
 import '../services/doctor_share_store.dart';
+import '../services/service_catalog_store.dart';
 
 /// Sentinel for the Folio tab's case-label filter chip that groups guided-capture photos with
 /// no case label at all, distinct from `null` (which means "All Photos", no filter).
@@ -137,6 +138,7 @@ class PatientDetailsScreen extends StatefulWidget {
 
 class _PatientDetailsScreenState extends State<PatientDetailsScreen> with TickerProviderStateMixin {
   final DoctorShareStore _finShares = DoctorShareStore();
+  final ServiceCatalogStore _finCatalog = ServiceCatalogStore();
   late TabController _mainTabController;
   late TabController _innerPatientTabController;
   final _picker = ImagePicker();
@@ -4118,6 +4120,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     final perms = context.read<PermissionProvider>();
     final doctors = _finDoctorOptions();
     final shares = await _finLoadShares();
+    final lists = await _finPriceLists();
     if (!mounted) return;
     final cost = await showAddCostSheet(
       this.context,
@@ -4129,6 +4132,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
       doctorPercent: shares.percentFor,
       defaultDoctor: _finDefaultDoctor(doctors),
       canModify: perms.canModifyData,
+      lists: lists,
     );
     if (cost != null && mounted) costProvider.addCost(cost);
   }
@@ -4671,12 +4675,33 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     return _finShares;
   }
 
+  /// Saved services with prices and the doctors' fixed shares, for the treatment windows.
+  Future<PriceLists> _finPriceLists() async {
+    final perms = context.read<PermissionProvider>();
+    final clinicId = perms.currentUser?.clinicId ?? 'main_clinic';
+    final legacy = context.read<ServiceProvider>().services;
+    try {
+      await _finCatalog.load(clinicId, legacy: legacy).timeout(const Duration(seconds: 3));
+    } catch (_) {
+      // The cached list (if any) is already loaded; the window still opens and fills in later.
+    }
+    return PriceLists(
+      services: _finCatalog,
+      shares: _finShares,
+      clinicId: clinicId,
+      canEditServices: perms.canModifyData,
+      // Same rule as the clinic accounts screen, where the shares were set before.
+      canEditPercents: perms.canModifyData && (perms.currentUser?.defaultRole == UserRole.admin || perms.canAccess('system_users')),
+    );
+  }
+
   Future<void> _showTreatmentPlanDialog(BuildContext context, {String? initialToothId, TreatmentPlan? existingPlan}) async {
     final patientProvider = context.read<PatientProvider>();
     final perms = context.read<PermissionProvider>();
     final patient = patientProvider.getPatientById(widget.patientId);
     final doctors = _finDoctorOptions();
     final shares = await _finLoadShares();
+    final lists = await _finPriceLists();
     if (!mounted) return;
     final toothDoctor = (existingPlan == null && initialToothId != null) ? patient?.toothDoctors[initialToothId] : null;
     final plan = await showTreatmentPlanSheet(
@@ -4699,6 +4724,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         for (final p in (patient?.treatmentPlans ?? const <TreatmentPlan>[]))
           if (p.id != existingPlan?.id) ...p.toothIds,
       },
+      lists: lists,
     );
     if (plan == null || !mounted) return;
     await patientProvider.saveTreatmentPlanAndTeeth(widget.patientId, plan);

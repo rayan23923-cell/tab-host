@@ -118,7 +118,8 @@ void main() {
           patientId: 'p1', arabic: false, currency: 'IQD', catalog: _catalog, doctors: _doctors, doctorPercent: (id) => 50, defaultDoctor: _doctors.first);
       return null;
     });
-    await tester.tap(find.text('Scaling'));
+    // Saved services show their price on the chip.
+    await tester.tap(find.text('Scaling  25,000'));
     await tester.pump();
     await tester.tap(find.text('All of it'));
     await tester.pump();
