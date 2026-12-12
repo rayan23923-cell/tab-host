@@ -236,7 +236,12 @@ void main() {
         saver: (context, patientId, bytes) async {},
       )));
       await tester.pump();
-      expect(sockets.values.every((s) => s.closed), isTrue);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(lives.values.where((l) => l.isRunning), isEmpty);
+      expect(
+        {for (final e in sockets.entries) e.key: e.value.closed},
+        {'a': true, 'b': true},
+      );
     });
 
     testWidgets('an error shows the server reason and a check button', (tester) async {
