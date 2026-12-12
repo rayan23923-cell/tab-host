@@ -2432,4 +2432,54 @@ class ClinicSystemApiService {
       return _decode(response) as Map<String, dynamic>;
     });
   }
+
+  // ---------------------------------------------------------------------------------------------
+  // Cameras relayed by the server machine (clinic-system /api/v1/cameras). The browser can't speak a
+  // camera's own protocol, so the server reads the camera and passes the pictures on (live view over
+  // the WebSocket `/api/v1/cameras/{id}/live`, see ServerCameraSocket).
+
+  Future<Map<String, dynamic>> getServerCameras() {
+    return _authorized(() async {
+      final response = await http.get(_uri('/api/v1/cameras'), headers: _authHeaders).timeout(const Duration(seconds: 15));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> saveServerCamera(Map<String, dynamic> camera) {
+    return _authorized(() async {
+      final response = await http.post(_uri('/api/v1/cameras'), headers: _authHeaders, body: jsonEncode(camera)).timeout(const Duration(seconds: 15));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> deleteServerCamera(String id) {
+    return _authorized(() async {
+      final response = await http.delete(_uri('/api/v1/cameras/${Uri.encodeComponent(id)}'), headers: _authHeaders).timeout(const Duration(seconds: 15));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<Map<String, dynamic>> orderServerCameras(List<String> ids) {
+    return _authorized(() async {
+      final response = await http.put(_uri('/api/v1/cameras/order'), headers: _authHeaders, body: jsonEncode({'ids': ids})).timeout(const Duration(seconds: 15));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  /// Connection check of a saved camera ([id]) or of settings not saved yet ([camera]).
+  Future<Map<String, dynamic>> checkServerCamera({String? id, Map<String, dynamic>? camera}) {
+    return _authorized(() async {
+      final response = id != null
+          ? await http.post(_uri('/api/v1/cameras/${Uri.encodeComponent(id)}/check'), headers: _authHeaders).timeout(const Duration(seconds: 60))
+          : await http.post(_uri('/api/v1/cameras/check'), headers: _authHeaders, body: jsonEncode(camera)).timeout(const Duration(seconds: 60));
+      return _decode(response) as Map<String, dynamic>;
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> discoverServerCameras() {
+    return _authorized(() async {
+      final response = await http.post(_uri('/api/v1/cameras/discover'), headers: _authHeaders).timeout(const Duration(seconds: 90));
+      return (_decode(response) as List).cast<Map<String, dynamic>>();
+    });
+  }
 }

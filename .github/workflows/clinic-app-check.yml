@@ -50,7 +50,13 @@ jobs:
         working-directory: clinic-app
         run: |
           flutter pub get
-          flutter test test/app_edition_test.dart test/perio test/ortho test/dental_chart test/treatment_entry_sheets_test.dart test/price_lists_test.dart
+          flutter test test/app_edition_test.dart test/perio test/ortho test/dental_chart test/treatment_entry_sheets_test.dart test/price_lists_test.dart test/server_camera_test.dart
+
+      - name: Server camera relay tests
+        working-directory: clinic-system
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :api:test --tests 'com.clinicsystem.api.camera.*' --tests 'com.clinicsystem.api.CameraRouteTest'
 
       - name: Build both editions
         working-directory: clinic-app
