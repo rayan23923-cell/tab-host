@@ -1,0 +1,5 @@
+{
+  "ar": "• فحص الكاميرا في نافذة «إضافة كاميرا» يعمل قبل كتابة الاسم، ويكفيه العنوان.\n• عند نقص حقل (الاسم أو العنوان أو منفذ غير صحيح) تظهر رسالة واضحة بالعربية بدل رسالة الخطأ.\n• قائمة نوع الكاميرا لم تعد تخرج عن عرض شاشة الهاتف.",
+  "en": "• The camera check in the \"Add camera\" window works before a name is typed; the address is enough.\n• A missing field (name, address or a wrong port) now shows a plain message instead of an error.\n• The camera type list no longer runs off the edge of a phone screen.",
+  "mandatory": false
+}
