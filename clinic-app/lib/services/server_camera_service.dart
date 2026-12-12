@@ -338,13 +338,16 @@ class ServerCameraLive {
     _running = false;
     _retry?.cancel();
     _retry = null;
-    await _sub?.cancel();
-    _sub = null;
-    final socket = _socket;
-    _socket = null;
-    await socket?.close();
     // A fresh start sets a new baseline for the camera's button counter.
     _lastPresses = null;
+    final sub = _sub;
+    final socket = _socket;
+    _sub = null;
+    _socket = null;
+    // Start closing the socket before waiting on anything, so the server sees the viewer leave at once.
+    final closing = socket?.close();
+    await sub?.cancel();
+    await closing;
   }
 
   Future<void> dispose() async {
