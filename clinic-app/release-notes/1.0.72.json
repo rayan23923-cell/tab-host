@@ -1,0 +1,5 @@
+{
+  "ar": "• زر «ملء الشاشة» في مخطط الأسنان: يفتح المخطط وحده على الشاشة ويُخفي رأس المريض وأشرطة الهاتف، ليسهل التعديل على الأجهزة الصغيرة.\n• على الهاتف يدور المخطط أفقيًا تلقائيًا، وزر «تدوير الشاشة» يبدّل بين الأفقي والعمودي، والخروج يعيد الدوران الطبيعي للجهاز.\n• التكبير ونوع الأسنان ووضع التحريك أو الرسم تبقى كما هي عند الدخول والخروج، وما تحفظه بملء الشاشة يظهر فورًا.",
+  "en": "• A Full screen button on the dental chart: the chart fills the screen on its own, hiding the patient header and the phone's bars, for easier editing on small devices.\n• On phones the chart turns to landscape; a Rotate button switches between landscape and portrait, and leaving gives rotation back to the device.\n• Zoom, permanent/primary view and move/draw mode carry over both ways, and what you save in full screen shows at once.",
+  "mandatory": false
+}
