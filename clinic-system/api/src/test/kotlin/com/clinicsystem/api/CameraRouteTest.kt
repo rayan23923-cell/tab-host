@@ -62,6 +62,30 @@ class CameraRouteTest {
     }
 
     @Test
+    fun `a check before saving needs no name, and a missing address is a failed step`() = testApplication {
+        installTestApp(dbFile)
+        FakeHttpCamera().use { cam ->
+            val auth = "Bearer ${client.loginAsAdmin().accessToken}"
+            val noName = client.post("/api/v1/cameras/check") {
+                header(HttpHeaders.Authorization, auth)
+                contentType(ContentType.Application.Json)
+                setBody("""{"name":"","kind":"mjpeg","address":"127.0.0.1","port":${cam.port},"path":"/video"}""")
+            }
+            assertEquals(HttpStatusCode.OK, noName.status, noName.bodyAsText())
+            assertTrue(noName.bodyAsText().contains("\"ok\":true"), noName.bodyAsText())
+
+            val noAddress = client.post("/api/v1/cameras/check") {
+                header(HttpHeaders.Authorization, auth)
+                contentType(ContentType.Application.Json)
+                setBody("""{"name":"","kind":"anesok","address":"  "}""")
+            }
+            assertEquals(HttpStatusCode.OK, noAddress.status, noAddress.bodyAsText())
+            assertTrue(noAddress.bodyAsText().contains("\"ok\":false"), noAddress.bodyAsText())
+            assertTrue(noAddress.bodyAsText().contains("\"key\":\"address\""), noAddress.bodyAsText())
+        }
+    }
+
+    @Test
     fun `admin adds orders and deletes cameras, and a browser watches one live`() = testApplication {
         installTestApp(dbFile)
         FakeHttpCamera().use { cam ->
