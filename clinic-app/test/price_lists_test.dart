@@ -154,9 +154,10 @@ void main() {
       await tester.pump();
       expect(find.text('0%'), findsOneWidget);
       for (var i = 0; i < 6; i++) {
+        // Each step reads the share shown, so let the window rebuild between taps.
         await tester.tap(find.byIcon(Icons.add_rounded).first);
+        await tester.pump();
       }
-      await tester.pump();
       expect(find.text('30%'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('fix-doctor-percent')));
       await tester.pumpAndSettle();
