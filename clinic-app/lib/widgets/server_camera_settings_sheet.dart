@@ -374,11 +374,13 @@ class _CameraEditorState extends State<_CameraEditor> {
             const SizedBox(height: 8),
             DropdownButtonFormField<String>(
               initialValue: _kind,
+              // Long type names must shorten on a phone instead of overflowing.
+              isExpanded: true,
               decoration: InputDecoration(labelText: ar ? 'النوع' : 'Type'),
               items: [
-                DropdownMenuItem(value: ServerCameraInfo.kindAnesok, child: Text(ar ? 'كاميرا أسنان ANESOK (Wi-Fi)' : 'ANESOK dental camera (Wi-Fi)')),
-                DropdownMenuItem(value: ServerCameraInfo.kindMjpeg, child: Text(ar ? 'كاميرا IP بث MJPEG' : 'IP camera, MJPEG stream')),
-                DropdownMenuItem(value: ServerCameraInfo.kindSnapshot, child: Text(ar ? 'كاميرا IP صورة JPEG' : 'IP camera, JPEG snapshot')),
+                DropdownMenuItem(value: ServerCameraInfo.kindAnesok, child: Text(ar ? 'كاميرا أسنان ANESOK (Wi-Fi)' : 'ANESOK dental camera (Wi-Fi)', overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: ServerCameraInfo.kindMjpeg, child: Text(ar ? 'كاميرا IP بث MJPEG' : 'IP camera, MJPEG stream', overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem(value: ServerCameraInfo.kindSnapshot, child: Text(ar ? 'كاميرا IP صورة JPEG' : 'IP camera, JPEG snapshot', overflow: TextOverflow.ellipsis)),
               ],
               onChanged: (v) => setState(() => _kind = v ?? _kind),
             ),
