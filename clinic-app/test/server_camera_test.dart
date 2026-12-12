@@ -210,8 +210,9 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text('1. الأولى'), findsOneWidget);
-      expect(find.text('2. الثانية'), findsOneWidget);
+      // Numbered chips in the clinic's order; the picture is labelled with the same number.
+      expect(find.descendant(of: find.byKey(const ValueKey('camera-chip-a')), matching: find.text('1. الأولى')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('camera-chip-b')), matching: find.text('2. الثانية')), findsOneWidget);
       expect(sockets.keys, ['a']);
 
       sockets['a']!.status('live', presses: 1);
