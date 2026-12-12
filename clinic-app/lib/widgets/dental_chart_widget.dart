@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../models/treatment_plan.dart';
@@ -55,7 +56,29 @@ class DentalChartWidget extends StatefulWidget {
     this.onStatusChange,
     this.isStatic = false,
     this.forceView,
-  }) : super(key: key);
+  })  : _fullscreen = null,
+        super(key: key);
+
+  /// The same chart on its own full-screen page (see [_DentalChartFullscreenPage]).
+  DentalChartWidget._fullscreen(DentalChartWidget source, _FullscreenLink link)
+      : dentalChart = source.dentalChart,
+        dentalSurfaces = source.dentalSurfaces,
+        surfaceStatuses = source.surfaceStatuses,
+        teethWithRadiographs = source.teethWithRadiographs,
+        primaryTeeth = source.primaryTeeth,
+        toothDoctors = source.toothDoctors,
+        treatmentPlans = source.treatmentPlans,
+        onToothTap = source.onToothTap,
+        onSurfaceTap = source.onSurfaceTap,
+        onRadiographTap = source.onRadiographTap,
+        onStatusChange = source.onStatusChange,
+        isStatic = false,
+        forceView = null,
+        _fullscreen = link,
+        super(key: null);
+
+  /// Set only on the full-screen copy: carries the zoom/view/mode back and forth.
+  final _FullscreenLink? _fullscreen;
 
   @override
   State<DentalChartWidget> createState() => _DentalChartWidgetState();
@@ -100,6 +123,36 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
 
   bool get _canEdit => widget.onStatusChange != null && !widget.isStatic;
 
+  // full screen: the page shows a copy of this chart that follows [_source]
+  bool get _isFullscreen => widget._fullscreen != null;
+  ValueNotifier<DentalChartWidget>? _source;
+  double? _lastWidth;
+
+  @override
+  void initState() {
+    super.initState();
+    final link = widget._fullscreen;
+    if (link != null) {
+      _zoom = link.zoom;
+      _isPrimaryView = link.primary;
+      _drawMode = link.drawMode;
+      _showHelp = false; // every pixel goes to the teeth
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant DentalChartWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // New data (a status was saved, ...) -> the open full-screen page shows it too.
+    // After this frame, because the page can't be rebuilt while this one builds.
+    if (_source != null) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        final source = _source;
+        if (source != null && mounted) source.value = widget;
+      });
+    }
+  }
+
   // Horizontal scroll of the chart; starts centred on the midline so the front
   // teeth of both sides are visible on a phone.
   final ScrollController _hScroll = ScrollController();
@@ -120,6 +173,8 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
     _commitTimer?.cancel();
     _flashTimer?.cancel();
     _hScroll.dispose();
+    _source?.dispose();
+    _source = null;
     super.dispose();
   }
 
@@ -153,6 +208,15 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
         final chartWidth = _isPrimaryView ? 520.0 : 800.0;
         final fits = constraints.maxWidth >= chartWidth + 32;
         final drawMode = _canEdit && (_drawMode ?? fits);
+        if (_lastWidth != constraints.maxWidth) {
+          // rotated or resized: centre the front teeth again
+          _lastWidth = constraints.maxWidth;
+          _centred = false;
+        }
+        widget._fullscreen
+          ?..zoom = _zoom
+          ..primary = _isPrimaryView
+          ..drawMode = _drawMode;
         _centreChart();
         return Directionality(
           textDirection: TextDirection.rtl,
@@ -310,10 +374,90 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
             btn(Icons.zoom_in, 'تكبير', _zoom < _maxZoom - 0.01 ? () => _setZoom(_zoom + 0.15) : null),
             Container(width: 1, height: 26, color: scheme.outlineVariant),
             btn(Icons.fit_screen_outlined, 'كل الأسنان بالشاشة', () => _setZoom(fit)),
+            Container(width: 1, height: 26, color: scheme.outlineVariant),
+            if (_isFullscreen && _canRotate) btn(Icons.screen_rotation_alt_rounded, 'تدوير الشاشة', _rotate),
+            if (_isFullscreen)
+              btn(Icons.fullscreen_exit_rounded, 'خروج من ملء الشاشة', () => Navigator.of(context).maybePop())
+            else
+              btn(Icons.fullscreen_rounded, 'ملء الشاشة', _openFullscreen),
           ],
         ),
       ),
     );
+  }
+
+  // ----------------------------------------------------------- full screen ---
+
+  static const _landscape = [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight];
+  static const _portrait = [DeviceOrientation.portraitUp];
+
+  /// Phones and tablets can be turned; on Windows/web the window just fills.
+  bool get _canRotate =>
+      !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
+
+  /// Opens the chart on a page of its own with the status and navigation bars
+  /// hidden. A phone turns to landscape so the whole arch fits; the rotate
+  /// button turns it back, and leaving gives the screen back to the device.
+  Future<void> _openFullscreen() async {
+    if (_source != null || !mounted) return;
+    final link = _FullscreenLink(zoom: _zoom, primary: _isPrimaryView, drawMode: _drawMode);
+    final source = _source = ValueNotifier<DentalChartWidget>(widget);
+    final phone = _canRotate && MediaQuery.sizeOf(context).shortestSide < 600;
+    _cancelDrawing();
+    try {
+      // not awaited: the page opens at once and the device turns while it fades in
+      unawaited(_setSystemUi(SystemUiMode.immersiveSticky));
+      if (phone) unawaited(_setOrientations(_landscape));
+      await Navigator.of(context).push<void>(
+        PageRouteBuilder<void>(
+          transitionDuration: const Duration(milliseconds: 220),
+          reverseTransitionDuration: const Duration(milliseconds: 180),
+          pageBuilder: (_, __, ___) => _DentalChartFullscreenPage(source: source, link: link),
+          transitionsBuilder: (_, animation, __, child) => FadeTransition(opacity: animation, child: child),
+        ),
+      );
+    } finally {
+      if (_canRotate) unawaited(_setOrientations(const [])); // back to the device's own rotation
+      unawaited(_setSystemUi(SystemUiMode.edgeToEdge));
+      if (identical(_source, source)) _source = null;
+      source.dispose();
+      if (mounted) {
+        setState(() {
+          _zoom = link.zoom;
+          _isPrimaryView = link.primary;
+          _drawMode = link.drawMode;
+          _centred = false;
+        });
+      }
+    }
+  }
+
+  /// Turns the full-screen chart between landscape and portrait.
+  Future<void> _rotate() async {
+    final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
+    _cancelDrawing();
+    await _setOrientations(landscape ? _portrait : _landscape);
+  }
+
+  static Future<void> _setOrientations(List<DeviceOrientation> orientations) async {
+    try {
+      await SystemChrome.setPreferredOrientations(orientations);
+    } on PlatformException {
+      // ignore
+    } on MissingPluginException {
+      // ignore
+    }
+  }
+
+  /// Hides/restores the status and navigation bars. A platform without this (tests, desktops) keeps them.
+  static Future<void> _setSystemUi(SystemUiMode mode) async {
+    try {
+      await SystemChrome.setEnabledSystemUIMode(mode);
+    } on PlatformException {
+      // ignore
+    } on MissingPluginException {
+      // ignore
+    }
   }
 
   Widget _loopHint(BuildContext context) {
@@ -1697,6 +1841,37 @@ class _ToothDrawPadState extends State<_ToothDrawPad> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// What the chart's own page and the chart in the patient screen share: the
+/// zoom, which teeth are shown and the move/draw mode.
+class _FullscreenLink {
+  double zoom;
+  bool primary;
+  bool? drawMode;
+
+  _FullscreenLink({required this.zoom, required this.primary, required this.drawMode});
+}
+
+/// The dental chart alone on the screen, for editing on small devices. It
+/// follows [source], so a saved status shows here at once.
+class _DentalChartFullscreenPage extends StatelessWidget {
+  final ValueNotifier<DentalChartWidget> source;
+  final _FullscreenLink link;
+
+  const _DentalChartFullscreenPage({required this.source, required this.link});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: ValueListenableBuilder<DentalChartWidget>(
+          valueListenable: source,
+          builder: (_, chart, __) => DentalChartWidget._fullscreen(chart, link),
+        ),
+      ),
     );
   }
 }
