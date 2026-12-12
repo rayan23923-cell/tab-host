@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../models/treatment_plan.dart';
+import 'chart_focus.dart';
 import 'dental_chart/realistic_tooth_painter.dart';
 import 'dental_chart/tooth_gesture_recognizer.dart';
 import 'dental_chart/tooth_status_info.dart';
@@ -128,6 +129,10 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
   ValueNotifier<DentalChartWidget>? _source;
   double? _lastWidth;
 
+  /// Wraps the zoomed chart, to read its height for "fit all teeth".
+  final GlobalKey _chartBoxKey = GlobalKey();
+  Size _area = Size.zero;
+
   @override
   void initState() {
     super.initState();
@@ -204,7 +209,15 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
     }
 
     return LayoutBuilder(
-      builder: (context, constraints) {
+      builder: (context, outer) {
+        // Full screen: the buttons stand in a rail beside the chart, so they never cover a tooth.
+        final constraints = _isFullscreen
+            ? BoxConstraints.tight(Size(
+                (outer.maxWidth - ChartFocusRail.width - 12).clamp(0.0, double.infinity),
+                outer.maxHeight,
+              ))
+            : outer;
+        _area = constraints.biggest;
         final chartWidth = _isPrimaryView ? 520.0 : 800.0;
         final fits = constraints.maxWidth >= chartWidth + 32;
         final drawMode = _canEdit && (_drawMode ?? fits);
@@ -218,17 +231,17 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
           ..primary = _isPrimaryView
           ..drawMode = _drawMode;
         _centreChart();
-        return Directionality(
-          textDirection: TextDirection.rtl,
-          child: Stack(
+        final stack = Stack(
             children: [
               ListView(
-                padding: const EdgeInsets.fromLTRB(0, 14, 0, 96),
+                padding: _isFullscreen ? const EdgeInsets.fromLTRB(0, 8, 0, 16) : const EdgeInsets.fromLTRB(0, 14, 0, 96),
                 children: [
-                  Center(child: _buildViewSwitch(context)),
-                  const SizedBox(height: 12),
-                  if (_canEdit && _showHelp) ...[_buildHelpCard(context, drawMode)],
-                  const SizedBox(height: 12),
+                  if (!_isFullscreen) ...[
+                    Center(child: _buildViewSwitch(context)),
+                    const SizedBox(height: 12),
+                    if (_canEdit && _showHelp) ...[_buildHelpCard(context, drawMode)],
+                    const SizedBox(height: 12),
+                  ],
                   Directionality(
                     textDirection: TextDirection.ltr,
                     child: Listener(
@@ -245,7 +258,10 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
                         child: ConstrainedBox(
                           constraints: BoxConstraints(minWidth: constraints.maxWidth - 24),
                           child: Center(
-                            child: _zoomed(_buildChart(context, primary: _isPrimaryView, drawMode: drawMode)),
+                            child: KeyedSubtree(
+                              key: _chartBoxKey,
+                              child: _zoomed(_buildChart(context, primary: _isPrimaryView, drawMode: drawMode)),
+                            ),
                           ),
                         ),
                       ),
@@ -255,12 +271,14 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
                   _buildLegend(context),
                 ],
               ),
-              Positioned(
-                left: 16,
-                bottom: _canEdit ? 84 : 16,
-                child: _buildZoomControls(context, constraints.maxWidth),
-              ),
-              if (_canEdit) Positioned(left: 16, bottom: 16, child: _buildFloatingModeToggle(context, drawMode)),
+              if (!_isFullscreen) ...[
+                Positioned(
+                  left: 16,
+                  bottom: _canEdit ? 84 : 16,
+                  child: _buildZoomControls(context, constraints.maxWidth),
+                ),
+                if (_canEdit) Positioned(left: 16, bottom: 16, child: _buildFloatingModeToggle(context, drawMode)),
+              ],
               if (_canEdit && drawMode && _pending.isNotEmpty && ToothGestureRecognizer.isClosedLoop(_pending.first))
                 Positioned(
                   top: 8,
@@ -269,9 +287,104 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
                   child: IgnorePointer(child: Center(child: _loopHint(context))),
                 ),
             ],
-          ),
+          );
+        return Directionality(
+          textDirection: TextDirection.rtl,
+          child: _isFullscreen
+              ? Row(
+                  children: [
+                    _buildFullscreenRail(context, drawMode),
+                    Expanded(child: ClipRect(child: stack)),
+                  ],
+                )
+              : stack,
         );
       },
+    );
+  }
+
+  /// The zoom at which every tooth shows: the whole width, and in full screen the whole height too.
+  double _fitZoom(double viewportWidth) {
+    var fit = (viewportWidth - 24) / _naturalWidth(_isPrimaryView);
+    final box = _chartBoxKey.currentContext?.size;
+    if (_isFullscreen && box != null && box.height > 0 && _area.height > 0) {
+      final naturalHeight = box.height / _zoom;
+      final byHeight = (_area.height - 28) / naturalHeight;
+      if (byHeight < fit) fit = byHeight;
+    }
+    return fit.clamp(_minZoom, _maxZoom).toDouble();
+  }
+
+  /// The buttons of the full-screen page, in a column beside the chart.
+  Widget _buildFullscreenRail(BuildContext context, bool drawMode) {
+    void setView(bool primary) => setState(() {
+          _isPrimaryView = primary;
+          _centred = false;
+          _pending.clear();
+          _current = null;
+        });
+    void setMode(bool draw) => setState(() {
+          _drawMode = draw;
+          _loopTeeth = const {};
+          _pending.clear();
+          _current = null;
+          _commitTimer?.cancel();
+        });
+    return ChartFocusRail(
+      children: [
+        ChartRailButton(
+          icon: Icons.fullscreen_exit_rounded,
+          tooltip: 'خروج من ملء الشاشة',
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        if (_canRotate) ChartRailButton(icon: Icons.screen_rotation_alt_rounded, tooltip: 'تدوير الشاشة', onPressed: _rotate),
+        const ChartRailDivider(),
+        ChartRailButton(
+          icon: Icons.zoom_in,
+          tooltip: 'تكبير',
+          onPressed: _zoom < _maxZoom - 0.01 ? () => _setZoom(_zoom + 0.15) : null,
+        ),
+        ChartRailLabel('${(_zoom * 100).round()}%', onTap: () => _setZoom(1)),
+        ChartRailButton(
+          icon: Icons.zoom_out,
+          tooltip: 'تصغير',
+          onPressed: _zoom > _minZoom + 0.01 ? () => _setZoom(_zoom - 0.15) : null,
+        ),
+        ChartRailButton(
+          icon: Icons.fit_screen_outlined,
+          tooltip: 'كل الأسنان بالشاشة',
+          onPressed: () => _setZoom(_fitZoom(_area.width)),
+        ),
+        const ChartRailDivider(),
+        ChartRailButton(
+          icon: Icons.health_and_safety_outlined,
+          tooltip: 'أسنان دائمية (32)',
+          selected: !_isPrimaryView,
+          onPressed: () => setView(false),
+        ),
+        ChartRailButton(
+          icon: Icons.child_care,
+          tooltip: 'أسنان لبنية (20)',
+          selected: _isPrimaryView,
+          onPressed: () => setView(true),
+        ),
+        if (_canEdit) ...[
+          const ChartRailDivider(),
+          ChartRailButton(
+            icon: Icons.pan_tool_alt_outlined,
+            tooltip: 'تحريك',
+            selected: !drawMode,
+            onPressed: () => setMode(false),
+          ),
+          ChartRailButton(
+            icon: Icons.draw_rounded,
+            tooltip: 'رسم',
+            selected: drawMode,
+            color: const Color(0xFF0D9488),
+            onPressed: () => setMode(true),
+          ),
+        ],
+      ],
     );
   }
 
@@ -345,7 +458,7 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
       onPressed: onTap,
       icon: Icon(icon, color: onTap == null ? scheme.outline : scheme.primary),
     );
-    final fit = ((viewportWidth - 24) / _naturalWidth(_isPrimaryView)).clamp(_minZoom, _maxZoom);
+    final fit = _fitZoom(viewportWidth);
     return Container(
       decoration: ShapeDecoration(
         color: scheme.surface.withOpacity(0.96),

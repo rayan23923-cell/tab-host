@@ -6,6 +6,7 @@ import 'package:intl/intl.dart' show DateFormat;
 
 import '../../models/perio_exam.dart';
 import '../../utils/widget_capture.dart';
+import '../chart_focus.dart';
 import '../glass_ui.dart';
 import 'perio_chart_view.dart';
 import 'perio_print.dart';
@@ -62,6 +63,28 @@ class PerioChartTabState extends State<PerioChartTab> {
   final GlobalKey _chartKey = GlobalKey();
   final TextEditingController _notes = TextEditingController();
 
+  // full screen: the chart on a page of its own, with the entry pad in a panel beside it
+  final ValueNotifier<int> _focusTick = ValueNotifier(0);
+  final GlobalKey _focusChartKey = GlobalKey();
+  bool _focusOpen = false;
+  bool _focusPanel = true;
+  bool _autoFit = true;
+  Size? _fittedArea;
+
+  /// In full screen: 'upper', 'lower' or 'both' jaws. One jaw follows the site being entered.
+  String _focusJaw = 'upper';
+  bool? _lastCursorUpper;
+
+  /// Whether the chart is open on its own full-screen page, and which jaw it shows (for tests).
+  bool get isFullscreen => _focusOpen;
+  String get fullscreenJaw => _focusJaw;
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _focusTick.value++; // the full-screen page shows the same state
+  }
+
   String _t(String ar, String en) => widget.isArabic ? ar : en;
 
   /// The exam on screen (for tests).
@@ -117,6 +140,7 @@ class PerioChartTabState extends State<PerioChartTab> {
       widget.onSave(_draft!);
     }
     _notes.dispose();
+    _focusTick.dispose();
     super.dispose();
   }
 
@@ -469,7 +493,18 @@ class PerioChartTabState extends State<PerioChartTab> {
     final exam = _draft;
     if (exam == null) return;
     await _saveNow();
-    final png = await captureBoundaryPng(_chartKey, pixelRatio: 2.5, settle: const Duration(milliseconds: 100));
+    // In full screen with one jaw shown, show both for the picture, then go back.
+    final jaw = _focusJaw;
+    if (_focusOpen && jaw != 'both') {
+      setState(() => _focusJaw = 'both');
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    final png = await captureBoundaryPng(
+      _focusOpen ? _focusChartKey : _chartKey,
+      pixelRatio: 2.5,
+      settle: const Duration(milliseconds: 100),
+    );
+    if (mounted && _focusOpen && jaw != _focusJaw) setState(() => _focusJaw = jaw);
     if (!mounted) return;
     final compare = _compareExam;
     await printPerioExam(
@@ -507,8 +542,207 @@ class PerioChartTabState extends State<PerioChartTab> {
     return Directionality(
       textDirection: widget.isArabic ? TextDirection.rtl : TextDirection.ltr,
       child: GlassBackground(
-        child: exam == null ? _empty(context) : _body(context, exam),
+        child: exam == null ? _empty(context) : (_focusOpen ? _focusPlaceholder(context) : _body(context, exam)),
       ),
+    );
+  }
+
+  // ------------------------------------------------------------------ full screen
+
+  /// Opens the chart alone on the screen, one jaw at a time and fitted so no
+  /// scrolling is needed, with the entry pad in a panel beside it.
+  Future<void> openFullscreen() async {
+    if (_focusOpen || _draft == null) return;
+    final before = _zoom;
+    final c = _cursor;
+    setState(() {
+      _focusOpen = true;
+      _autoFit = true;
+      _fittedArea = null;
+      _focusJaw = c == null || PerioSites.isUpper(c.tooth) ? 'upper' : 'lower';
+      _lastCursorUpper = c == null ? null : PerioSites.isUpper(c.tooth);
+    });
+    await openChartFocus(context, listenable: _focusTick, builder: _focusPage);
+    if (!mounted) return;
+    setState(() {
+      _focusOpen = false;
+      _zoom = before;
+    });
+  }
+
+  Widget _focusPlaceholder(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        GlassCard(
+          child: GlassEmpty(icon: Icons.fullscreen_rounded, text: _t('المخطط مفتوح بملء الشاشة.', 'The chart is open in full screen.')),
+        ),
+      ],
+    );
+  }
+
+  void _zoomBy(double step) => setState(() {
+        _autoFit = false;
+        _zoom = (_zoom + step).clamp(0.3, 2.0).toDouble();
+      });
+
+  void _fitNow() => setState(() {
+        _autoFit = true;
+        _fittedArea = null;
+      });
+
+  void _showJaw(String jaw) => setState(() {
+        _focusJaw = jaw;
+        _autoFit = true;
+        _fittedArea = null;
+      });
+
+  /// Fits the chart to [area] once after the page opens, turns, changes jaw or shows/hides the panel.
+  void _maybeFit(Size area) {
+    if (!_autoFit || _fittedArea == area) return;
+    _fittedArea = area;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final natural = _focusChartKey.currentContext?.size;
+      if (!mounted || natural == null) {
+        _fittedArea = null;
+        return;
+      }
+      final z = chartFitZoom(natural, area, min: 0.3, max: 2.0);
+      if ((z - _zoom).abs() > 0.005) setState(() => _zoom = z);
+    });
+  }
+
+  Widget _focusPage(BuildContext ctx) {
+    final exam = _draft;
+    if (exam == null) return const SizedBox.shrink();
+    // When entering moves to the other jaw, show that jaw.
+    final c = _cursor;
+    final cursorUpper = c == null ? null : PerioSites.isUpper(c.tooth);
+    if (cursorUpper != _lastCursorUpper) {
+      _lastCursorUpper = cursorUpper;
+      if (cursorUpper != null && _focusJaw != 'both') {
+        final jaw = cursorUpper ? 'upper' : 'lower';
+        if (jaw != _focusJaw) {
+          _focusJaw = jaw;
+          _fittedArea = null;
+        }
+      }
+    }
+    final compare = _compareExam;
+    PerioComparison? comparison;
+    if (compare != null) {
+      comparison = compare.date.isAfter(exam.date)
+          ? PerioComparison.between(exam, compare)
+          : PerioComparison.between(compare, exam);
+    }
+    final rail = ChartFocusRail(
+      children: [
+        ChartRailButton(
+          key: const ValueKey('perio-focus-exit'),
+          icon: Icons.fullscreen_exit_rounded,
+          tooltip: _t('خروج من ملء الشاشة', 'Exit full screen'),
+          onPressed: () => Navigator.of(ctx).maybePop(),
+        ),
+        if (chartFocusCanRotate)
+          ChartRailButton(
+            icon: Icons.screen_rotation_alt_rounded,
+            tooltip: _t('تدوير الشاشة', 'Rotate screen'),
+            onPressed: () => rotateChartFocus(ctx),
+          ),
+        ChartRailButton(
+          key: const ValueKey('perio-focus-panel'),
+          icon: Icons.dialpad_rounded,
+          tooltip: _focusPanel ? _t('إخفاء لوحة الإدخال', 'Hide entry pad') : _t('إظهار لوحة الإدخال', 'Show entry pad'),
+          selected: _focusPanel,
+          color: kGlassTeal,
+          onPressed: () => setState(() {
+            _focusPanel = !_focusPanel;
+            _autoFit = true;
+          }),
+        ),
+        const ChartRailDivider(),
+        ChartRailButton(
+          key: const ValueKey('perio-focus-upper'),
+          icon: Icons.keyboard_arrow_up_rounded,
+          tooltip: _t('الفك العلوي', 'Upper jaw'),
+          selected: _focusJaw == 'upper',
+          color: kGlassTeal,
+          onPressed: () => _showJaw('upper'),
+        ),
+        ChartRailButton(
+          key: const ValueKey('perio-focus-lower'),
+          icon: Icons.keyboard_arrow_down_rounded,
+          tooltip: _t('الفك السفلي', 'Lower jaw'),
+          selected: _focusJaw == 'lower',
+          color: kGlassTeal,
+          onPressed: () => _showJaw('lower'),
+        ),
+        ChartRailButton(
+          key: const ValueKey('perio-focus-both'),
+          icon: Icons.unfold_more_rounded,
+          tooltip: _t('الفكان معاً', 'Both jaws'),
+          selected: _focusJaw == 'both',
+          color: kGlassTeal,
+          onPressed: () => _showJaw('both'),
+        ),
+        const ChartRailDivider(),
+        ChartRailButton(
+          icon: Icons.zoom_in,
+          tooltip: _t('تكبير', 'Zoom in'),
+          onPressed: _zoom < 2.0 ? () => _zoomBy(0.15) : null,
+        ),
+        ChartRailLabel('${(_zoom * 100).round()}%', onTap: _fitNow),
+        ChartRailButton(
+          icon: Icons.zoom_out,
+          tooltip: _t('تصغير', 'Zoom out'),
+          onPressed: _zoom > 0.31 ? () => _zoomBy(-0.15) : null,
+        ),
+        ChartRailButton(
+          key: const ValueKey('perio-focus-fit'),
+          icon: Icons.fit_screen_outlined,
+          tooltip: _t('كل الأسنان بالشاشة', 'Fit all teeth'),
+          onPressed: _fitNow,
+        ),
+      ],
+    );
+    final panel = _focusPanel
+        ? ListView(
+            padding: const EdgeInsets.fromLTRB(6, 6, 6, 16),
+            children: [
+              _modeBar(context),
+              const SizedBox(height: 8),
+              if (widget.canEdit) _pad(context, exam),
+              if (widget.canEdit) const SizedBox(height: 8),
+              _header(context, exam),
+              const SizedBox(height: 8),
+              _legend(context),
+            ],
+          )
+        : null;
+    final chart = LayoutBuilder(
+      builder: (_, box) {
+        _maybeFit(Size(box.maxWidth, box.maxHeight));
+        return Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SingleChildScrollView(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.all(8),
+                child: _Zoomed(
+                  scale: _zoom,
+                  child: _chartView(exam, compare, comparison, _focusChartKey,
+                      upper: _focusJaw != 'lower', lower: _focusJaw != 'upper'),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    return Directionality(
+      textDirection: widget.isArabic ? TextDirection.rtl : TextDirection.ltr,
+      child: GlassBackground(child: ChartFocusLayout(rail: rail, panel: panel, chart: chart)),
     );
   }
 
@@ -686,6 +920,13 @@ class PerioChartTabState extends State<PerioChartTab> {
                 onPressed: _zoom < 2.0 ? () => setState(() => _zoom = _zoom + 0.15 > 2.0 ? 2.0 : _zoom + 0.15) : null,
                 icon: const Icon(Icons.zoom_in),
               ),
+              if (!_focusOpen)
+                IconButton(
+                  key: const ValueKey('perio-fullscreen'),
+                  tooltip: _t('ملء الشاشة', 'Full screen'),
+                  onPressed: openFullscreen,
+                  icon: const Icon(Icons.fullscreen_rounded),
+                ),
               IconButton(
                 tooltip: _t('طباعة', 'Print'),
                 onPressed: _print,
@@ -796,9 +1037,28 @@ class PerioChartTabState extends State<PerioChartTab> {
   }
 
   Widget _chart(BuildContext context, PerioExam exam, PerioExam? compare, PerioComparison? comparison) {
-    final chart = RepaintBoundary(
-      key: _chartKey,
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: _Zoomed(scale: _zoom, child: _chartView(exam, compare, comparison, _chartKey)),
+      ),
+    );
+  }
+
+  Widget _chartView(
+    PerioExam exam,
+    PerioExam? compare,
+    PerioComparison? comparison,
+    GlobalKey key, {
+    bool upper = true,
+    bool lower = true,
+  }) {
+    return RepaintBoundary(
+      key: key,
       child: PerioChartView(
+        showUpper: upper,
+        showLower: lower,
         exam: exam,
         dentalChart: widget.dentalChart,
         mode: _mode,
@@ -809,13 +1069,6 @@ class PerioChartTabState extends State<PerioChartTab> {
         onCellTap: onCellTap,
         onToothTap: onToothTap,
         onToothLongPress: widget.canEdit ? onToothLongPress : null,
-      ),
-    );
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: _Zoomed(scale: _zoom, child: chart),
       ),
     );
   }
