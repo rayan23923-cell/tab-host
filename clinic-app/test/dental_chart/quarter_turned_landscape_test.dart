@@ -11,6 +11,13 @@ void main() {
     Size? seen;
     Size? mediaSize;
     final taps = <String>[];
+    Widget half(String label) => Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => taps.add(label),
+            child: Center(child: Text(label)),
+          ),
+        );
     await tester.pumpWidget(
       MaterialApp(
         home: QuarterTurnedLandscape(
@@ -20,12 +27,7 @@ void main() {
               return LayoutBuilder(
                 builder: (context, box) {
                   seen = box.biggest;
-                  return Row(
-                    children: [
-                      Expanded(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => taps.add('left'), child: const ColoredBox(color: Colors.red))),
-                      Expanded(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => taps.add('right'), child: const ColoredBox(color: Colors.blue))),
-                    ],
-                  );
+                  return Row(children: [half('left'), half('right')]);
                 },
               );
             },
@@ -39,9 +41,15 @@ void main() {
     expect(MediaQuery.of(tester.element(find.byType(Row))).orientation, Orientation.landscape);
 
     // turned a quarter clockwise: the chart's left half is the top of the screen
-    await tester.tapAt(const Offset(195, 200));
+    final left = tester.getCenter(find.text('left'));
+    final right = tester.getCenter(find.text('right'));
+    expect(left.dy, lessThan(422));
+    expect(right.dy, greaterThan(422));
+    expect((left.dx - right.dx).abs(), lessThan(1));
+
+    await tester.tap(find.text('left'));
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.tapAt(const Offset(195, 650));
+    await tester.tap(find.text('right'));
     await tester.pump(const Duration(milliseconds: 500));
     expect(taps, ['left', 'right']);
   });
