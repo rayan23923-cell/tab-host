@@ -458,7 +458,7 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
       onPressed: onTap,
       icon: Icon(icon, color: onTap == null ? scheme.outline : scheme.primary),
     );
-    final fit = _fitZoom(viewportWidth);
+
     return Container(
       decoration: ShapeDecoration(
         color: scheme.surface.withOpacity(0.96),
@@ -486,7 +486,7 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
             ),
             btn(Icons.zoom_in, 'تكبير', _zoom < _maxZoom - 0.01 ? () => _setZoom(_zoom + 0.15) : null),
             Container(width: 1, height: 26, color: scheme.outlineVariant),
-            btn(Icons.fit_screen_outlined, 'كل الأسنان بالشاشة', () => _setZoom(fit)),
+            btn(Icons.fit_screen_outlined, 'كل الأسنان بالشاشة', () => _setZoom(_fitZoom(viewportWidth))),
             Container(width: 1, height: 26, color: scheme.outlineVariant),
             if (_isFullscreen && _canRotate) btn(Icons.screen_rotation_alt_rounded, 'تدوير الشاشة', _rotate),
             if (_isFullscreen)
@@ -929,7 +929,7 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
                 onPointerMove: (e) => _strokeMove(e.localPosition),
                 onPointerUp: (e) => _strokeEnd(),
                 onPointerCancel: (e) => _strokeEnd(),
-                child: CustomPaint(painter: _InkPainter([..._pending, if (_current != null) _current!])),
+                child: RepaintBoundary(child: CustomPaint(painter: _InkPainter([..._pending, if (_current != null) _current!]))),
               ),
             ),
           ),
@@ -1027,7 +1027,10 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
       key: interactive ? _toothKeys[id] : null,
       width: size.width,
       height: size.height,
-      child: CustomPaint(
+      // Each tooth keeps its own layer, so drawing a stroke or zooming does not
+      // repaint all 32 teeth on every pointer move.
+      child: RepaintBoundary(
+        child: CustomPaint(
         painter: RealisticToothPainter(
           position: position,
           isUpper: isUpper,
@@ -1036,6 +1039,7 @@ class _DentalChartWidgetState extends State<DentalChartWidget> {
           status: status,
           highlight: hasPlans || _flashTeeth.contains(id) || _loopTeeth.contains(id),
         ),
+      ),
       ),
     );
     if (interactive) {

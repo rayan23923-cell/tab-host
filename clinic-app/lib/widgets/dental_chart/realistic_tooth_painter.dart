@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 /// Size of a tooth's drawing box in the chart, by FDI position. Molars are
@@ -199,6 +200,10 @@ _ToothGeometry _buildGeometry(int pos, bool upper, bool primary) {
 /// Paints an anatomically shaped tooth with a glassy (enamel-like) look and the
 /// tooth's clinical status drawn on it.
 class RealisticToothPainter extends CustomPainter {
+  /// Blur is costly in the browser renderer, where every tooth repaints it;
+  /// there the soft edges are dropped and the shapes stay the same.
+  static MaskFilter? _blur(double sigma) => kIsWeb ? null : MaskFilter.blur(BlurStyle.normal, sigma);
+
   final int position; // FDI position 1..8
   final bool isUpper;
   final bool isPrimary;
@@ -281,7 +286,7 @@ class RealisticToothPainter extends CustomPainter {
         crown,
         Paint()
           ..color = const Color(0x553B82F6)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+          ..maskFilter = _blur(6),
       );
     }
 
@@ -363,7 +368,7 @@ class RealisticToothPainter extends CustomPainter {
       crown.shift(const Offset(0, 1.5)),
       Paint()
         ..color = const Color(0x22000000)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5),
+        ..maskFilter = _blur(2.5),
     );
     canvas.drawPath(
       crown,
@@ -514,7 +519,7 @@ class RealisticToothPainter extends CustomPainter {
         final lesion = Paint()
           ..shader = null
           ..color = const Color(0x66E53935)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2);
+          ..maskFilter = _blur(2);
         for (final canal in g.canals) {
           canvas.drawCircle(tp(canal.last), math.max(3.5, size.width * 0.09), lesion);
         }

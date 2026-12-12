@@ -71,6 +71,10 @@ class PerioChartTabState extends State<PerioChartTab> {
   bool _autoFit = true;
   Size? _fittedArea;
 
+  // outside full screen: fitted to the width until zoomed by hand
+  bool _userZoomed = false;
+  double? _fittedWidth;
+
   /// In full screen: 'upper', 'lower' or 'both' jaws. One jaw follows the site being entered.
   String _focusJaw = 'upper';
   bool? _lastCursorUpper;
@@ -586,6 +590,15 @@ class PerioChartTabState extends State<PerioChartTab> {
         _zoom = (_zoom + step).clamp(0.3, 2.0).toDouble();
       });
 
+  void _zoomTo(double z) => setState(() {
+        if (_focusOpen) {
+          _autoFit = false;
+        } else {
+          _userZoomed = true;
+        }
+        _zoom = z.clamp(0.3, 2.0).toDouble();
+      });
+
   void _fitNow() => setState(() {
         _autoFit = true;
         _fittedArea = null;
@@ -782,23 +795,60 @@ class PerioChartTabState extends State<PerioChartTab> {
           ? PerioComparison.between(exam, compare)
           : PerioComparison.between(compare, exam);
     }
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-      children: [
-        _header(context, exam),
-        const SizedBox(height: 10),
-        _modeBar(context),
-        const SizedBox(height: 10),
-        _chart(context, exam, compare, comparison),
-        const SizedBox(height: 10),
-        if (widget.canEdit) _pad(context, exam),
-        if (widget.canEdit) const SizedBox(height: 10),
-        _legend(context),
-        const SizedBox(height: 10),
-        _summary(context, exam, compare, comparison),
-        const SizedBox(height: 10),
-        _notesCard(context, exam),
-      ],
+    // The header and the kinds of measurement stay at the top and the entry pad at the
+    // bottom, so the chart between them never has to be scrolled away to enter a number.
+    // On a short screen everything scrolls together.
+    return LayoutBuilder(
+      builder: (context, c) {
+        final info = <Widget>[
+          _legend(context),
+          const SizedBox(height: 10),
+          _summary(context, exam, compare, comparison),
+          const SizedBox(height: 10),
+          _notesCard(context, exam),
+        ];
+        if (c.maxHeight < 560) {
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 24),
+            children: [
+              _header(context, exam),
+              const SizedBox(height: 6),
+              _modeBar(context),
+              const SizedBox(height: 6),
+              _chart(context, exam, compare, comparison, c.maxWidth - 20),
+              const SizedBox(height: 10),
+              if (widget.canEdit) _pad(context, exam),
+              if (widget.canEdit) const SizedBox(height: 10),
+              ...info,
+            ],
+          );
+        }
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [_header(context, exam), const SizedBox(height: 6), _modeBar(context)],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(10, 6, 10, 16),
+                children: [_chart(context, exam, compare, comparison, c.maxWidth - 20), const SizedBox(height: 10), ...info],
+              ),
+            ),
+            if (widget.canEdit)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: c.maxHeight * 0.4),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+                  child: _pad(context, exam),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -808,33 +858,26 @@ class PerioChartTabState extends State<PerioChartTab> {
     final status = _saving
         ? _t('جارٍ الحفظ…', 'Saving…')
         : (_dirty ? _t('تغييرات لم تُحفظ بعد', 'Unsaved changes') : _t('محفوظ', 'Saved'));
+    // One row that scrolls sideways, so the chart keeps the screen.
     return GlassCard(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      child: Row(
         children: [
-          Row(
-            children: [
-              const Icon(Icons.monitor_heart_outlined, color: kGlassTeal),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _t('مخطط دواعم الأسنان', 'Periodontal chart'),
-                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
-                ),
-              ),
-              GlassChip(
-                text: status,
+          Tooltip(
+            message: status,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Icon(
+                _dirty || _saving ? Icons.sync : Icons.cloud_done_outlined,
+                size: 20,
                 color: _dirty || _saving ? kGlassOrange : kGlassTeal,
-                icon: _dirty || _saving ? Icons.sync : Icons.cloud_done_outlined,
               ),
-            ],
+            ),
           ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
             children: [
               IconButton(
                 tooltip: _t('الفحص السابق', 'Previous exam'),
@@ -912,12 +955,12 @@ class PerioChartTabState extends State<PerioChartTab> {
                 ),
               IconButton(
                 tooltip: _t('تصغير', 'Zoom out'),
-                onPressed: _zoom > 0.6 ? () => setState(() => _zoom = _zoom - 0.15 < 0.55 ? 0.55 : _zoom - 0.15) : null,
+                onPressed: _zoom > 0.31 ? () => _zoomTo(_zoom - 0.15) : null,
                 icon: const Icon(Icons.zoom_out),
               ),
               IconButton(
                 tooltip: _t('تكبير', 'Zoom in'),
-                onPressed: _zoom < 2.0 ? () => setState(() => _zoom = _zoom + 0.15 > 2.0 ? 2.0 : _zoom + 0.15) : null,
+                onPressed: _zoom < 2.0 ? () => _zoomTo(_zoom + 0.15) : null,
                 icon: const Icon(Icons.zoom_in),
               ),
               if (!_focusOpen)
@@ -939,6 +982,8 @@ class PerioChartTabState extends State<PerioChartTab> {
                   icon: const Icon(Icons.delete_outline, color: kGlassRed),
                 ),
             ],
+              ),
+            ),
           ),
         ],
       ),
@@ -1036,7 +1081,8 @@ class PerioChartTabState extends State<PerioChartTab> {
     );
   }
 
-  Widget _chart(BuildContext context, PerioExam exam, PerioExam? compare, PerioComparison? comparison) {
+  Widget _chart(BuildContext context, PerioExam exam, PerioExam? compare, PerioComparison? comparison, double width) {
+    _fitWidth(width);
     return Directionality(
       textDirection: TextDirection.ltr,
       child: SingleChildScrollView(
@@ -1044,6 +1090,21 @@ class PerioChartTabState extends State<PerioChartTab> {
         child: _Zoomed(scale: _zoom, child: _chartView(exam, compare, comparison, _chartKey)),
       ),
     );
+  }
+
+  /// Until the zoom is changed by hand, the chart is sized to show every tooth across the screen.
+  void _fitWidth(double width) {
+    if (_userZoomed || _focusOpen || width <= 0 || _fittedWidth == width) return;
+    _fittedWidth = width;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final natural = _chartKey.currentContext?.size;
+      if (!mounted || natural == null || natural.width <= 0) {
+        _fittedWidth = null;
+        return;
+      }
+      final z = (width / natural.width).clamp(0.3, 1.2).toDouble();
+      if ((z - _zoom).abs() > 0.005) setState(() => _zoom = z);
+    });
   }
 
   Widget _chartView(

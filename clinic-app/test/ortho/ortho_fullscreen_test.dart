@@ -68,7 +68,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(key.currentState!.isFullscreen, isFalse);
     expect(find.text('علي حسين'), findsWidgets);
-    expect(find.byType(OrthoChartView), findsOneWidget);
+    expect(find.byType(OrthoChartView, skipOffstage: false), findsOneWidget);
 
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpAndSettle();
