@@ -50,7 +50,7 @@ jobs:
         working-directory: clinic-app
         run: |
           flutter pub get
-          flutter test test/app_edition_test.dart test/perio test/ortho test/dental_chart
+          flutter test test/app_edition_test.dart test/perio test/ortho test/dental_chart test/treatment_entry_sheets_test.dart test/price_lists_test.dart
 
       - name: Build both editions
         working-directory: clinic-app

@@ -6,8 +6,12 @@ import 'package:uuid/uuid.dart';
 import '../models/cost.dart';
 import '../models/service_item.dart';
 import '../models/treatment_plan.dart';
+import '../services/doctor_share_store.dart';
+import '../services/service_catalog_store.dart';
 import 'glass_ui.dart';
 import 'tooth_selection_chart.dart';
+
+part 'price_list_sheets.dart';
 
 /// A doctor the user can pick: a clinic account ([id] set) or a typed name.
 class DoctorOption {
@@ -196,6 +200,12 @@ class _DoctorBlock extends StatelessWidget {
   final String Function(String, String) t;
   final double? percent;
   final ValueChanged<double>? onPercent;
+
+  /// The picked doctor's fixed percentage, when the doctor has a clinic account.
+  final double? fixedPercent;
+
+  /// Makes [percent] the picked doctor's fixed percentage.
+  final VoidCallback? onFixPercent;
   const _DoctorBlock({
     required this.doctors,
     required this.selected,
@@ -204,6 +214,8 @@ class _DoctorBlock extends StatelessWidget {
     required this.t,
     this.percent,
     this.onPercent,
+    this.fixedPercent,
+    this.onFixPercent,
   });
 
   @override
@@ -255,10 +267,53 @@ class _DoctorBlock extends StatelessWidget {
               _RoundStep(icon: Icons.add_rounded, onTap: () => onPercent!((percent! + 5).clamp(0, 100).toDouble())),
             ],
           ),
+          if (selected?.id != null && fixedPercent != null) ...[
+            const SizedBox(height: 6),
+            if (fixedPercent == percent && percent! > 0)
+              Row(
+                children: [
+                  const Icon(Icons.lock_rounded, size: 16, color: kGlassTeal),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(t('النسبة الثابتة لهذا الطبيب', "This doctor's fixed share"),
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: kGlassTeal)),
+                  ),
+                ],
+              )
+            else if (onFixPercent != null)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  key: const ValueKey('fix-doctor-percent'),
+                  icon: const Icon(Icons.lock_outline_rounded, size: 18),
+                  label: Text(t('اجعل ${percent!.round()}% نسبة ثابتة لـ ${selected!.name}', 'Make ${percent!.round()}% ${selected!.name}\'s fixed share')),
+                  onPressed: onFixPercent,
+                ),
+              )
+            else if (fixedPercent != percent)
+              Text('${t('النسبة الثابتة لهذا الطبيب', "This doctor's fixed share")}: ${fixedPercent!.round()}%',
+                  style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor)),
+          ],
         ],
       ],
     );
   }
+}
+
+/// Small text button in a section's title row that opens one of the saved lists.
+class _ListButton extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  const _ListButton({super.key, required this.label, required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+        style: TextButton.styleFrom(visualDensity: VisualDensity.compact, foregroundColor: kGlassTeal),
+        icon: Icon(icon, size: 18),
+        label: Text(label, style: const TextStyle(fontWeight: FontWeight.w800)),
+        onPressed: onTap,
+      );
 }
 
 class _RoundStep extends StatelessWidget {
@@ -357,6 +412,7 @@ Future<TreatmentPlan?> showTreatmentPlanSheet(
   Map<String, String> toothDoctors = const {},
   Set<String> teethWithRadiographs = const {},
   Set<String> teethWithPlans = const {},
+  PriceLists? lists,
 }) {
   return showModalBottomSheet<TreatmentPlan>(
     context: context,
@@ -378,6 +434,7 @@ Future<TreatmentPlan?> showTreatmentPlanSheet(
       toothDoctors: toothDoctors,
       teethWithRadiographs: teethWithRadiographs,
       teethWithPlans: teethWithPlans,
+      lists: lists,
     ),
   );
 }
@@ -398,6 +455,10 @@ class TreatmentPlanSheet extends StatefulWidget {
   final Map<String, String> toothDoctors;
   final Set<String> teethWithRadiographs;
   final Set<String> teethWithPlans;
+
+  /// Saved services and doctors' fixed shares, editable from this window. When null, [catalog]
+  /// and [doctorPercent] are used as they are.
+  final PriceLists? lists;
   const TreatmentPlanSheet({
     super.key,
     required this.patientId,
@@ -415,6 +476,7 @@ class TreatmentPlanSheet extends StatefulWidget {
     this.toothDoctors = const {},
     this.teethWithRadiographs = const {},
     this.teethWithPlans = const {},
+    this.lists,
   });
 
   @override
@@ -443,27 +505,85 @@ class _TreatmentPlanSheetState extends State<TreatmentPlanSheet> {
   String t(String ar, String en) => widget.arabic ? ar : en;
   String money(double v) => '${_fmt(v)} ${widget.currency}';
 
+  List<ServiceItem> get _catalog => widget.lists?.services.items ?? widget.catalog;
+  double _fixedPercent(String doctorId) => widget.lists?.shares.percentFor(doctorId) ?? widget.doctorPercent(doctorId);
+  ServiceItem? _inCatalog(String name) {
+    final n = name.trim().toLowerCase();
+    for (final s in _catalog) {
+      if (s.name.trim().toLowerCase() == n) return s;
+    }
+    return null;
+  }
+
+  void _listsChanged() {
+    if (!mounted) return;
+    setState(() {
+      // A share that loads late still fills in, unless the user already set one here.
+      if (_doctor?.id != null && !_percentTouched) _percent = _fixedPercent(_doctor!.id!);
+    });
+  }
+
+  Future<void> _openCatalog() async {
+    final lists = widget.lists;
+    if (lists == null) return;
+    await showServiceCatalogSheet(context, lists: lists, arabic: widget.arabic, currency: widget.currency);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openShares() async {
+    final lists = widget.lists;
+    if (lists == null) return;
+    await showDoctorSharesSheet(context, lists: lists, doctors: widget.doctors, arabic: widget.arabic);
+    _listsChanged();
+  }
+
+  Future<void> _fixPercent() async {
+    final lists = widget.lists;
+    final id = _doctor?.id;
+    if (lists == null || id == null) return;
+    await lists.shares.setPercent(lists.clinicId, id, _percent);
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(t('${_percent.round()}% أصبحت النسبة الثابتة لـ ${_doctor!.name}', "${_percent.round()}% is now ${_doctor!.name}'s fixed share")),
+    ));
+  }
+
+  /// Saves a service typed in this window to the clinic's list, so next time it is one tap.
+  Future<void> _saveToCatalog(ServicePerformed s) async {
+    final lists = widget.lists;
+    if (lists == null) return;
+    final item = await showServiceItemEditor(context, arabic: widget.arabic, currency: widget.currency, name: s.name, price: s.cost);
+    if (item == null) return;
+    await lists.services.save(lists.clinicId, item);
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.lists?.services.addListener(_listsChanged);
+    widget.lists?.shares.addListener(_listsChanged);
     final plan = widget.existingPlan;
     if (plan != null) {
       final match = widget.doctors.where((d) => (plan.doctorId != null && d.id == plan.doctorId) || d.name == plan.doctorName);
       _doctor = match.isNotEmpty ? match.first : (plan.doctorName.trim().isEmpty ? null : DoctorOption(name: plan.doctorName));
       if (_doctor?.id == null) _otherDoctor.text = plan.doctorName;
       final pcts = plan.services.map((s) => s.doctorPercentage).toSet();
-      _percent = pcts.isEmpty ? (_doctor?.id != null ? widget.doctorPercent(_doctor!.id!) : 0) : pcts.first;
+      _percent = pcts.isEmpty ? (_doctor?.id != null ? _fixedPercent(_doctor!.id!) : 0) : pcts.first;
       _percentTouched = plan.services.isNotEmpty;
       _showTeeth = plan.toothIds.isNotEmpty;
     } else {
       _doctor = widget.defaultDoctor ?? (widget.doctors.length == 1 ? widget.doctors.first : null);
       if (_doctor != null && _doctor!.id == null) _otherDoctor.text = _doctor!.name;
-      if (_doctor?.id != null) _percent = widget.doctorPercent(_doctor!.id!);
+      if (_doctor?.id != null) _percent = _fixedPercent(_doctor!.id!);
     }
   }
 
   @override
   void dispose() {
+    widget.lists?.services.removeListener(_listsChanged);
+    widget.lists?.shares.removeListener(_listsChanged);
     for (final c in [_type, _notes, _serviceName, _servicePrice, _payNow, _usd, _rate, _otherDoctor]) {
       c.dispose();
     }
@@ -480,13 +600,16 @@ class _TreatmentPlanSheetState extends State<TreatmentPlanSheet> {
   void _pickDoctor(DoctorOption d) {
     setState(() {
       _doctor = d;
-      if (d.id != null && !_percentTouched) _percent = widget.doctorPercent(d.id!);
+      if (d.id != null && !_percentTouched) _percent = _fixedPercent(d.id!);
     });
   }
 
   void _addService(String name, double price, {double expense = 0}) {
     final n = name.trim();
     if (n.isEmpty) return;
+    final saved = _inCatalog(n);
+    if (saved != null && expense == 0) expense = saved.expense;
+    if (saved != null && price <= 0) price = saved.cost;
     setState(() {
       if (_teeth.isEmpty) {
         _services.add(ServicePerformed(name: n, cost: price, expense: expense, doctorPercentage: _percent));
@@ -501,9 +624,9 @@ class _TreatmentPlanSheetState extends State<TreatmentPlanSheet> {
 
   void _quickTreatment(String name) {
     setState(() => _type.text = name);
-    final fromCatalog = widget.catalog.where((s) => s.name.trim() == name);
-    if (fromCatalog.isNotEmpty && !_services.any((s) => s.name == name)) {
-      final s = fromCatalog.first;
+    final fromCatalog = _inCatalog(name);
+    if (fromCatalog != null && !_services.any((s) => s.name == fromCatalog.name)) {
+      final s = fromCatalog;
       _addService(s.name, s.cost, expense: s.expense);
     } else if (_serviceName.text.trim().isEmpty) {
       _serviceName.text = name;
@@ -651,6 +774,9 @@ class _TreatmentPlanSheetState extends State<TreatmentPlanSheet> {
         EntrySection(
           title: t('الطبيب ونسبته', 'Doctor and share'),
           icon: Icons.medical_services_rounded,
+          trailing: widget.lists == null
+              ? null
+              : _ListButton(key: const ValueKey('open-doctor-shares'), label: t('نسب الأطباء', "Doctors' shares"), icon: Icons.percent_rounded, onTap: _openShares),
           child: _DoctorBlock(
             doctors: widget.doctors,
             selected: _doctor,
@@ -662,6 +788,8 @@ class _TreatmentPlanSheetState extends State<TreatmentPlanSheet> {
               _percent = v;
               _percentTouched = true;
             }),
+            fixedPercent: _doctor?.id != null ? _fixedPercent(_doctor!.id!) : null,
+            onFixPercent: widget.lists != null && widget.lists!.canEditPercents && widget.canModify ? _fixPercent : null,
           ),
         ),
         // 3. Teeth
@@ -689,15 +817,27 @@ class _TreatmentPlanSheetState extends State<TreatmentPlanSheet> {
         EntrySection(
           title: t('الخدمات والأسعار', 'Services and prices'),
           icon: Icons.list_alt_rounded,
+          trailing: widget.lists == null
+              ? null
+              : _ListButton(key: const ValueKey('open-service-list'), label: t('قائمة الخدمات', 'Saved services'), icon: Icons.price_change_rounded, onTap: _openCatalog),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (widget.catalog.isNotEmpty) ...[
+              if (_catalog.isEmpty && widget.lists != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    t('احفظ خدماتك بأسعارها مرة واحدة من «قائمة الخدمات»، وتظهر هنا للاختيار بضغطة.',
+                        'Save your services with their prices once in "Saved services", and they show here to pick with one tap.'),
+                    style: TextStyle(fontSize: 12, color: hint),
+                  ),
+                ),
+              if (_catalog.isNotEmpty) ...[
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    for (final s in widget.catalog)
+                    for (final s in _catalog)
                       _Pick(
                         label: '${s.name}  ${_fmt(s.cost)}',
                         icon: Icons.add_rounded,
@@ -721,6 +861,11 @@ class _TreatmentPlanSheetState extends State<TreatmentPlanSheet> {
                     child: TextField(
                       controller: _serviceName,
                       decoration: _field(context, t('اسم الخدمة', 'Service')),
+                      onChanged: (v) {
+                        // A saved service typed by name fills in its price.
+                        final saved = _inCatalog(v);
+                        if (saved != null && saved.cost > 0 && _servicePrice.text.trim().isEmpty) _servicePrice.text = _fmt(saved.cost);
+                      },
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -787,6 +932,13 @@ class _TreatmentPlanSheetState extends State<TreatmentPlanSheet> {
                                 ),
                               ),
                               Text(money(_services[i].cost), style: const TextStyle(fontWeight: FontWeight.w900)),
+                              if (widget.lists != null && widget.lists!.canEditServices && widget.canModify && _inCatalog(_services[i].name) == null)
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: t('احفظ في قائمة الخدمات', 'Save to saved services'),
+                                  icon: const Icon(Icons.bookmark_add_outlined, color: kGlassTeal, size: 20),
+                                  onPressed: () => _saveToCatalog(_services[i]),
+                                ),
                               IconButton(
                                 visualDensity: VisualDensity.compact,
                                 icon: const Icon(Icons.close_rounded, color: kGlassRed, size: 20),
@@ -926,6 +1078,7 @@ Future<Cost?> showAddCostSheet(
   required double Function(String doctorId) doctorPercent,
   DoctorOption? defaultDoctor,
   bool canModify = true,
+  PriceLists? lists,
 }) {
   return showModalBottomSheet<Cost>(
     context: context,
@@ -940,6 +1093,7 @@ Future<Cost?> showAddCostSheet(
       doctorPercent: doctorPercent,
       defaultDoctor: defaultDoctor,
       canModify: canModify,
+      lists: lists,
     ),
   );
 }
@@ -953,6 +1107,7 @@ class AddCostSheet extends StatefulWidget {
   final double Function(String doctorId) doctorPercent;
   final DoctorOption? defaultDoctor;
   final bool canModify;
+  final PriceLists? lists;
   const AddCostSheet({
     super.key,
     required this.patientId,
@@ -963,6 +1118,7 @@ class AddCostSheet extends StatefulWidget {
     required this.doctorPercent,
     this.defaultDoctor,
     this.canModify = true,
+    this.lists,
   });
 
   @override
@@ -986,14 +1142,47 @@ class _AddCostSheetState extends State<AddCostSheet> {
   String t(String ar, String en) => widget.arabic ? ar : en;
   String money(double v) => '${_fmt(v)} ${widget.currency}';
 
+  List<ServiceItem> get _catalog => widget.lists?.services.items ?? widget.catalog;
+  double _fixedPercent(String doctorId) => widget.lists?.shares.percentFor(doctorId) ?? widget.doctorPercent(doctorId);
+  ServiceItem? _inCatalog(String name) {
+    final n = name.trim().toLowerCase();
+    if (n.isEmpty) return null;
+    for (final s in _catalog) {
+      if (s.name.trim().toLowerCase() == n) return s;
+    }
+    return null;
+  }
+
+  void _listsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _pickService(ServiceItem s) => setState(() {
+        _name.text = s.name;
+        if (s.cost > 0) _total.text = _fmt(s.cost);
+      });
+
+  Future<void> _saveToCatalog() async {
+    final lists = widget.lists;
+    if (lists == null) return;
+    final item = await showServiceItemEditor(context, arabic: widget.arabic, currency: widget.currency, name: _name.text.trim(), price: parseAmount(_total.text));
+    if (item == null) return;
+    await lists.services.save(lists.clinicId, item);
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.lists?.services.addListener(_listsChanged);
+    widget.lists?.shares.addListener(_listsChanged);
     _doctor = widget.defaultDoctor ?? (widget.doctors.length == 1 ? widget.doctors.first : null);
   }
 
   @override
   void dispose() {
+    widget.lists?.services.removeListener(_listsChanged);
+    widget.lists?.shares.removeListener(_listsChanged);
     for (final c in [_name, _total, _paid, _otherDoctor, _technician]) {
       c.dispose();
     }
@@ -1032,12 +1221,14 @@ class _AddCostSheetState extends State<AddCostSheet> {
     final total = parseAmount(_total.text);
     final paid = parseAmount(_paid.text);
     final remaining = total - paid;
-    final pct = _doctor?.id != null ? widget.doctorPercent(_doctor!.id!) : 0.0;
+    final pct = _doctor?.id != null ? _fixedPercent(_doctor!.id!) : 0.0;
+    final catalog = _catalog;
     final quickNames = <String>{
-      for (final s in widget.catalog) s.name,
-      if (widget.catalog.isEmpty)
+      if (catalog.isEmpty)
         for (final q in kQuickTreatments.take(6)) widget.arabic ? q.$1 : q.$2,
     };
+    final lists = widget.lists;
+    final canSaveTyped = lists != null && lists.canEditServices && widget.canModify && _name.text.trim().isNotEmpty && _inCatalog(_name.text) == null;
     return _EntrySheet(
       title: t('إضافة خدمة', 'Add service'),
       icon: Icons.receipt_long_rounded,
@@ -1051,6 +1242,17 @@ class _AddCostSheetState extends State<AddCostSheet> {
         EntrySection(
           title: t('الخدمة', 'Service'),
           icon: Icons.healing_rounded,
+          trailing: lists == null
+              ? null
+              : _ListButton(
+                  key: const ValueKey('open-service-list'),
+                  label: t('قائمة الخدمات', 'Saved services'),
+                  icon: Icons.price_change_rounded,
+                  onTap: () async {
+                    await showServiceCatalogSheet(context, lists: lists, arabic: widget.arabic, currency: widget.currency);
+                    _listsChanged();
+                  },
+                ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1058,24 +1260,49 @@ class _AddCostSheetState extends State<AddCostSheet> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  for (final s in catalog)
+                    _Pick(
+                      label: s.cost > 0 ? '${s.name}  ${_fmt(s.cost)}' : s.name,
+                      selected: _name.text.trim() == s.name,
+                      onTap: () => _pickService(s),
+                    ),
                   for (final n in quickNames)
                     _Pick(
                       label: n,
                       selected: _name.text.trim() == n,
-                      onTap: () => setState(() {
-                        _name.text = n;
-                        final s = widget.catalog.where((x) => x.name == n);
-                        if (s.isNotEmpty && s.first.cost > 0) _total.text = _fmt(s.first.cost);
-                      }),
+                      onTap: () => setState(() => _name.text = n),
                     ),
                 ],
               ),
+              if (catalog.isEmpty && lists != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    t('احفظ خدماتك بأسعارها مرة واحدة من «قائمة الخدمات»، وتظهر هنا للاختيار بضغطة.',
+                        'Save your services with their prices once in "Saved services", and they show here to pick with one tap.'),
+                    style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+                  ),
+                ),
               const SizedBox(height: 10),
               TextField(
                 controller: _name,
                 decoration: _field(context, t('اسم الخدمة', 'Service name'), icon: Icons.edit_note_rounded),
-                onChanged: (_) => setState(() {}),
+                onChanged: (v) {
+                  final saved = _inCatalog(v);
+                  if (saved != null && saved.cost > 0 && _total.text.trim().isEmpty) _total.text = _fmt(saved.cost);
+                  setState(() {});
+                },
               ),
+              if (canSaveTyped)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    key: const ValueKey('save-typed-service'),
+                    icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                    label: Text(t('احفظ «${_name.text.trim()}» في قائمة الخدمات', 'Save "${_name.text.trim()}" to saved services')),
+                    onPressed: _saveToCatalog,
+                  ),
+                ),
             ],
           ),
         ),
@@ -1106,6 +1333,17 @@ class _AddCostSheetState extends State<AddCostSheet> {
         EntrySection(
           title: t('الطبيب', 'Doctor'),
           icon: Icons.medical_services_rounded,
+          trailing: lists == null
+              ? null
+              : _ListButton(
+                  key: const ValueKey('open-doctor-shares'),
+                  label: t('نسب الأطباء', "Doctors' shares"),
+                  icon: Icons.percent_rounded,
+                  onTap: () async {
+                    await showDoctorSharesSheet(context, lists: lists, doctors: widget.doctors, arabic: widget.arabic);
+                    _listsChanged();
+                  },
+                ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
