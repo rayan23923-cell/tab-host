@@ -273,6 +273,8 @@ class ClinicHostForegroundService : Service() {
         val statusFlow: StateFlow<ServerStatus> = status.asStateFlow()
 
         fun start(context: Context) {
+            // Moved to the standalone server app: this bundled copy never runs again (see ServerMove).
+            if (ServerMove.movedAway(context)) return
             context.startForegroundService(Intent(context, ClinicHostForegroundService::class.java))
         }
 

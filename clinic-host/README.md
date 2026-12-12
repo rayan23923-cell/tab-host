@@ -45,21 +45,28 @@ overridden by the Flutter app's own), and the startup work that used to sit in a
 `Application` class now runs from `ClinicHostInitProvider` — an app can only have one
 `Application`, and in `clinic-app` it's Flutter's.
 
-### Moving an existing standalone install to the combined app
+### The server is its own app now; moving a bundled server out
 
-The combined app has a different package name (`com.example.mikrotik_manager`) from the
-standalone one (`com.clinichost.app`), so Android treats it as a separate app with its own,
-empty data. To keep the clinic's data:
+The server is meant to run from the standalone app (`com.clinichost.app`), with its own releases
+and updates, apart from the clinic app's. The clinic app's default edition no longer bundles it.
+The old "clinic + server" edition (`azo-clinic-<version>.apk`, feed `latest.json`) is still built
+only so a device whose server runs inside the clinic app keeps it through updates until it moves.
 
-1. In the old **Clinic Host** app: *Backup & restore → Backup now*. The zip lands in
-   `Android/data/com.clinichost.app/files/backups/`.
-2. Install the combined clinic app, open its **Clinic Host** icon once, then copy that zip into
-   `Android/data/com.example.mikrotik_manager/files/backups/` (over USB from a PC is the
-   reliable way on Android 11+).
-3. Restore it from *Backup & restore*, then start the server. The admin account inside the
-   restored database keeps its **old** password; the new install's generated one only applies
-   to a fresh database. Change it from the *Admin account* section if needed.
-4. Uninstall the old standalone app so two servers don't fight over the same port.
+Moving is one tap, with no data copied by hand (`service/ServerMove.kt`):
+
+1. In the clinic app's **Clinic Host** icon, the card «السيرفر صار تطبيقاً مستقلاً» installs the
+   standalone app from its feed (`latest-server-android.json`; Android asks to confirm) and opens it.
+2. The standalone app asks the clinic app, through `ServerMoveProvider` (only apps signed with the
+   clinic key may call it), to stop its server and hand over every setting, secrets included (port,
+   admin login, HTTPS, hotspot, tunnel, SMS control and the JWT secret, so nobody is logged out).
+   It then copies the database, uploads and certificates, backs up any data it already had,
+   restores, and starts the server on the same port.
+3. The clinic app keeps its old copy of the data untouched but never starts its bundled server
+   again (a marker file in its files folder), and its next update installs the clinic-only edition
+   (`AppEdition.decide`). If anything fails before the end, the clinic app's server starts again.
+
+The standalone app refuses to take over a server newer than itself (it asks to be updated first).
+A device that was set up by hand can still use backup and restore as before.
 
 ## What's in the app
 
@@ -147,4 +154,4 @@ at once). Before installing it stops the server and makes a backup; `PackageRepl
 starts the server again on the new version. Android asks "Update this app?" the first time (the
 app becomes its own installer after that, so later updates on Android 12+ need no tap).
 All of this is a no-op inside clinic-app, whose bundled server updates with the clinic app.
-The standalone app keeps its own database: move the clinic to it with backup and restore.
+The standalone app keeps its own database: a bundled server moves to it as described above.

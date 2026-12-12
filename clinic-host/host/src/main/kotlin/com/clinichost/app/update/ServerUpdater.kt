@@ -119,19 +119,7 @@ object ServerUpdater {
     suspend fun check(context: Context): Info? = withContext(Dispatchers.IO) {
         state.value = State.Checking
         try {
-            val json = JSONObject(httpGet(FEED).bufferedReader(Charsets.UTF_8).use { it.readText() })
-            val info = Info(
-                versionName = json.optString("version"),
-                versionCode = json.optLong("versionCode"),
-                apk = json.optString("apk"),
-                apkUrl = json.optString("apkUrl"),
-                sha256 = json.optString("sha256").lowercase(),
-                sizeBytes = json.optLong("sizeBytes"),
-                notesAr = json.optString("notesAr"),
-                mandatory = json.optBoolean("mandatory", false),
-            )
-            require(info.versionCode > 0 && info.apkUrl.startsWith("https://") && info.sha256.length == 64 &&
-                info.apk.isNotEmpty() && !info.apk.contains('/')) { "ملف التحديث غير صالح" }
+            val info = readFeed()
             prefs(context).edit().putLong("last_check", System.currentTimeMillis()).apply()
             val newer = if (info.versionCode > currentVersionCode(context)) info else null
             state.value = when {
@@ -145,6 +133,24 @@ object ServerUpdater {
             state.value = State.Failed("تعذّر البحث عن تحديث: ${e.message ?: e.javaClass.simpleName}")
             throw e
         }
+    }
+
+    /** The newest standalone server app the feed offers. Blocking; call it off the main thread. */
+    fun readFeed(): Info {
+        val json = JSONObject(httpGet(FEED).bufferedReader(Charsets.UTF_8).use { it.readText() })
+        val info = Info(
+            versionName = json.optString("version"),
+            versionCode = json.optLong("versionCode"),
+            apk = json.optString("apk"),
+            apkUrl = json.optString("apkUrl"),
+            sha256 = json.optString("sha256").lowercase(),
+            sizeBytes = json.optLong("sizeBytes"),
+            notesAr = json.optString("notesAr"),
+            mandatory = json.optBoolean("mandatory", false),
+        )
+        require(info.versionCode > 0 && info.apkUrl.startsWith("https://") && info.sha256.length == 64 &&
+            info.apk.isNotEmpty() && !info.apk.contains('/')) { "ملف التحديث غير صالح" }
+        return info
     }
 
     private fun httpGet(url: String): java.io.InputStream {

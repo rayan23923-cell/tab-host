@@ -7,12 +7,15 @@ import 'connection_monitor.dart';
 
 /// The Android app comes in two editions, from the same package and signing key:
 ///
-/// - **server** ("عيادة + سيرفر"): bundles the clinic server and its "Clinic Host" icon. Only the
-///   device that runs the server needs it.
-/// - **clinic** ("عيادة فقط"): the app alone, smaller, for every other device.
+/// - **clinic** ("عيادة فقط"): the app alone. Every device gets this one.
+/// - **server** ("عيادة + سيرفر"): the old edition that bundles the clinic server and its "Clinic
+///   Host" icon. It is kept only for a device that still runs its server that way, until that
+///   server is moved to the standalone server app (Clinic Host, com.clinichost.app), which has
+///   its own versions and updates. The move happens from the bundled Clinic Host screen
+///   (clinic-host's ServerMove); after it the device follows the clinic edition.
 ///
 /// Installing one edition over the other keeps the device's data, so updates can move a device
-/// between them.
+/// between them. No update moves a device to the server edition anymore.
 class AppEdition {
   static const server = 'server';
   static const clinic = 'clinic';
@@ -43,39 +46,64 @@ class AppEdition {
     await prefs.setString(_choiceKey, edition);
   }
 
-  /// Whether the bundled server was ever opened on this device.
-  static Future<bool> serverUsedHere() async {
+  static Future<bool> _ask(String method) async {
     try {
-      return await _channel.invokeMethod<bool>('serverUsedHere') ?? false;
+      return await _channel.invokeMethod<bool>(method) ?? false;
     } catch (_) {
       return false;
     }
   }
 
-  /// The edition this device's next update should install.
-  ///
-  /// A pick made in Settings wins. Otherwise a device keeps the clinic edition, and a device with
-  /// the server edition keeps it only if it actually runs the server (it was opened here, or one
-  /// answers on this device); any other device moves to the clinic edition.
-  static Future<String> target() async {
-    final pick = await chosen();
-    if (pick == server || pick == clinic) return pick!;
-    return decide(
-      current: await current(),
-      serverUsedHere: await serverUsedHere(),
-      serverAnswersHere: () => ConnectionMonitor.isClinicServer(ApiConfig.loopbackUrl(_port())),
-    );
+  /// Whether the bundled server was ever opened on this device.
+  static Future<bool> serverUsedHere() => _ask('serverUsedHere');
+
+  /// Whether the bundled server was moved to the standalone server app.
+  static Future<bool> serverMoved() => _ask('serverMoved');
+
+  /// Whether the standalone server app (Clinic Host) is installed on this device.
+  static Future<bool> serverAppInstalled() => _ask('serverAppInstalled');
+
+  /// Opens the standalone server app; with [move], it takes over the server bundled in this app.
+  static Future<bool> openServerApp({bool move = false}) async {
+    try {
+      return await _channel.invokeMethod<bool>('openServerApp', {'move': move}) ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
+  /// Opens the bundled server's own screen (server edition only), where it is moved out.
+  static Future<bool> openBundledServer() => _ask('openBundledServer');
+
+  /// The edition this device's next update should install.
+  static Future<String> target() async => decide(
+        current: await current(),
+        pick: await chosen(),
+        serverMoved: await serverMoved(),
+        serverUsedHere: await serverUsedHere(),
+        serverAppInstalled: await serverAppInstalled(),
+        serverAnswersHere: () => ConnectionMonitor.isClinicServer(ApiConfig.loopbackUrl(_port())),
+      );
+
   /// The rule behind [target], apart from the device, for tests.
+  ///
+  /// The clinic edition is where every device ends up: a clinic-only device stays there, and a
+  /// device whose bundled server moved to the standalone app goes there. A device with the server
+  /// edition keeps it only while it still runs that bundled server, so the clinic's server never
+  /// disappears in an update before it has moved. A pick of the clinic edition in Settings wins.
   @visibleForTesting
   static Future<String> decide({
     required String current,
+    String? pick,
+    bool serverMoved = false,
     required bool serverUsedHere,
+    bool serverAppInstalled = false,
     required Future<bool> Function() serverAnswersHere,
   }) async {
-    if (current == clinic) return clinic;
-    if (serverUsedHere || await serverAnswersHere()) return server;
+    if (serverMoved || current == clinic || pick == clinic) return clinic;
+    if (serverUsedHere) return server;
+    // A server answering here is the standalone app's when that is installed, not this edition's.
+    if (!serverAppInstalled && await serverAnswersHere()) return server;
     return clinic;
   }
 

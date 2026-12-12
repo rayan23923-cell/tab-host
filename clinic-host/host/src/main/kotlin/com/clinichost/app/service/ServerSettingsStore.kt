@@ -241,6 +241,39 @@ class ServerSettingsStore(context: Context) {
         get() = prefs.getString(KEY_SMS_NUMBERS, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SMS_NUMBERS, value.trim()).apply()
 
+    /**
+     * Every saved setting, secrets included, for moving the server to the standalone app
+     * ([ServerMove]). The encrypted file can't simply be copied: its key lives in this app's own
+     * Android Keystore, which no other app can use.
+     */
+    fun exportAll(): android.os.Bundle = android.os.Bundle().apply {
+        for ((key, value) in prefs.all) {
+            when (value) {
+                is String -> putString(key, value)
+                is Int -> putInt(key, value)
+                is Boolean -> putBoolean(key, value)
+                is Long -> putLong(key, value)
+                is Float -> putFloat(key, value)
+            }
+        }
+    }
+
+    /** Replaces every saved setting with [settings], as [exportAll] wrote them. */
+    fun importAll(settings: android.os.Bundle) {
+        val edit = prefs.edit().clear()
+        for (key in settings.keySet()) {
+            @Suppress("DEPRECATION")
+            when (val value = settings.get(key)) {
+                is String -> edit.putString(key, value)
+                is Int -> edit.putInt(key, value)
+                is Boolean -> edit.putBoolean(key, value)
+                is Long -> edit.putLong(key, value)
+                is Float -> edit.putFloat(key, value)
+            }
+        }
+        edit.commit()
+    }
+
     private fun generateSecret(byteLength: Int = 32): String {
         val bytes = ByteArray(byteLength)
         SecureRandom().nextBytes(bytes)

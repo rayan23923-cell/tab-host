@@ -18,6 +18,21 @@ void main() {
     test('a device that never ran the server moves to clinic-only', () async {
       expect(await AppEdition.decide(current: 'server', serverUsedHere: false, serverAnswersHere: no), 'clinic');
     });
+    test('once the server moved to its own app, the device goes clinic-only', () async {
+      expect(await AppEdition.decide(current: 'server', serverMoved: true, serverUsedHere: true, serverAnswersHere: yes), 'clinic');
+      expect(await AppEdition.decide(current: 'server', pick: 'server', serverMoved: true, serverUsedHere: true, serverAnswersHere: yes), 'clinic');
+    });
+    test('no device is moved to the server edition anymore', () async {
+      expect(await AppEdition.decide(current: 'clinic', pick: 'server', serverUsedHere: false, serverAnswersHere: yes), 'clinic');
+    });
+    test('the standalone server answering here does not keep the bundled one', () async {
+      expect(await AppEdition.decide(current: 'server', serverUsedHere: false, serverAppInstalled: true, serverAnswersHere: yes), 'clinic');
+      // The bundled server that still runs here is kept until it has moved.
+      expect(await AppEdition.decide(current: 'server', serverUsedHere: true, serverAppInstalled: true, serverAnswersHere: yes), 'server');
+    });
+    test('picking clinic-only in Settings wins', () async {
+      expect(await AppEdition.decide(current: 'server', pick: 'clinic', serverUsedHere: true, serverAnswersHere: yes), 'clinic');
+    });
   });
 
   test('clinic feed sits next to latest.json', () {
