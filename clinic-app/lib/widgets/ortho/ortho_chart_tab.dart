@@ -60,6 +60,9 @@ class OrthoChartTabState extends State<OrthoChartTab> {
   Timer? _saveTimer;
   final List<String> _deleted = [];
 
+  /// Visits changed on this screen, kept until the patient record handed in catches up with them.
+  final Map<String, OrthoVisit> _local = {};
+
   OrthoTool _tool = OrthoTool.select;
   final List<int> _pending = [];
   String _bracketMaterial = 'metal';
@@ -88,12 +91,14 @@ class OrthoChartTabState extends State<OrthoChartTab> {
   OrthoTool get tool => _tool;
 
   List<OrthoVisit> get _visits {
-    final list = widget.record.visits.where((v) => !_deleted.contains(v.id)).toList();
-    final d = _draft;
-    if (d != null) {
-      list.removeWhere((v) => v.id == d.id);
-      list.add(d);
+    final byId = <String, OrthoVisit>{for (final v in widget.record.visits) v.id: v};
+    for (final v in _local.values) {
+      final r = byId[v.id];
+      if (r == null || !r.updatedAt.isAfter(v.updatedAt)) byId[v.id] = v;
     }
+    final d = _draft;
+    if (d != null) byId[d.id] = d;
+    final list = byId.values.where((v) => !_deleted.contains(v.id)).toList();
     list.sort((a, b) => a.date.compareTo(b.date));
     return list;
   }
@@ -145,6 +150,7 @@ class OrthoChartTabState extends State<OrthoChartTab> {
     if (!widget.canEdit) return;
     setState(() {
       _draft = next;
+      _local[next.id] = next;
       _dirty = true;
     });
     _saveTimer?.cancel();
