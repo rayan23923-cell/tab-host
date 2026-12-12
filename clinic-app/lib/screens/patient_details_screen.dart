@@ -37,6 +37,7 @@ import '../models/patient_anamnesis.dart';
 import 'image_markup_screen.dart';
 import '../widgets/dental_chart_widget.dart';
 import '../widgets/tooth_selection_chart.dart';
+import '../widgets/perio/perio_chart_tab.dart';
 import 'prescription_screen.dart';
 import 'image_comparison_screen.dart';
 import 'patient_report_screen.dart';
@@ -523,6 +524,37 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     };
   }
 
+  /// The periodontal chart tab. Its own permission ('patient_tabs_perio'), and also open to
+  /// anyone who can see the dental chart, so existing doctor accounts get it without an admin
+  /// having to tick a new box for each of them.
+  Map<String, dynamic>? _perioTab(PermissionProvider permissions, L10nProvider l10n, Patient patient) {
+    if (!permissions.canAccess('patient_tabs_perio') && !permissions.canAccess('patient_tabs_dental_chart')) {
+      return null;
+    }
+    // Read once here: the tab saves its last edits when it closes, after this screen's context
+    // may already be gone.
+    final patientProvider = context.read<PatientProvider>();
+    return {
+      'permission': null,
+      'tab': Tab(icon: const Icon(Icons.monitor_heart_outlined), text: l10n.translate('tab_perio_chart')),
+      'color': Colors.redAccent,
+      'view': KeepAliveWrapper(
+        child: PerioChartTab(
+          key: ValueKey('perio-${patient.id}'),
+          patientName: patient.name,
+          exams: patient.perioExams,
+          dentalChart: patient.dentalChart,
+          canEdit: permissions.canModifyData,
+          isArabic: l10n.isArabic,
+          examinerName: permissions.currentUser?.username ?? '',
+          clinicName: context.read<ClinicProvider>().name,
+          onSave: (exam) => patientProvider.savePerioExam(patient.id, exam),
+          onDelete: (examId) => patientProvider.deletePerioExam(patient.id, examId),
+        ),
+      ),
+    };
+  }
+
   List<Map<String, dynamic>> _getAllowedTabs(PermissionProvider permissions, L10nProvider l10n, Patient patient) {
     final List<Map<String, dynamic>?> allTabs = [
       {
@@ -552,6 +584,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         'color': Colors.teal,
         'view': KeepAliveWrapper(child: _buildDentalChartTab(context, patient)),
       },
+      _perioTab(permissions, l10n, patient),
       {
         'permission': 'patient_tabs_oral_exam',
         'tab': Tab(icon: const Icon(Icons.remove_red_eye), text: l10n.translate('tab_oral_exam')),
