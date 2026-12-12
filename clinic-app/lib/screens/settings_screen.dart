@@ -1050,41 +1050,78 @@ class _EditionTile extends StatefulWidget {
   State<_EditionTile> createState() => _EditionTileState();
 }
 
+/// This device's edition. The server is its own app now (Clinic Host, with its own updates), so
+/// the only edition left to move to is «عيادة فقط»; a device that still carries the bundled
+/// server is offered to move that server to its own app first.
 class _EditionTileState extends State<_EditionTile> {
   String? _installed;
+  bool _moved = false;
+  bool _serverApp = false;
 
   @override
   void initState() {
     super.initState();
-    AppEdition.current().then((v) {
-      if (mounted) setState(() => _installed = v);
+    _load();
+  }
+
+  Future<void> _load() async {
+    final installed = await AppEdition.current();
+    final moved = await AppEdition.serverMoved();
+    final serverApp = await AppEdition.serverAppInstalled();
+    if (mounted) setState(() {
+      _installed = installed;
+      _moved = moved;
+      _serverApp = serverApp;
     });
   }
 
-  Future<void> _pick(BuildContext context, bool ar, bool canServer) async {
+  bool get _bundledServer => _installed == AppEdition.server && !_moved;
+
+  Future<void> _openServer(BuildContext context, bool ar) async {
+    // The bundled server's screen installs the server app and moves everything to it.
+    final ok = _bundledServer
+        ? (_serverApp ? await AppEdition.openServerApp(move: true) : await AppEdition.openBundledServer())
+        : await AppEdition.openServerApp();
+    if (!ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(ar
+            ? 'ثبّت تطبيق السيرفر «Clinic Host» من صفحة إصدارات السيرفر (azo-clinic-host-android).'
+            : 'Install the Clinic Host server app from the server releases (azo-clinic-host-android).'),
+      ));
+    }
+    await _load();
+  }
+
+  Future<void> _pick(BuildContext context, bool ar) async {
     final update = context.read<UpdateProvider>();
     final picked = await showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: Text(ar ? 'نسخة التطبيق على هذا الجهاز' : 'App edition on this device'),
         children: [
-          for (final e in const [AppEdition.clinic, AppEdition.server])
-            ListTile(
-              enabled: e == AppEdition.clinic || canServer,
-              leading: Icon(e == AppEdition.server ? Icons.dns : Icons.phone_android),
-              title: Text(AppEdition.label(e, ar)),
-              subtitle: Text(e == AppEdition.server
-                  ? (canServer
-                      ? (ar ? 'للجهاز الذي يشغّل سيرفر العيادة' : 'For the device that runs the clinic server')
-                      : (ar ? 'تحتاج صلاحية إعدادات النظام' : 'Needs the system settings permission'))
-                  : (ar ? 'لبقية الأجهزة، حجمها أصغر' : 'For every other device, smaller')),
-              trailing: e == _installed ? const Icon(Icons.check, color: Colors.green) : null,
-              onTap: () => Navigator.pop(ctx, e),
-            ),
+          ListTile(
+            leading: const Icon(Icons.phone_android),
+            title: Text(AppEdition.label(AppEdition.clinic, ar)),
+            subtitle: Text(_bundledServer
+                ? (ar ? 'انقل السيرفر إلى تطبيقه أولاً، وإلا توقف مع التحديث' : 'Move the server to its own app first, or it stops with the update')
+                : (ar ? 'لكل الأجهزة' : 'For every device')),
+            enabled: !_bundledServer,
+            trailing: _installed == AppEdition.clinic ? const Icon(Icons.check, color: Colors.green) : null,
+            onTap: () => Navigator.pop(ctx, AppEdition.clinic),
+          ),
+          ListTile(
+            leading: const Icon(Icons.dns),
+            title: Text(ar ? 'سيرفر العيادة: تطبيق مستقل' : 'Clinic server: its own app'),
+            subtitle: Text(_bundledServer
+                ? (ar ? 'السيرفر ما زال داخل هذا التطبيق. اضغط لنقله إلى تطبيق «Clinic Host» بكل بياناته' : 'The server is still inside this app. Tap to move it, with all its data, to the Clinic Host app')
+                : (ar ? 'السيرفر تطبيق «Clinic Host» منفصل له تحديثاته الخاصة. اضغط لفتحه' : 'The server is the separate Clinic Host app, with its own updates. Tap to open it')),
+            onTap: () => Navigator.pop(ctx, 'server-app'),
+          ),
         ],
       ),
     );
     if (picked == null || !context.mounted) return;
+    if (picked == 'server-app') return _openServer(context, ar);
     await update.switchEdition(picked);
     if (!context.mounted) return;
     if (update.hasUpdate) {
@@ -1099,24 +1136,26 @@ class _EditionTileState extends State<_EditionTile> {
   @override
   Widget build(BuildContext context) {
     final ar = context.watch<L10nProvider>().isArabic;
-    final canServer = context.watch<PermissionProvider>().canAccess('system_settings');
     final target = context.watch<UpdateProvider>().targetEdition;
     final installed = _installed;
+    final String subtitle;
+    if (_bundledServer) {
+      subtitle = ar ? 'السيرفر صار تطبيقاً مستقلاً: اضغط لنقله إليه' : 'The server is its own app now: tap to move it';
+    } else if (target != null && installed != null && target != installed) {
+      subtitle = ar ? 'التحديث القادم يحوّله إلى: ${AppEdition.label(target, ar)}' : 'Next update moves it to: ${AppEdition.label(target, ar)}';
+    } else {
+      subtitle = ar ? 'اضغط للتفاصيل' : 'Tap for details';
+    }
     return ListTile(
       leading: Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(color: Colors.teal.withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
-        child: Icon(installed == AppEdition.server ? Icons.dns : Icons.phone_android, color: Colors.teal, size: 22),
+        child: Icon(_bundledServer ? Icons.dns : Icons.phone_android, color: _bundledServer ? Colors.orange : Colors.teal, size: 22),
       ),
       title: Text('${ar ? 'نسخة التطبيق' : 'Edition'}: ${installed == null ? '-' : AppEdition.label(installed, ar)}'),
-      subtitle: Text(
-        target != null && installed != null && target != installed
-            ? (ar ? 'التحديث القادم يحوّله إلى: ${AppEdition.label(target, ar)}' : 'Next update moves it to: ${AppEdition.label(target, ar)}')
-            : (ar ? 'اضغط للتغيير' : 'Tap to change'),
-        style: const TextStyle(fontSize: 12, color: Colors.grey),
-      ),
+      subtitle: Text(subtitle, style: TextStyle(fontSize: 12, color: _bundledServer ? Colors.orange : Colors.grey)),
       trailing: const Icon(Icons.chevron_right, size: 20, color: Colors.grey),
-      onTap: () => _pick(context, ar, canServer),
+      onTap: () => _pick(context, ar),
     );
   }
 }

@@ -23,6 +23,8 @@ class ClinicHostInitProvider : ContentProvider() {
         // only actually be scheduled again if the user happened to revisit this screen and
         // re-toggle it, rather than surviving a reboot or the app process being killed and
         // restarted on its own (e.g. by BootReceiver).
+        // The bundled copy of the server, once moved to the standalone app, does nothing anymore.
+        if (com.clinichost.app.service.ServerMove.movedAway(context)) return true
         if (ServerSettingsStore(context).autoBackupEnabled) {
             BackupWorker.schedule(context)
         }

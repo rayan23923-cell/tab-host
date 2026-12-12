@@ -17,10 +17,11 @@ val signingProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-// "clinic" builds the clinic-only edition (no bundled server, no "Clinic Host" icon); anything
-// else, or nothing, builds the edition with the server. Set by the AZO_EDITION environment
-// variable or -Pazo.edition=clinic.
-val clinicOnly = ((findProperty("azo.edition") as String?) ?: System.getenv("AZO_EDITION") ?: "server") == "clinic"
+// The clinic-only edition (no bundled server, no "Clinic Host" icon) is the default. The server is
+// its own app now (clinic-host/app, with its own releases and updates); "server" still builds the
+// old edition with the server bundled, only for devices whose server hasn't moved to that app yet
+// (see clinic-host's ServerMove). Set by the AZO_EDITION environment variable or -Pazo.edition=server.
+val clinicOnly = ((findProperty("azo.edition") as String?) ?: System.getenv("AZO_EDITION") ?: "clinic") != "server"
 
 android {
     namespace = "com.example.mikrotik_manager"

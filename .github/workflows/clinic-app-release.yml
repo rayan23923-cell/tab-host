@@ -107,11 +107,13 @@ jobs:
         working-directory: clinic-app
         env:
           MIRROR: ${{ vars.UPDATE_MIRROR_URL || 'https://dental.azoclinic.duckdns.org/downloads/azo-updates/latest.json' }}
-        # Two editions from the same code, package name and key: with the bundled server (for the
-        # device that runs it) and clinic-only (every other device, smaller). See AppEdition.
+        # Two editions from the same code, package name and key: clinic-only (every device) and,
+        # for a device whose server still runs inside the app, the old edition with the server
+        # bundled, which offers to move that server to its own app (clinic-host's ServerMove).
+        # The server itself is released apart, by clinic-host-windows.yml. See AppEdition.
         run: |
           set -euo pipefail
-          flutter build apk --release --dart-define=UPDATE_MIRROR_URL=$MIRROR
+          AZO_EDITION=server flutter build apk --release --dart-define=UPDATE_MIRROR_URL=$MIRROR
           mkdir -p build/editions
           cp build/app/outputs/flutter-apk/app-release.apk build/editions/server.apk
           AZO_EDITION=clinic flutter build apk --release --dart-define=UPDATE_MIRROR_URL=$MIRROR
@@ -168,7 +170,10 @@ jobs:
           lines = "\n".join(f"- `{f}` · {s // 1048576} MB · sha256 `{h}`" for f, (h, s) in shas.items())
           open(os.path.join(out, "notes.md"), "w", encoding="utf-8").write(
               f"{notes.get('ar', '')}\n\n{notes.get('en', '')}\n\n"
-              f"azo-clinic = عيادة + سيرفر (clinic + server) · azo-clinic-only = عيادة فقط (clinic only)\n\n"
+              f"azo-clinic-only = تطبيق العيادة لكل الأجهزة (clinic app, every device) · "
+              f"azo-clinic = النسخة القديمة التي فيها السيرفر، فقط للجهاز الذي لم يُنقل سيرفره بعد (old edition with the server inside, only until that server moves)\n\n"
+              f"السيرفر تطبيق مستقل له إصداراته: server-v… (azo-clinic-host-android / azo-clinic-host-windows). "
+              f"The server is its own app with its own releases: server-v… \n\n"
               f"versionCode {code}\n{lines}\n")
           PY
           # The release goes up as a draft and becomes "latest" only once every file is attached,

@@ -33,11 +33,21 @@
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
+    <!-- Moving the server out of the clinic app into the standalone server app (ServerMove.kt):
+         only apps signed with the clinic key may ask for the clinic's data. -->
+    <permission
+        android:name="com.azo.clinic.permission.MOVE_SERVER"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.azo.clinic.permission.MOVE_SERVER" />
+
     <!-- Android 11+ package visibility: without this, getPackageInfo("com.tailscale.ipn", ...)
          throws NameNotFoundException even when Tailscale is actually installed, and the
          market://details intent below can fail to resolve. See TailscaleStatus.kt. -->
     <queries>
         <package android:name="com.tailscale.ipn" />
+        <!-- The clinic app and the standalone server app find each other for the move (ServerMove.kt). -->
+        <package android:name="com.clinichost.app" />
+        <package android:name="com.example.mikrotik_manager" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="market" />
@@ -58,6 +68,19 @@
             android:authorities="${applicationId}.clinichost-init"
             android:exported="false"
             android:initOrder="-100" />
+
+        <!-- Hands the bundled server's data to the standalone server app (ServerMove.kt). It also
+             checks the caller's package and signature itself, since call() isn't covered by the
+             permission on every Android version. -->
+        <provider
+            android:name=".service.ServerMoveProvider"
+            android:authorities="${applicationId}.servermove"
+            android:exported="true"
+            android:permission="com.azo.clinic.permission.MOVE_SERVER" />
+
+        <receiver
+            android:name=".service.MoveInstallReceiver"
+            android:exported="false" />
 
         <activity
             android:name=".ui.MainActivity"

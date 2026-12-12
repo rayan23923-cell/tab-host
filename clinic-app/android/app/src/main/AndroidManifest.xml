@@ -87,6 +87,8 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <!-- The standalone server app (Clinic Host), to open it and to know whether it is installed. -->
+        <package android:name="com.clinichost.app" />
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

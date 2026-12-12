@@ -99,6 +99,39 @@ class MainActivity : FlutterActivity() {
                 "serverUsedHere" -> result.success(
                     java.io.File(applicationInfo.dataDir, "shared_prefs/clinic_host_server_settings.xml").exists()
                 )
+                // The bundled server was handed over to the standalone server app (clinic-host's
+                // ServerMove writes this file), so this device needs the clinic-only edition now.
+                "serverMoved" -> result.success(java.io.File(filesDir, "server-moved-to-standalone").exists())
+                // The standalone server app (Clinic Host), which runs the server apart from this app.
+                "serverAppInstalled" -> result.success(
+                    try {
+                        packageManager.getPackageInfo("com.clinichost.app", 0)
+                        true
+                    } catch (_: Exception) {
+                        false
+                    }
+                )
+                // The bundled server's own screen (server edition only), where it moves to the standalone app.
+                "openBundledServer" -> result.success(
+                    try {
+                        startActivity(android.content.Intent().setClassName(packageName, "com.clinichost.app.ui.MainActivity"))
+                        true
+                    } catch (_: Exception) {
+                        false
+                    }
+                )
+                "openServerApp" -> {
+                    val intent = packageManager.getLaunchIntentForPackage("com.clinichost.app")
+                    if (intent == null) {
+                        result.success(false)
+                    } else {
+                        // Asks it to take over the server still bundled in this app, if there is one.
+                        intent.putExtra("com.clinichost.app.extra.MOVE_FROM_CLINIC_APP", call.argument<Boolean>("move") == true)
+                        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(intent)
+                        result.success(true)
+                    }
+                }
                 "canInstall" -> result.success(
                     android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
                 )

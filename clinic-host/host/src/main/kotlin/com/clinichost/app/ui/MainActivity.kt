@@ -86,9 +86,18 @@ class MainActivity : ComponentActivity() {
     private var pendingSms: Pair<String, String>? = null
     private var smsResult by mutableStateOf<SmsResult?>(null)
 
+    /** Opened by the clinic app's "move the server" button (see ServerMove). */
+    private var autoMove by mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(com.clinichost.app.service.ServerMove.EXTRA_MOVE, false)) autoMove = true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = ServerSettingsStore(applicationContext)
+        autoMove = savedInstanceState == null && intent.getBooleanExtra(com.clinichost.app.service.ServerMove.EXTRA_MOVE, false)
 
         val notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -118,6 +127,7 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     ClinicHostScreen(
                         settings = settings,
+                        autoMove = autoMove,
                         onRequestBatteryExemption = ::requestBatteryOptimizationExemption,
                         onStartHotspot = {
                             if (hotspotPermissions.all {
@@ -184,6 +194,7 @@ private fun openAppSettings(context: android.content.Context) {
 @Composable
 private fun ClinicHostScreen(
     settings: ServerSettingsStore,
+    autoMove: Boolean,
     onRequestBatteryExemption: () -> Unit,
     onStartHotspot: () -> Unit,
     onStopHotspot: () -> Unit,
@@ -200,7 +211,16 @@ private fun ClinicHostScreen(
         if (hotspotStatus is HotspotState.On) ClinicHostForegroundService.refreshLanAddresses()
     }
 
+    // The clinic app's copy of the server, after it moved to the standalone app: nothing to run here.
+    if (com.clinichost.app.service.ServerMove.movedAway(context)) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { MovedAwayScreen() }
+        return
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) { ServerMoveSection(autoMove = autoMove) }
+        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.End,

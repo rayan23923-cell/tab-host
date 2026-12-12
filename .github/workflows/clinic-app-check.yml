@@ -1,0 +1,60 @@
+# Checks a pull request before it is merged, without publishing anything: the clinic app's tests
+# and both Android editions (clinic-only, and the old one with the server bundled), which also
+# compiles the clinic-host server library inside the clinic app. The standalone server app is
+# built by clinic-host-windows.yml (its android job), which only publishes on the release branch.
+name: Clinic app check
+
+on:
+  pull_request:
+    paths:
+      - clinic-app/**
+      - clinic-host/**
+      - clinic-system/**
+      - .github/workflows/clinic-app-check.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clinic-app-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.9
+          channel: stable
+          cache: true
+
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" >/dev/null
+          # The repo pins a Windows JDK path for local builds; use the runner's JDK instead.
+          mkdir -p ~/.gradle
+          echo "org.gradle.java.home=$JAVA_HOME" >> ~/.gradle/gradle.properties
+
+      - name: Tests
+        working-directory: clinic-app
+        run: |
+          flutter pub get
+          flutter test test/app_edition_test.dart
+
+      - name: Build both editions
+        working-directory: clinic-app
+        run: |
+          set -euo pipefail
+          flutter build apk --debug
+          AZO_EDITION=server flutter build apk --debug
