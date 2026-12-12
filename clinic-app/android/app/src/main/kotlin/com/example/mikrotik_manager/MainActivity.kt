@@ -233,11 +233,65 @@ class MainActivity : FlutterActivity() {
                         result.error("ERROR", e.message, null)
                     }
                 }
+                // The camera's Wi-Fi has no internet, so Android keeps mobile data (or another
+                // network) as the default and sends the camera's start command there: the camera
+                // never hears it and the live view waits forever. Binding this app to the Wi-Fi
+                // network that holds the camera's subnet makes new sockets use it.
+                "bindCameraNetwork" -> {
+                    try {
+                        result.success(bindCameraNetwork(call.argument<String>("cameraIp") ?: "192.168.1.1"))
+                    } catch (e: Exception) {
+                        result.error("ERROR", e.message, null)
+                    }
+                }
+                "unbindCameraNetwork" -> {
+                    try {
+                        if (boundCameraNetwork != null) {
+                            connectivity().bindProcessToNetwork(null)
+                            boundCameraNetwork = null
+                        }
+                        result.success("released")
+                    } catch (e: Exception) {
+                        result.error("ERROR", e.message, null)
+                    }
+                }
                 else -> {
                     result.notImplemented()
                 }
             }
         }
+    }
+
+    private var boundCameraNetwork: android.net.Network? = null
+
+    private fun connectivity() =
+        getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+
+    /** "bound" when the app was just moved to the camera's Wi-Fi, "already" when it was on it, "none" when no Wi-Fi holds the camera's subnet. */
+    @Suppress("DEPRECATION")
+    private fun bindCameraNetwork(cameraIp: String): String {
+        val cm = connectivity()
+        val prefix = cameraIp.substringBeforeLast('.') + "."
+        val wifi = cm.allNetworks.firstOrNull { n ->
+            val caps = cm.getNetworkCapabilities(n) ?: return@firstOrNull false
+            if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) return@firstOrNull false
+            val props = cm.getLinkProperties(n) ?: return@firstOrNull false
+            props.linkAddresses.any { la ->
+                val a = la.address
+                a is java.net.Inet4Address && a.hostAddress?.startsWith(prefix) == true
+            }
+        }
+        if (wifi == null) {
+            if (boundCameraNetwork != null) {
+                cm.bindProcessToNetwork(null)
+                boundCameraNetwork = null
+            }
+            return "none"
+        }
+        if (wifi == boundCameraNetwork && cm.boundNetworkForProcess == wifi) return "already"
+        cm.bindProcessToNetwork(wifi)
+        boundCameraNetwork = wifi
+        return "bound"
     }
 
     override fun onDestroy() {

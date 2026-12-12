@@ -71,3 +71,38 @@ class WifiSwitchService {
   /// confirmation/snackbar text correctly before even making the call.
   bool get switchesSilently => Platform.isIOS;
 }
+
+/// Keeps the app's traffic to the camera on the camera's own Wi-Fi.
+///
+/// The ANESOK Wi-Fi has no internet, so Android leaves mobile data (or another network) as the
+/// default and the camera's start command goes out there: the live view then waits forever even
+/// though the phone shows it is on the camera's Wi-Fi. [use] binds the app to the Wi-Fi network that
+/// holds the camera's subnet (Android only; elsewhere it does nothing) and [release] undoes it, so the
+/// rest of the app is back on the normal network as soon as the live view closes.
+class CameraNetworkBinder {
+  static const MethodChannel _channel = MethodChannel('com.example.mikrotik_manager/wifi');
+
+  /// True when the app was just moved onto the camera's Wi-Fi, so sockets made before must be made
+  /// again to use it. False when nothing changed (already bound, no such Wi-Fi yet, or not Android).
+  Future<bool> use(String cameraIp) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<String>('bindCameraNetwork', {'cameraIp': cameraIp}) == 'bound';
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<void> release() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<String>('unbindCameraNetwork');
+    } on PlatformException {
+      // Nothing was bound.
+    } on MissingPluginException {
+      // Not on a device.
+    }
+  }
+}

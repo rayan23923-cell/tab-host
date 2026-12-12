@@ -69,7 +69,9 @@ class AnesokLiveCameraTab extends StatefulWidget {
 class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   static const _maxThumbs = 12;
 
-  late final CameraClient _client = widget.client ?? CameraClient();
+  // Keeps the camera's traffic on its own Wi-Fi when mobile data is also on (see CameraNetworkBinder).
+  final CameraNetworkBinder _network = CameraNetworkBinder();
+  late final CameraClient _client = widget.client ?? CameraClient(useCameraNetwork: () => _network.use(CameraDefaults.cameraIp));
   late final CameraControl _control = widget.control ?? CameraControl();
   late final CameraButtonWatcher _button = widget.button ?? CameraButtonWatcher();
   late final CameraZoomController _zoom = widget.zoom ?? CameraZoomController();
@@ -167,6 +169,7 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
   void _stop() {
     unawaited(_client.stop());
     unawaited(_button.stop());
+    unawaited(_network.release());
   }
 
   @override
@@ -180,6 +183,7 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
     unawaited(_statusSub?.cancel());
     unawaited(_button.dispose());
     unawaited(_client.dispose());
+    unawaited(_network.release());
     if (widget.zoom == null) _zoom.dispose();
     _fullscreenRev.dispose();
     super.dispose();
@@ -310,7 +314,14 @@ class _AnesokLiveCameraTabState extends State<AnesokLiveCameraTab> {
         final dir = await (widget.tempDirectory ?? getTemporaryDirectory)();
         temp = File('${dir.path}/anesok_${DateTime.now().microsecondsSinceEpoch}.jpg');
         await temp.writeAsBytes(frame, flush: true);
-        await provider.uploadImage(patientId, temp);
+        // The upload goes to the clinic server, not the camera, so it leaves the camera's Wi-Fi for
+        // it. The video socket keeps the network it was made on, so the picture keeps coming.
+        await _network.release();
+        try {
+          await provider.uploadImage(patientId, temp);
+        } finally {
+          if (mounted && widget.active) await _network.use(CameraDefaults.cameraIp);
+        }
         shot.state = _ShotState.saved;
         _toast(l10n.translate('camera_saved_to_record'));
       } catch (e) {
