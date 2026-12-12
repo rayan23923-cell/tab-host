@@ -97,6 +97,16 @@
             </intent-filter>
         </activity>
 
+        <!-- The web app's home-screen icon opens this (WebAppShortcut): it starts the server if
+             needed and opens the web app's link in the browser. No screen of its own. -->
+        <activity
+            android:name=".ui.WebAppLauncherActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- foregroundServiceType specialUse, not dataSync: this hosts a local HTTP server that
              must stay up all day. Once this library ships inside clinic-app (targetSdk 35+),
              Android 15 would stop a dataSync service after 6 hours per day and would refuse to
