@@ -22,8 +22,8 @@ void main() {
                   seen = box.biggest;
                   return Row(
                     children: [
-                      Expanded(child: GestureDetector(onTap: () => taps.add('left'), child: const ColoredBox(color: Colors.red))),
-                      Expanded(child: GestureDetector(onTap: () => taps.add('right'), child: const ColoredBox(color: Colors.blue))),
+                      Expanded(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => taps.add('left'), child: const ColoredBox(color: Colors.red))),
+                      Expanded(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: () => taps.add('right'), child: const ColoredBox(color: Colors.blue))),
                     ],
                   );
                 },
@@ -40,7 +40,9 @@ void main() {
 
     // turned a quarter clockwise: the chart's left half is the top of the screen
     await tester.tapAt(const Offset(195, 200));
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.tapAt(const Offset(195, 650));
+    await tester.pump(const Duration(milliseconds: 500));
     expect(taps, ['left', 'right']);
   });
 }
