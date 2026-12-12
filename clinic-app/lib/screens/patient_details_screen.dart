@@ -37,6 +37,7 @@ import '../models/patient_anamnesis.dart';
 import 'image_markup_screen.dart';
 import '../widgets/dental_chart_widget.dart';
 import '../widgets/tooth_selection_chart.dart';
+import '../widgets/ortho/ortho_chart_tab.dart';
 import '../widgets/perio/perio_chart_tab.dart';
 import 'prescription_screen.dart';
 import 'image_comparison_screen.dart';
@@ -555,6 +556,35 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
     };
   }
 
+  Map<String, dynamic>? _orthoTab(PermissionProvider permissions, L10nProvider l10n, Patient patient) {
+    if (!permissions.canAccess('patient_tabs_ortho') && !permissions.canAccess('patient_tabs_dental_chart')) {
+      return null;
+    }
+    // Read once here: the tab saves its last edits when it closes, after this screen's context
+    // may already be gone.
+    final patientProvider = context.read<PatientProvider>();
+    return {
+      'permission': null,
+      'tab': Tab(icon: const Icon(Icons.linear_scale), text: l10n.translate('tab_ortho_chart')),
+      'color': Colors.deepPurple,
+      'view': KeepAliveWrapper(
+        child: OrthoChartTab(
+          key: ValueKey('ortho-${patient.id}'),
+          patientName: patient.name,
+          record: patient.orthoRecord,
+          dentalChart: patient.dentalChart,
+          primaryTeeth: patient.primaryTeeth,
+          canEdit: permissions.canModifyData,
+          isArabic: l10n.isArabic,
+          doctorName: permissions.currentUser?.username ?? '',
+          clinicName: context.read<ClinicProvider>().name,
+          onSave: (visit) => patientProvider.saveOrthoVisit(patient.id, visit),
+          onDelete: (visitId) => patientProvider.deleteOrthoVisit(patient.id, visitId),
+        ),
+      ),
+    };
+  }
+
   List<Map<String, dynamic>> _getAllowedTabs(PermissionProvider permissions, L10nProvider l10n, Patient patient) {
     final List<Map<String, dynamic>?> allTabs = [
       {
@@ -584,6 +614,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
         'color': Colors.teal,
         'view': KeepAliveWrapper(child: _buildDentalChartTab(context, patient)),
       },
+      _orthoTab(permissions, l10n, patient),
       _perioTab(permissions, l10n, patient),
       {
         'permission': 'patient_tabs_oral_exam',

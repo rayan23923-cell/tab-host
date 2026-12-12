@@ -9,6 +9,7 @@ import '../models/patient.dart';
 import '../models/treatment_plan.dart';
 import '../models/service_rating.dart';
 import '../models/follow_up.dart';
+import '../models/ortho_record.dart';
 import '../models/perio_exam.dart';
 import '../models/clinic_user.dart';
 import 'dart:io';
@@ -1279,5 +1280,21 @@ class PatientProvider with ChangeNotifier {
     final exams = patient.perioExams.where((e) => e.id != examId).toList();
     if (exams.length == patient.perioExams.length) return;
     await _persistAndSync(index, patient.copyWith(perioExams: exams));
+  }
+
+  /// Adds or replaces (same id) one orthodontic visit.
+  Future<void> saveOrthoVisit(String patientId, OrthoVisit visit) async {
+    final index = _patients.indexWhere((p) => p.id == patientId);
+    if (index == -1) return;
+    final patient = _patients[index];
+    await _persistAndSync(index, patient.copyWith(orthoRecord: patient.orthoRecord.withVisit(visit)));
+  }
+
+  Future<void> deleteOrthoVisit(String patientId, String visitId) async {
+    final index = _patients.indexWhere((p) => p.id == patientId);
+    if (index == -1) return;
+    final patient = _patients[index];
+    if (!patient.orthoRecord.visits.any((v) => v.id == visitId)) return;
+    await _persistAndSync(index, patient.copyWith(orthoRecord: patient.orthoRecord.withoutVisit(visitId)));
   }
 }

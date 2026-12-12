@@ -2,6 +2,7 @@ import 'treatment_plan.dart';
 import 'service_rating.dart';
 import 'follow_up.dart';
 import 'patient_anamnesis.dart';
+import 'ortho_record.dart';
 import 'perio_exam.dart';
 
 class Patient {
@@ -41,6 +42,9 @@ class Patient {
   final List<FollowUp> followUps;
   /// Periodontal chart exams, oldest first (see `models/perio_exam.dart`).
   final List<PerioExam> perioExams;
+
+  /// Orthodontic visits (see `models/ortho_record.dart`).
+  final OrthoRecord orthoRecord;
   
   // New Oral Examination Fields
   final Map<String, String> oralExamination; // Item -> Status (healthy, pathological, attention)
@@ -119,6 +123,7 @@ class Patient {
     this.ratings = const [],
     this.followUps = const [],
     this.perioExams = const [],
+    this.orthoRecord = OrthoRecord.empty,
     this.isArchived = false,
     this.clinicId = 'main_clinic',
     this.createdById,
@@ -175,6 +180,7 @@ class Patient {
     'ratings': ratings.map((r) => r.toJson()).toList(),
     'followUps': followUps.map((f) => f.toJson()).toList(),
     'perioExams': perioExams.map((e) => e.toJson()).toList(),
+    if (!orthoRecord.isEmpty) 'orthoRecord': orthoRecord.toJson(),
     'isArchived': isArchived,
     'clinicId': clinicId,
     'createdById': createdById,
@@ -252,6 +258,7 @@ class Patient {
             .map((e) => PerioExam.fromJson(Map<String, dynamic>.from(e)))
             .toList() ??
         [],
+    orthoRecord: OrthoRecord.fromJson(json['orthoRecord']),
     isArchived: json['isArchived'] ?? false,
     clinicId: json['clinicId'] ?? 'main_clinic',
     createdById: json['createdById'],
@@ -304,6 +311,7 @@ class Patient {
     List<ServiceRating>? ratings,
     List<FollowUp>? followUps,
     List<PerioExam>? perioExams,
+    OrthoRecord? orthoRecord,
     Map<String, String>? imageDriveIds,
     Map<String, String>? radiographDriveIds,
     bool? isArchived,
@@ -361,6 +369,7 @@ class Patient {
       ratings: ratings ?? this.ratings,
       followUps: followUps ?? this.followUps,
       perioExams: perioExams ?? this.perioExams,
+      orthoRecord: orthoRecord ?? this.orthoRecord,
       isArchived: isArchived ?? this.isArchived,
       clinicId: clinicId ?? this.clinicId,
       createdById: createdById ?? this.createdById,
