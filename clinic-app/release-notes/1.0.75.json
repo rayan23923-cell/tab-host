@@ -1,0 +1,5 @@
+{
+  "ar": "• ملء الشاشة لمخطط الأسنان في المتصفح صار يدير المخطط أفقياً، وفيه زر تدوير. على الآيفون يدور المخطط نفسه لأن سفاري لا يسمح بتدوير الشاشة.\n• تطبيق الويب المثبّت على الشاشة الرئيسية لم يعد مقفولاً على الوضع العمودي.\n• سيرفر أندرويد: بعد التثبيت أو التحديث يطلب إضافة أيقونة «العيادة ويب» إلى الشاشة الرئيسية، فتفتح النظام برابطه الثابت.\n• بطاقة في لوحة السيرفر لتثبيت شهادة العيادة على جهاز السيرفر.",
+  "en": "• The tooth chart's full screen in the browser now turns to landscape, with a rotate button. On iPhone the chart itself turns, since Safari can't turn the screen.\n• The web app installed on the home screen is no longer locked to portrait.\n• Android server: after an install or update it offers a \"العيادة ويب\" home-screen icon that opens the system at its fixed link.\n• A card on the server dashboard installs the clinic certificate on the server device.",
+  "mandatory": false
+}
