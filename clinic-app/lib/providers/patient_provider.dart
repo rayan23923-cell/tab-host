@@ -9,6 +9,7 @@ import '../models/patient.dart';
 import '../models/treatment_plan.dart';
 import '../models/service_rating.dart';
 import '../models/follow_up.dart';
+import '../models/perio_exam.dart';
 import '../models/clinic_user.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
@@ -1258,5 +1259,25 @@ class PatientProvider with ChangeNotifier {
          await _persistAndSync(index, updatedPatient);
       }
     }
+  }
+
+  /// Adds or replaces (same id) one periodontal chart exam; exams stay sorted by date.
+  Future<void> savePerioExam(String patientId, PerioExam exam) async {
+    final index = _patients.indexWhere((p) => p.id == patientId);
+    if (index == -1) return;
+    final patient = _patients[index];
+    final exams = List<PerioExam>.from(patient.perioExams)..removeWhere((e) => e.id == exam.id);
+    exams.add(exam);
+    exams.sort((a, b) => a.date.compareTo(b.date));
+    await _persistAndSync(index, patient.copyWith(perioExams: exams));
+  }
+
+  Future<void> deletePerioExam(String patientId, String examId) async {
+    final index = _patients.indexWhere((p) => p.id == patientId);
+    if (index == -1) return;
+    final patient = _patients[index];
+    final exams = patient.perioExams.where((e) => e.id != examId).toList();
+    if (exams.length == patient.perioExams.length) return;
+    await _persistAndSync(index, patient.copyWith(perioExams: exams));
   }
 }

@@ -57,6 +57,7 @@ const List<PermissionGroup> kPermissionGroups = [
       'Radiographs Tab': 'patient_tabs_radiographs',
       'STL / 3D Scans Tab': 'patient_tabs_stl',
       'Dental Chart Tab': 'patient_tabs_dental_chart',
+      'Periodontal Chart Tab': 'patient_tabs_perio',
       'Oral Exam Tab': 'patient_tabs_oral_exam',
       'Treatment Plan Tab': 'patient_tabs_treatment_plan',
       'Prescription Tab': 'patient_tabs_prescription',

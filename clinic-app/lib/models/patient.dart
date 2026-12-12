@@ -2,6 +2,7 @@ import 'treatment_plan.dart';
 import 'service_rating.dart';
 import 'follow_up.dart';
 import 'patient_anamnesis.dart';
+import 'perio_exam.dart';
 
 class Patient {
   final String id;
@@ -38,6 +39,8 @@ class Patient {
   final List<TreatmentPlan> treatmentPlans;
   final List<ServiceRating> ratings;
   final List<FollowUp> followUps;
+  /// Periodontal chart exams, oldest first (see `models/perio_exam.dart`).
+  final List<PerioExam> perioExams;
   
   // New Oral Examination Fields
   final Map<String, String> oralExamination; // Item -> Status (healthy, pathological, attention)
@@ -115,6 +118,7 @@ class Patient {
     this.appointmentRoom,
     this.ratings = const [],
     this.followUps = const [],
+    this.perioExams = const [],
     this.isArchived = false,
     this.clinicId = 'main_clinic',
     this.createdById,
@@ -170,6 +174,7 @@ class Patient {
     'appointmentRoom': appointmentRoom,
     'ratings': ratings.map((r) => r.toJson()).toList(),
     'followUps': followUps.map((f) => f.toJson()).toList(),
+    'perioExams': perioExams.map((e) => e.toJson()).toList(),
     'isArchived': isArchived,
     'clinicId': clinicId,
     'createdById': createdById,
@@ -242,6 +247,11 @@ class Patient {
     appointmentRoom: json['appointmentRoom'],
     ratings: (json['ratings'] as List<dynamic>?)?.map((r) => ServiceRating.fromJson(r)).toList() ?? [],
     followUps: (json['followUps'] as List<dynamic>?)?.map((f) => FollowUp.fromJson(f)).toList() ?? [],
+    perioExams: (json['perioExams'] as List<dynamic>?)
+            ?.whereType<Map>()
+            .map((e) => PerioExam.fromJson(Map<String, dynamic>.from(e)))
+            .toList() ??
+        [],
     isArchived: json['isArchived'] ?? false,
     clinicId: json['clinicId'] ?? 'main_clinic',
     createdById: json['createdById'],
@@ -293,6 +303,7 @@ class Patient {
     String? appointmentRoom,
     List<ServiceRating>? ratings,
     List<FollowUp>? followUps,
+    List<PerioExam>? perioExams,
     Map<String, String>? imageDriveIds,
     Map<String, String>? radiographDriveIds,
     bool? isArchived,
@@ -349,6 +360,7 @@ class Patient {
       appointmentRoom: appointmentRoom ?? this.appointmentRoom,
       ratings: ratings ?? this.ratings,
       followUps: followUps ?? this.followUps,
+      perioExams: perioExams ?? this.perioExams,
       isArchived: isArchived ?? this.isArchived,
       clinicId: clinicId ?? this.clinicId,
       createdById: createdById ?? this.createdById,
