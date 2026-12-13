@@ -79,6 +79,8 @@ import 'providers/update_provider.dart';
 import 'providers/menu_prefs_provider.dart';
 import 'services/connection_monitor.dart';
 import 'widgets/connection_banner.dart';
+import 'widgets/license_banner.dart';
+import 'services/server_license.dart';
 import 'widgets/in_app_notice_host.dart';
 import 'providers/update_admin_provider.dart';
 import 'screens/laboratory_screen.dart';
@@ -140,6 +142,8 @@ void main() {
       await ApiConfig.load();
       // Watches the clinic server, reconnects on its own and follows it to a new address.
       ConnectionMonitor.instance.start();
+      // The clinic server's licence (trial, activated, stopped), for the strip and the licence screen.
+      ServerLicense.instance.start();
       debugPrint('AZO: clinic-system API base URL: ${ApiConfig.baseUrl}');
     } catch (e) {
       debugPrint('clinic-system API config load suppressed: $e');
@@ -495,7 +499,11 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
       navigatorKey: navigatorKey, // Crucial for global navigation
       // Every screen gets the "no server connection" strip on top.
       builder: (context, child) => ConnectionBannerHost(
-        child: InAppNoticeHost(child: child ?? const SizedBox.shrink()),
+        // The server licence's strip (trial ending, view only, stopped) under the connection strip.
+        child: LicenseBannerHost(
+          navigatorKey: navigatorKey,
+          child: InAppNoticeHost(child: child ?? const SizedBox.shrink()),
+        ),
       ),
       title: l10n.clinicName,
       debugShowCheckedModeBanner: false,

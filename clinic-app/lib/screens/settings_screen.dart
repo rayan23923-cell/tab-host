@@ -25,6 +25,7 @@ import '../services/app_edition.dart';
 import '../widgets/update_banner.dart';
 import 'menu_setup_screen.dart';
 import 'server_printers_screen.dart';
+import 'server_license_screen.dart';
 import '../services/https_setup.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -172,6 +173,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               color: Colors.blue.shade800,
               subtitle: l10n.isArabic ? 'الطباعة من الويب على طابعة جهاز السيرفر' : "Print from the web on the server's printer",
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ServerPrintersScreen())),
+            ),
+            _buildSettingItem(
+              context,
+              l10n.isArabic ? 'ترخيص السيرفر' : 'Server licence',
+              Icons.verified_user_outlined,
+              null,
+              color: Colors.green.shade700,
+              subtitle: l10n.isArabic ? 'الفترة التجريبية وتفعيل السيرفر برمز' : 'The trial and activating the server with a code',
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ServerLicenseScreen())),
             ),
             if (userProvider.canAccess('printing_settings'))
             _buildSettingItem(context, l10n.translate('printing_settings'), Icons.print_rounded, '/printing_settings'),
