@@ -548,6 +548,7 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
         '/oral_conditions': (context) => const OralConditionsScreen(),
         '/stock': (context) => const StockScreen(),
         '/services': (context) => const ServicesManagementScreen(),
+        '/doctor_shares': (context) => const DoctorSharesScreen(),
         '/todo': (context) => const ToDoListScreen(),
         '/notes': (context) => const NotesScreen(),
         '/messages': (context) => const MessagesScreen(),

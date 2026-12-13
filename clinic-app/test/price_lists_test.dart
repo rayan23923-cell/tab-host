@@ -1,6 +1,8 @@
+import 'package:azo_clinic/models/clinic_user.dart';
 import 'package:azo_clinic/models/cost.dart';
 import 'package:azo_clinic/models/service_item.dart';
 import 'package:azo_clinic/models/treatment_plan.dart';
+import 'package:azo_clinic/providers/permission_provider.dart';
 import 'package:azo_clinic/services/clinic_system_api_service.dart';
 import 'package:azo_clinic/services/doctor_share_store.dart';
 import 'package:azo_clinic/services/service_catalog_store.dart';
@@ -16,6 +18,9 @@ class _FakeApi implements ClinicSystemApiService {
   bool online = true;
   int saves = 0;
 
+  /// Keys this server drops, like an older server that did not keep the services list.
+  final Set<String> refused = {};
+
   @override
   Future<Map<String, String>> pharmacySettings(String clinicId) async {
     if (!online) throw Exception('offline');
@@ -26,7 +31,10 @@ class _FakeApi implements ClinicSystemApiService {
   Future<Map<String, String>> savePharmacySettings({required String clinicId, required Map<String, String?> values}) async {
     if (!online) throw Exception('offline');
     saves++;
-    values.forEach((k, v) => v == null || v.isEmpty ? settings.remove(k) : settings[k] = v);
+    values.forEach((k, v) {
+      if (refused.contains(k)) return;
+      v == null || v.isEmpty ? settings.remove(k) : settings[k] = v;
+    });
     return Map.of(settings);
   }
 
@@ -108,6 +116,77 @@ void main() {
       expect(ServiceCatalogStore.parse(api.settings[ServiceCatalogStore.key]).map((s) => s.name), ['Crown', 'Implant']);
       await a.remove('c1', 'z');
       expect(ServiceCatalogStore.parse(api.settings[ServiceCatalogStore.key]).map((s) => s.name), ['Crown']);
+    });
+  });
+
+  group('kept on the server', () {
+    test('an older server that drops the list is noticed, and the list is sent once it is updated', () async {
+      final api = _FakeApi()..refused.add(ServiceCatalogStore.key);
+      final store = ServiceCatalogStore(api: api);
+      await store.load('c1');
+      await store.save('c1', ServiceItem.create(name: 'Filling', cost: 5000));
+      expect(store.savedOnServer, isFalse);
+      expect(store.serverDropsList, isTrue);
+      expect(api.settings, isEmpty);
+
+      api.refused.clear();
+      final again = ServiceCatalogStore(api: api);
+      await again.load('c1');
+      expect(again.savedOnServer, isTrue);
+      expect(again.serverDropsList, isFalse);
+      expect(ServiceCatalogStore.parse(api.settings[ServiceCatalogStore.key]).single.name, 'Filling');
+    });
+
+    test('a list only on this device is sent when the server has none', () async {
+      SharedPreferences.setMockInitialValues({
+        'dental_services_c1': ServiceCatalogStore.encode([ServiceItem(id: 'a', name: 'Crown', cost: 150000)]),
+      });
+      final api = _FakeApi();
+      await ServiceCatalogStore(api: api).load('c1');
+      expect(ServiceCatalogStore.parse(api.settings[ServiceCatalogStore.key]).single.name, 'Crown');
+    });
+
+    test('a share the server refuses stays waiting on this device', () async {
+      final api = _FakeApi()..refused.add('doctor_pct_u1');
+      final shares = DoctorShareStore(api: api);
+      await shares.load('c1');
+      await shares.setPercent('c1', 'u1', 30);
+      expect(shares.savedOnServer, isFalse);
+      api.refused.clear();
+      final again = DoctorShareStore(api: api);
+      await again.load('c1');
+      expect(api.settings['doctor_pct_u1'], '30');
+      expect(again.savedOnServer, isTrue);
+    });
+  });
+
+  group('each doctor once', () {
+    ClinicUser user(String id, String name, {UserRole role = UserRole.doctor, String password = ''}) =>
+        ClinicUser(id: id, username: name, email: '$id@x', password: password, defaultRole: role, permissions: const []);
+
+    test('the same account with a device id and a server id is kept once, as the server one', () {
+      final users = [
+        user('1702', 'admin', role: UserRole.admin, password: 'pw'),
+        user('uuid-a', 'admin', role: UserRole.admin),
+        user('uuid-h', 'hkok'),
+        user('1703', 'HKOK '),
+        user('uuid-s', 'samer'),
+      ];
+      final kept = PermissionProvider.collapseDuplicateUsers(users, serverIds: {'uuid-a', 'uuid-h', 'uuid-s'});
+      expect(kept.map((u) => u.id), ['uuid-a', 'uuid-h', 'uuid-s']);
+      expect(kept.first.password, 'pw');
+    });
+
+    test('doctor chips show each name once', () {
+      final options = doctorOptionsFromUsers([
+        user('a', 'admin', role: UserRole.admin),
+        user('h1', 'hkok'),
+        user('h2', 'hkok'),
+        user('t', 'test'),
+        user('t', 'test'),
+        user('s', 'samer'),
+      ]);
+      expect(options.map((d) => d.name), ['hkok', 'test', 'samer']);
     });
   });
 
@@ -229,6 +308,44 @@ void main() {
       expect(lists.shares.percentFor('u1'), 5);
       expect(lists.shares.percentFor('u2'), 35);
       expect(api.settings['doctor_pct_u2'], '35');
+    });
+
+    testWidgets('doctors\' shares page: everyone can see the shares, only an admin changes them', (tester) async {
+      final api = _FakeApi()..settings.addAll({'doctor_pct_u1': '35', 'doctor_pct_u2': '40'});
+      final shares = DoctorShareStore(api: api);
+      await shares.load('c1');
+      final lists = PriceLists(services: ServiceCatalogStore(api: api), shares: shares, clinicId: 'c1', canEditPercents: false);
+      await tester.pumpWidget(MaterialApp(
+        home: DoctorSharesSheet(asPage: true, lists: lists, arabic: false, doctors: const [..._doctors, DoctorOption(id: 'u1', name: 'Dr Sara')]),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text('Dr Sara'), findsOneWidget);
+      expect(find.text('35%'), findsOneWidget);
+      expect(find.text('40%'), findsOneWidget);
+      expect(find.text('Only an admin can change the shares.'), findsOneWidget);
+      expect(find.text('Save shares'), findsNothing);
+      expect(find.byKey(const ValueKey('not-on-server')), findsNothing);
+    });
+
+    testWidgets('services page warns when the server does not keep the list', (tester) async {
+      final api = _FakeApi()..refused.add(ServiceCatalogStore.key);
+      final store = ServiceCatalogStore(api: api);
+      await store.load('c1');
+      await store.save('c1', ServiceItem.create(name: 'Filling', cost: 5000));
+      var opened = false;
+      await tester.pumpWidget(MaterialApp(
+        home: ServiceCatalogSheet(
+          asPage: true,
+          arabic: false,
+          currency: 'IQD',
+          lists: PriceLists(services: store, shares: DoctorShareStore(api: api), clinicId: 'c1'),
+          onOpenShares: () => opened = true,
+        ),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Update the server app'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('settings-doctor-shares')));
+      expect(opened, isTrue);
     });
 
     testWidgets('add service: a saved service fills its price, a new one can be saved', (tester) async {

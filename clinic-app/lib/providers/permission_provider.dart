@@ -204,19 +204,20 @@ class PermissionProvider with ChangeNotifier {
           .map((item) => ClinicUser.fromMap(ClinicSystemApiService.clinicUserResponseToJson(item)))
           .where((u) => u.isActive)
           .toList();
-      bool changed = false;
+      bool changed = await _collapseDuplicateUsers(serverIds: {for (final su in serverUsers) su.id});
       for (var su in serverUsers) {
-        final index = _users.indexWhere((u) => u.id == su.id);
+        final index = _indexForServerUser(su);
         if (index == -1) {
           _users.add(su);
           changed = true;
         } else if (_users[index].toMap().toString() != su.toMap().toString()) {
           // The server never returns a plaintext password (only a hash) — keep whatever this
           // device already has cached for offline/local login instead of blanking it out.
-          _users[index] = su.copyWith(password: _users[index].password);
+          await _takeServerId(index, su);
           changed = true;
         }
       }
+      if (await _collapseDuplicateUsers(serverIds: {for (final su in serverUsers) su.id})) changed = true;
       if (changed) {
         await _saveUsers();
         _updateSavedUsersFromList();
@@ -229,6 +230,82 @@ class PermissionProvider with ChangeNotifier {
 
   /// Re-reads the staff list from the server (and sends accounts still waiting on this device).
   Future<void> refreshUsersFromServer() => _fetchUsersFromApi();
+
+  /// The local account the server's [su] stands for: the same id, or else the same username
+  /// (an account made on this device whose server copy came back with another id).
+  int _indexForServerUser(ClinicUser su) {
+    final byId = _users.indexWhere((u) => u.id == su.id);
+    if (byId != -1) return byId;
+    final name = su.username.trim().toLowerCase();
+    if (name.isEmpty) return -1;
+    return _users.indexWhere((u) => u.username.trim().toLowerCase() == name && !u.isSuperAdmin);
+  }
+
+  /// Replaces the local account at [index] with the server's copy, keeping the password cached on
+  /// this device (the server never sends it) and following the server's id if it differs.
+  Future<void> _takeServerId(int index, ClinicUser su) async {
+    final old = _users[index];
+    _users[index] = su.copyWith(password: su.password.isNotEmpty ? su.password : old.password);
+    if (old.id != su.id && _currentUser?.id == old.id) {
+      _currentUser = _currentUser!.copyWith(id: su.id);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('last_user_id', su.id);
+    }
+  }
+
+  /// Keeps each username once in [_users]; true when something was removed.
+  Future<bool> _collapseDuplicateUsers({Set<String> serverIds = const {}}) async {
+    final collapsed = collapseDuplicateUsers(_users, serverIds: serverIds, keepId: _currentUser?.id);
+    if (collapsed.length == _users.length) return false;
+    final currentName = _currentUser?.username.trim().toLowerCase();
+    _users = collapsed;
+    if (_currentUser != null && !_users.any((u) => u.id == _currentUser!.id)) {
+      final kept = _users.cast<ClinicUser?>().firstWhere((u) => u!.username.trim().toLowerCase() == currentName, orElse: () => null);
+      if (kept != null) {
+        _currentUser = _currentUser!.copyWith(id: kept.id);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('last_user_id', kept.id);
+      }
+    }
+    return true;
+  }
+
+  /// [users] with each username once. Usernames are unique in a clinic (see [addUser]), so two
+  /// entries with one name are the same person. The copy kept is the server's (its id in
+  /// [serverIds]), else [keepId], else one with a server-made id rather than a device-made
+  /// number, else the first; a password cached on any copy is kept.
+  static List<ClinicUser> collapseDuplicateUsers(List<ClinicUser> users, {Set<String> serverIds = const {}, String? keepId}) {
+    int rank(ClinicUser u) {
+      if (serverIds.contains(u.id)) return 0;
+      if (keepId != null && u.id == keepId) return 1;
+      if (!RegExp(r'^\d+$').hasMatch(u.id)) return 2;
+      return 3;
+    }
+
+    final groups = <String, List<ClinicUser>>{};
+    final order = <String>[];
+    for (final u in users) {
+      final name = u.username.trim().toLowerCase();
+      final groupKey = name.isEmpty ? 'id:${u.id}' : name;
+      if (!groups.containsKey(groupKey)) order.add(groupKey);
+      (groups[groupKey] ??= []).add(u);
+    }
+    if (order.length == users.length) return users;
+    final out = <ClinicUser>[];
+    for (final k in order) {
+      final group = groups[k]!;
+      var best = group.first;
+      for (final u in group) {
+        if (rank(u) < rank(best)) best = u;
+      }
+      if (best.password.isEmpty) {
+        final withPassword = group.where((u) => u.password.isNotEmpty);
+        if (withPassword.isNotEmpty) best = best.copyWith(password: withPassword.first.password);
+      }
+      out.add(best);
+    }
+    return out;
+  }
 
   void _updateSavedUsersFromList() {
     bool changed = false;
@@ -271,6 +348,13 @@ class PermissionProvider with ChangeNotifier {
     }
     if (usersJson != null) {
       _users = (jsonDecode(usersJson) as List).map((u) => ClinicUser.fromMap(u)).toList();
+      // Older builds could keep one account twice (a copy made on this device and the server's);
+      // it showed as the same doctor twice in the treatment window.
+      final collapsed = collapseDuplicateUsers(_users, keepId: prefs.getString('last_user_id'));
+      if (collapsed.length != _users.length) {
+        _users = collapsed;
+        await prefs.setString('clinic_users_$lastClinicId', jsonEncode(_users.map((u) => u.toMap()).toList()));
+      }
     }
     
     // Older builds seeded a hard-coded local "superadmin" account (known username and password, every
@@ -422,9 +506,10 @@ class PermissionProvider with ChangeNotifier {
       final Set<String> serverIds = {};
       for (var su in serverUsers) {
         serverIds.add(su.id);
-        final index = _users.indexWhere((u) => u.id == su.id);
-        if (index == -1) { _users.add(su); pulled++; } else { _users[index] = su.copyWith(password: _users[index].password); }
+        final index = _indexForServerUser(su);
+        if (index == -1) { _users.add(su); pulled++; } else { await _takeServerId(index, su); }
       }
+      await _collapseDuplicateUsers(serverIds: serverIds);
       await _saveUsers();
       for (var u in _users) {
         if (!serverIds.contains(u.id) && !u.isSuperAdmin) {

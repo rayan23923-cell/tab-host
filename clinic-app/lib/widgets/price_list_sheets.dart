@@ -116,7 +116,10 @@ class ServiceCatalogSheet extends StatefulWidget {
 
   /// Shown as a full screen (from Settings) instead of a bottom sheet.
   final bool asPage;
-  const ServiceCatalogSheet({super.key, required this.lists, required this.arabic, required this.currency, this.asPage = false});
+
+  /// Opens the doctors' shares, shown as a row at the top when set.
+  final VoidCallback? onOpenShares;
+  const ServiceCatalogSheet({super.key, required this.lists, required this.arabic, required this.currency, this.asPage = false, this.onOpenShares});
 
   @override
   State<ServiceCatalogSheet> createState() => _ServiceCatalogSheetState();
@@ -181,11 +184,27 @@ class _ServiceCatalogSheetState extends State<ServiceCatalogSheet> {
             style: TextStyle(color: hint, fontSize: 13),
           ),
         ),
-        if (!_store.savedOnServer)
+        if (widget.onOpenShares != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
-            child: Text(t('محفوظة على هذا الجهاز وتُرسل للخادم عند الاتصال', 'Kept on this device and sent to the server when it connects'),
-                style: const TextStyle(color: kGlassOrange, fontWeight: FontWeight.w700, fontSize: 13)),
+            padding: const EdgeInsets.only(bottom: 10),
+            child: GlassCard(
+              padding: EdgeInsets.zero,
+              child: ListTile(
+                key: const ValueKey('settings-doctor-shares'),
+                leading: const Icon(Icons.percent_rounded, color: kGlassTeal),
+                title: Text(t('نسب الأطباء', "Doctors' shares"), style: const TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text(t('عرض نسبة كل طبيب', "See each doctor's share")),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: widget.onOpenShares,
+              ),
+            ),
+          ),
+        if (!_store.savedOnServer)
+          _ServerWarning(
+            text: _store.serverDropsList
+                ? t('الخادم الحالي لا يحفظ هذه القائمة، فهي محفوظة على هذا الجهاز فقط. حدّث تطبيق الخادم وستُرسل القائمة إليه تلقائياً.',
+                    'Your server does not keep this list yet, so it is only on this device. Update the server app and the list is sent to it by itself.')
+                : t('محفوظة على هذا الجهاز وتُرسل للخادم عند الاتصال', 'Kept on this device and sent to the server when it connects'),
           ),
         if (_store.items.length > 8)
           Padding(
@@ -266,7 +285,10 @@ class DoctorSharesSheet extends StatefulWidget {
   final PriceLists lists;
   final List<DoctorOption> doctors;
   final bool arabic;
-  const DoctorSharesSheet({super.key, required this.lists, required this.doctors, required this.arabic});
+
+  /// Shown as a full screen (from Settings) instead of a bottom sheet.
+  final bool asPage;
+  const DoctorSharesSheet({super.key, required this.lists, required this.doctors, required this.arabic, this.asPage = false});
 
   @override
   State<DoctorSharesSheet> createState() => _DoctorSharesSheetState();
@@ -277,7 +299,23 @@ class _DoctorSharesSheetState extends State<DoctorSharesSheet> {
   bool _saving = false;
 
   String t(String ar, String en) => widget.arabic ? ar : en;
-  List<DoctorOption> get _accounts => widget.doctors.where((d) => d.id != null).toList();
+  List<DoctorOption> get _accounts => uniqueDoctors(widget.doctors.where((d) => d.id != null));
+
+  @override
+  void initState() {
+    super.initState();
+    widget.lists.shares.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    widget.lists.shares.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
   double _value(String id) => _edits[id] ?? widget.lists.shares.percentFor(id);
 
   Future<void> _type(DoctorOption d) async {
@@ -308,25 +346,36 @@ class _DoctorSharesSheetState extends State<DoctorSharesSheet> {
         await widget.lists.shares.setPercent(widget.lists.clinicId, e.key, e.value);
       }
     }
-    if (mounted) Navigator.pop(context);
+    if (!mounted) return;
+    if (widget.asPage) {
+      setState(() {
+        _saving = false;
+        _edits.clear();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(widget.lists.shares.savedOnServer
+            ? t('حُفظت النسب على الخادم', 'Shares saved on the server')
+            : t('حُفظت النسب على هذا الجهاز وتُرسل للخادم عند الاتصال', 'Shares kept on this device and sent to the server when it connects')),
+      ));
+    } else {
+      Navigator.pop(context);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final hint = Theme.of(context).hintColor;
     final canEdit = widget.lists.canEditPercents;
-    return _EntrySheet(
-      title: t('نسب الأطباء', "Doctors' shares"),
-      icon: Icons.percent_rounded,
-      bottom: canEdit
-          ? GlassBigButton(
-              icon: Icons.check_circle_rounded,
-              label: _saving ? t('جارٍ الحفظ...', 'Saving...') : t('حفظ النسب', 'Save shares'),
-              color: kGlassTeal,
-              onTap: _saving || _edits.isEmpty ? null : _save,
-            )
-          : GlassBigButton(icon: Icons.check_rounded, label: t('إغلاق', 'Close'), color: kGlassSlate, onTap: () => Navigator.pop(context)),
-      children: [
+    final title = t('نسب الأطباء', "Doctors' shares");
+    final button = canEdit
+        ? GlassBigButton(
+            icon: Icons.check_circle_rounded,
+            label: _saving ? t('جارٍ الحفظ...', 'Saving...') : t('حفظ النسب', 'Save shares'),
+            color: kGlassTeal,
+            onTap: _saving || _edits.isEmpty ? null : _save,
+          )
+        : null;
+    final children = <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
           child: Text(
@@ -337,6 +386,11 @@ class _DoctorSharesSheetState extends State<DoctorSharesSheet> {
             style: TextStyle(color: hint, fontSize: 13),
           ),
         ),
+        if (!widget.lists.shares.savedOnServer)
+          _ServerWarning(
+            text: t('بعض النسب محفوظة على هذا الجهاز فقط وتُرسل للخادم عند الاتصال.',
+                'Some shares are only on this device and are sent to the server when it connects.'),
+          ),
         if (_accounts.isEmpty)
           GlassEmpty(
             icon: Icons.person_off_rounded,
@@ -365,7 +419,39 @@ class _DoctorSharesSheetState extends State<DoctorSharesSheet> {
               ),
             ),
           ),
-      ],
+    ];
+    if (widget.asPage) {
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: GlassBackground(
+          child: Column(
+            children: [
+              Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(12, 12, 12, 16), children: children)),
+              if (button != null) SafeArea(top: false, child: Padding(padding: const EdgeInsets.fromLTRB(12, 6, 12, 12), child: SizedBox(width: double.infinity, child: button))),
+            ],
+          ),
+        ),
+      );
+    }
+    return _EntrySheet(
+      title: title,
+      icon: Icons.percent_rounded,
+      bottom: button ?? GlassBigButton(icon: Icons.check_rounded, label: t('إغلاق', 'Close'), color: kGlassSlate, onTap: () => Navigator.pop(context)),
+      children: children,
     );
   }
 }
+
+/// An orange line saying the list is not on the server yet.
+class _ServerWarning extends StatelessWidget {
+  final String text;
+  const _ServerWarning({required this.text});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        key: const ValueKey('not-on-server'),
+        padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
+        child: Text(text, style: const TextStyle(color: kGlassOrange, fontWeight: FontWeight.w700, fontSize: 13)),
+      );
+}
+

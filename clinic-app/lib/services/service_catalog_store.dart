@@ -22,6 +22,10 @@ class ServiceCatalogStore extends ChangeNotifier {
   List<ServiceItem> _items = [];
   bool loaded = false;
   bool savedOnServer = true;
+
+  /// The server answered but did not keep the list: it is an older server that drops it. The list
+  /// stays on this device and is sent again once the server is updated.
+  bool serverDropsList = false;
   bool _disposed = false;
 
   @override
@@ -102,7 +106,11 @@ class ServiceCatalogStore extends ChangeNotifier {
         _items = parse(settings[key]);
         savedOnServer = true;
         await prefs.setString(_cacheKey(clinicId), encode(_items));
-      } else if (_items.isEmpty && legacy.isNotEmpty) {
+      } else if (_items.isNotEmpty) {
+        // The server has no list but this device does (older servers dropped it): send it, so it
+        // is no longer kept on one device only.
+        await _push(clinicId);
+      } else if (legacy.isNotEmpty) {
         _items = sorted(legacy.where((s) => s.name.trim().isNotEmpty));
         await prefs.setString(_cacheKey(clinicId), encode(_items));
         await _push(clinicId);
@@ -136,7 +144,14 @@ class ServiceCatalogStore extends ChangeNotifier {
   Future<void> _push(String clinicId) async {
     final prefs = await SharedPreferences.getInstance();
     try {
-      await _api.savePharmacySettings(clinicId: clinicId, values: {key: encode(_items)});
+      final saved = await _api.savePharmacySettings(clinicId: clinicId, values: {key: encode(_items)});
+      // The server answers with what it now holds. An older server ignores this key, so check
+      // the list is really there before calling it saved.
+      if (_items.isNotEmpty && !saved.containsKey(key)) {
+        serverDropsList = true;
+        throw StateError('the server did not keep the services list');
+      }
+      serverDropsList = false;
       await prefs.remove(_pendingKey(clinicId));
       savedOnServer = true;
     } catch (e) {

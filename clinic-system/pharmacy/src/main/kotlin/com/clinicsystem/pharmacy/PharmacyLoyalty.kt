@@ -29,9 +29,16 @@ object PharmacySettingKeys {
      * Kept here so every device of the clinic sees the same percentages without a new table.
      */
     const val DOCTOR_PERCENT_PREFIX = "doctor_pct_"
-    private val doctorKey = Regex("^doctor_pct_[A-Za-z0-9_.@:-]{1,80}$")
+    // The key column holds 64 characters, so the account id after the prefix can be 53 at most.
+    private val doctorKey = Regex("^doctor_pct_[A-Za-z0-9_.@:-]{1,53}$")
 
-    fun isAllowed(key: String): Boolean = key in all || doctorKey.matches(key)
+    /**
+     * The dental clinic's saved services and their prices, as one JSON list, so every device of the
+     * clinic sees the same list. Older servers dropped this key, so the list stayed on one device.
+     */
+    const val DENTAL_SERVICES = "dental_services"
+
+    fun isAllowed(key: String): Boolean = key in all || key == DENTAL_SERVICES || doctorKey.matches(key)
 }
 
 data class LoyaltyEntry(val id: String, val points: Int, val referenceId: String?, val note: String?, val createdAt: String)
