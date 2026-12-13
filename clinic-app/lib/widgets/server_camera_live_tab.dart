@@ -450,7 +450,8 @@ class _CameraPane extends StatelessWidget {
                   child: Text(
                     [
                       '${camera.order}. ${camera.name}',
-                      if (st.state == ServerCameraState.live) '${st.fps} fps',
+                      // A still camera sends few or no pictures; 0 fps then means a still scene, not a fault.
+                      if (st.state == ServerCameraState.live && st.fps > 0) '${st.fps} fps',
                       if (st.battery != null) '🔋${st.battery}%',
                     ].join('  ·  '),
                     style: const TextStyle(color: Colors.white, fontSize: 12),

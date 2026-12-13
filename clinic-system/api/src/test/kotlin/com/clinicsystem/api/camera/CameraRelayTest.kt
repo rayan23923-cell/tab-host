@@ -91,6 +91,24 @@ class CameraRelayTest {
     }
 
     @Test
+    fun `anesok source stays live when a still camera pauses its pictures`() {
+        FakeAnesokCamera().use { cam ->
+            val camera = ServerCamera(id = "c3", name = "Cam", kind = KIND_ANESOK, address = "127.0.0.1", port = cam.video.localPort)
+            val source = AnesokSource(camera) { InetAddress.getLoopbackAddress() as Inet4Address }
+            source.start()
+            try {
+                assertTrue(waitFor { source.frame.value != null }, "no frame arrived")
+                cam.paused = true
+                Thread.sleep(4500)
+                assertEquals(STATE_LIVE, source.status.value.state)
+                assertTrue(source.frame.value != null)
+            } finally {
+                source.stop()
+            }
+        }
+    }
+
+    @Test
     fun `anesok source explains when the server is not on the camera network`() {
         val camera = ServerCamera(id = "c2", name = "Cam", kind = KIND_ANESOK, address = "192.0.2.1")
         val source = AnesokSource(camera) { null }
