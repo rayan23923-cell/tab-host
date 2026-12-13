@@ -62,6 +62,10 @@ jobs:
         working-directory: clinic-system
         run: ./gradlew --no-daemon :pharmacy:test --tests 'com.clinicsystem.pharmacy.PharmacyRound6Test'
 
+      - name: Browser version compiles (it is what the server hands to browsers)
+        working-directory: clinic-app
+        run: flutter build web --release --no-web-resources-cdn
+
       - name: Build both editions
         working-directory: clinic-app
         run: |
