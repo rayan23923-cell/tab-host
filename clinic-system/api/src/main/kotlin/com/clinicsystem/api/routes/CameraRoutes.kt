@@ -37,12 +37,19 @@ import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 /** Same permission as managing users: cameras are set up once by the clinic's manager. */
@@ -163,19 +170,41 @@ fun Route.cameraRoutes(cameras: CameraService, diagnostics: CameraDiagnostics, c
                 return@webSocket
             }
             val wantedFps = call.request.queryParameters["fps"]?.toIntOrNull()
-            var source: CameraSource = cameras.acquire(camera)
+            val current = AtomicReference(cameras.acquire(camera))
+            val sentThisSecond = AtomicInteger()
+            // One frame on its way at a time: a viewer on a slow link gets the newest picture when it is ready
+            // for one, instead of a queue of old ones that keeps growing (the lag and the bursts).
+            val sending = Mutex()
             try {
                 coroutineScope {
                     // Nothing meaningful comes from the viewer; this only notices when it leaves.
                     val reader = launch { for (frame in incoming) Unit }
+                    launch {
+                        var fps = 0
+                        var windowStart = System.currentTimeMillis()
+                        var lastStatus: CameraLiveStatus? = null
+                        var lastStatusAt = 0L
+                        while (isActive) {
+                            val now = System.currentTimeMillis()
+                            if (now - windowStart >= 1000) {
+                                fps = sentThisSecond.getAndSet(0)
+                                windowStart = now
+                            }
+                            val source = current.get()
+                            val f = source.frame.value
+                            val st = source.status.value.toLive(fps, staleFrame = f != null && now - f.atMillis > 4000)
+                            if (st != lastStatus || now - lastStatusAt >= 1000) {
+                                sending.withLock { outgoing.send(Frame.Text(liveJson.encodeToString(CameraLiveStatus.serializer(), st))) }
+                                lastStatus = st
+                                lastStatusAt = now
+                            }
+                            delay(200)
+                        }
+                    }
                     var lastSeq = 0L
                     var lastSentAt = 0L
-                    var windowStart = System.currentTimeMillis()
-                    var sentInWindow = 0
-                    var fps = 0
-                    var lastStatus: CameraLiveStatus? = null
-                    var lastStatusAt = 0L
                     while (isActive && !reader.isCompleted) {
+                        var source = current.get()
                         if (!source.isRunning) {
                             // Settings changed (or the reader stopped): continue with a fresh reader.
                             cameras.release(id, source)
@@ -183,37 +212,40 @@ fun Route.cameraRoutes(cameras: CameraService, diagnostics: CameraDiagnostics, c
                             val c = camera
                             if (c == null || !c.enabled) break
                             source = cameras.acquire(c)
+                            current.set(source)
+                            lastSeq = 0L
                         }
+                        // Wait for a picture newer than the last one sent, without polling.
+                        val f = withTimeoutOrNull(500) { source.frame.first { it != null && it.seq != lastSeq } } ?: continue
                         val cap = (wantedFps ?: source.camera.maxFps).coerceIn(1, source.camera.maxFps.coerceIn(1, 30))
-                        val now = System.currentTimeMillis()
-                        val f = source.frame.value
-                        if (f != null && f.seq != lastSeq && now - lastSentAt >= 1000L / cap) {
-                            outgoing.send(Frame.Binary(true, f.jpeg))
+                        if (System.currentTimeMillis() - lastSentAt < minFrameGapMillis(cap)) {
+                            // Too soon for this viewer's rate: skip this picture and wait for the next one.
                             lastSeq = f.seq
-                            lastSentAt = now
-                            sentInWindow++
+                            continue
                         }
-                        if (now - windowStart >= 1000) {
-                            fps = sentInWindow
-                            sentInWindow = 0
-                            windowStart = now
+                        sending.withLock {
+                            outgoing.send(Frame.Binary(true, f.jpeg))
+                            flush()
                         }
-                        val st = source.status.value.toLive(fps, staleFrame = f != null && now - f.atMillis > 4000)
-                        if (st != lastStatus || now - lastStatusAt >= 1000) {
-                            outgoing.send(Frame.Text(liveJson.encodeToString(CameraLiveStatus.serializer(), st)))
-                            lastStatus = st
-                            lastStatusAt = now
-                        }
-                        delay(10)
+                        lastSeq = f.seq
+                        lastSentAt = System.currentTimeMillis()
+                        sentThisSecond.incrementAndGet()
                     }
-                    reader.cancel()
+                    coroutineContext.cancelChildren()
                 }
             } finally {
-                cameras.release(id, source)
+                cameras.release(id, current.get())
             }
         }
     }
 }
+
+/**
+ * Shortest gap between two pictures for a viewer limited to [fps]. It is a little under one frame
+ * period so that a camera whose own frames come at slightly uneven times still gives an even [fps]
+ * (a strict 1/fps gap would skip every other frame of a 30 fps camera at random and look jerky).
+ */
+internal fun minFrameGapMillis(fps: Int): Long = (1000L * 3) / (4L * fps.coerceIn(1, 30))
 
 private fun SourceStatus.toLive(fps: Int, staleFrame: Boolean): CameraLiveStatus {
     // A live reader whose newest picture is old has stopped getting pictures; show it as reconnecting.

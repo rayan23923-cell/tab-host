@@ -137,4 +137,18 @@ class CameraRouteTest {
             assertEquals(listOf("Chair 2"), json.decodeFromString(CamerasResponse.serializer(), deleted.bodyAsText()).cameras.map { it.name })
         }
     }
+
+    @Test
+    fun `a viewer limited to 15 fps gets every other picture of a 30 fps camera, even when its timing wobbles`() {
+        val gap = com.clinicsystem.api.routes.minFrameGapMillis(15)
+        // A 30 fps camera: about 33 ms apart, give or take a few.
+        val arrivals = listOf(0L, 35, 64, 101, 131, 168, 198, 232, 266, 301, 330, 367, 397)
+        var lastSent = -10_000L
+        val sent = arrivals.filter { t -> (t - lastSent >= gap).also { if (it) lastSent = t } }
+        assertEquals(listOf(0L, 64, 131, 198, 266, 330, 397), sent)
+        assertTrue(minFrameGapMillisIsBelowOnePeriod())
+    }
+
+    private fun minFrameGapMillisIsBelowOnePeriod(): Boolean =
+        (1..30).all { fps -> com.clinicsystem.api.routes.minFrameGapMillis(fps) < 1000L / fps }
 }

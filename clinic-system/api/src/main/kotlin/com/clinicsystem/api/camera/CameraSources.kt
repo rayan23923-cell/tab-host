@@ -81,6 +81,9 @@ abstract class CameraSource(val camera: ServerCamera) {
             }
         }, "camera-${camera.id}").apply {
             isDaemon = true
+            // The camera keeps sending whether or not we read; a reader that falls behind (other work on a
+            // busy server, such as a tablet also showing the browser) loses whole pictures, which shows as stutter.
+            priority = Thread.MAX_PRIORITY
             start()
         }
     }
