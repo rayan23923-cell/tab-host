@@ -14,6 +14,9 @@ class CameraSocketMessage {
 /// with an Authorization header in the app, the browser's own WebSocket with `?token=` on the web.
 abstract class CameraSocket {
   Stream<CameraSocketMessage> get messages;
+
+  /// Sends a short text message to the server (the live view's "ack" for each picture).
+  void send(String text);
   Future<void> close();
 }
 

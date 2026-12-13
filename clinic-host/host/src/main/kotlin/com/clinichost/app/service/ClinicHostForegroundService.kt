@@ -42,6 +42,14 @@ class ClinicHostForegroundService : Service() {
 
     /** Android drops multicast on Wi-Fi without this, so `<name>.local` (mDNS) would never answer. */
     private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
+
+    /**
+     * Keeps Wi-Fi out of power saving while the server runs. In power saving the radio wakes only every
+     * few hundred milliseconds and hands over what queued up meanwhile in one go, which made a camera
+     * relayed through this tablet play fast, then freeze, then stutter. High-performance mode covers
+     * older Android versions; low-latency mode (Android 10+) applies while the app is in front.
+     */
+    private var wifiLocks: List<android.net.wifi.WifiManager.WifiLock> = emptyList()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -150,6 +158,7 @@ class ClinicHostForegroundService : Service() {
             val addresses = NetworkUtils.currentLanAddresses()
             status.value = ServerStatus.Running(port = config.serverPort, lanAddresses = addresses, startedAt = java.time.Instant.now())
             DiscoveryResponder.start(applicationContext, config.serverPort)
+            if (wifiLocks.isEmpty()) wifiLocks = acquireWifiLocks()
             if (config.localHttpsEnabled && multicastLock == null) {
                 multicastLock = runCatching {
                     (applicationContext.getSystemService(WIFI_SERVICE) as android.net.wifi.WifiManager)
@@ -225,12 +234,30 @@ class ClinicHostForegroundService : Service() {
         DiscoveryResponder.stop()
         runCatching { multicastLock?.release() }
         multicastLock = null
+        wifiLocks.forEach { runCatching { it.release() } }
+        wifiLocks = emptyList()
         PublicTunnelHost.stop()
         handle?.stop()
         handle = null
         status.value = ServerStatus.Stopped
         scope.cancel()
         super.onDestroy()
+    }
+
+    @Suppress("DEPRECATION") // WIFI_MODE_FULL_HIGH_PERF is the only mode that works on Android 9 and older.
+    private fun acquireWifiLocks(): List<android.net.wifi.WifiManager.WifiLock> {
+        val wifi = applicationContext.getSystemService(WIFI_SERVICE) as? android.net.wifi.WifiManager ?: return emptyList()
+        val modes = buildList {
+            add(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                add(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY)
+            }
+        }
+        return modes.mapNotNull { mode ->
+            runCatching {
+                wifi.createWifiLock(mode, "clinic-server-$mode").apply { setReferenceCounted(false); acquire() }
+            }.onFailure { android.util.Log.w(TAG, "Wi-Fi lock $mode failed", it) }.getOrNull()
+        }
     }
 
     private fun buildNotification(contentText: String): Notification {
