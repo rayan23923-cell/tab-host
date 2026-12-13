@@ -192,7 +192,7 @@ fun Route.cameraRoutes(cameras: CameraService, diagnostics: CameraDiagnostics, c
                             }
                             val source = current.get()
                             val f = source.frame.value
-                            val st = source.status.value.toLive(fps, staleFrame = f != null && now - f.atMillis > 4000)
+                            val st = source.status.value.toLive(fps, staleFrame = f != null && now - f.atMillis > STALE_FRAME_MILLIS)
                             if (st != lastStatus || now - lastStatusAt >= 1000) {
                                 sending.withLock { outgoing.send(Frame.Text(liveJson.encodeToString(CameraLiveStatus.serializer(), st))) }
                                 lastStatus = st
@@ -246,6 +246,13 @@ fun Route.cameraRoutes(cameras: CameraService, diagnostics: CameraDiagnostics, c
  * (a strict 1/fps gap would skip every other frame of a 30 fps camera at random and look jerky).
  */
 internal fun minFrameGapMillis(fps: Int): Long = (1000L * 3) / (4L * fps.coerceIn(1, 30))
+
+/**
+ * A picture this old while the reader still says "live" means the reader is stuck: show reconnecting.
+ * Readers notice a lost camera themselves well before this; a camera held still may legitimately send
+ * nothing new for several seconds, and its last picture is still the right one to show.
+ */
+private const val STALE_FRAME_MILLIS = 20_000L
 
 private fun SourceStatus.toLive(fps: Int, staleFrame: Boolean): CameraLiveStatus {
     // A live reader whose newest picture is old has stopped getting pictures; show it as reconnecting.

@@ -38,6 +38,8 @@ class FakeAnesokCamera : AutoCloseable {
     @Volatile var startCommands = 0
     @Volatile private var target: Int? = null
     @Volatile private var open = true
+    /** True stops the pictures, like a real camera looking at a still scene. */
+    @Volatile var paused = false
 
     init {
         Thread({
@@ -58,7 +60,7 @@ class FakeAnesokCamera : AutoCloseable {
             var counter = 0
             while (open) {
                 val t = target
-                if (t != null) {
+                if (t != null && !paused) {
                     val packets = anesokDatagrams(fakeJpeg(frame), frame, counter)
                     counter += packets.size
                     for (d in packets) runCatching { video.send(DatagramPacket(d, d.size, InetAddress.getLoopbackAddress(), t)) }

@@ -219,6 +219,12 @@ object AnesokHeartbeat {
     }
 }
 
+/**
+ * How long a camera may send no picture (and, for ANESOK, no heartbeat either) before the picture is
+ * shown as reconnecting. A still camera sends few pictures, so this is well above one frame's gap.
+ */
+const val LOST_AFTER_MILLIS = 8000L
+
 /** ANESOK-401: tells the camera to stream to a socket of ours and joins the datagrams into frames. */
 class AnesokSource(
     camera: ServerCamera,
@@ -228,6 +234,9 @@ class AnesokSource(
     @Volatile private var socket: DatagramSocket? = null
     private var heartbeat: AutoCloseable? = null
     private var lastPhotoCounter: Int? = null
+
+    /** When the camera's last heartbeat (about one a second while it streams to us) arrived. */
+    @Volatile private var lastHeartbeat = 0L
 
     override fun run() {
         val ip = try {
@@ -265,7 +274,14 @@ class AnesokSource(
                     socket = s
                 }
                 val now = System.currentTimeMillis()
-                if (now - lastVideo > 3000 && now - lastSend > 1000) {
+                val quiet = now - lastVideo
+                // The camera sends few or no pictures while nothing in front of it changes. Its heartbeat
+                // keeps coming, so a quiet camera with a heartbeat is still streaming to us: keep the last
+                // picture on screen and don't treat the pause as a lost connection (that made the picture
+                // flicker to "connecting" and the frame rate swing whenever the camera was held still).
+                val idleButAlive = lastVideo != 0L && now - lastHeartbeat < 3000
+                val resendAfter = if (idleButAlive) 10_000L else 3000L
+                if (quiet > resendAfter && now - lastSend > 1000) {
                     try {
                         val packet = Anesok.startVideo(counter++ and 0xFFFF, s.localPort, local.address)
                         s.send(DatagramPacket(packet, packet.size, ip, camera.effectivePort))
@@ -273,15 +289,17 @@ class AnesokSource(
                         // Wi-Fi blip; the next round tries again.
                     }
                     lastSend = now
+                }
+                if (lastVideo == 0L) {
                     if (now - startedAt > 6000) {
                         fail(
                             "NO_VIDEO",
                             "الكاميرا لا ترسل الصورة. تأكد أنها مشغّلة، وعلى ويندوز اسمح لبرنامج السيرفر في جدار الحماية (الشبكات العامة أيضاً)، ثم اضغط «فحص الاتصال».",
                             "No picture from the camera. Make sure it is on and, on Windows, allow the server program through the firewall (public networks too), then press Check connection.",
                         )
-                    } else if (lastVideo != 0L) {
-                        connecting()
                     }
+                } else if (!idleButAlive && quiet > LOST_AFTER_MILLIS && status.value.state == STATE_LIVE) {
+                    connecting()
                 }
                 val p = DatagramPacket(buf, buf.size)
                 try {
@@ -308,6 +326,7 @@ class AnesokSource(
     }
 
     private fun onHeartbeat(d: ByteArray, n: Int) {
+        if (Anesok.isHeartbeat(d, n)) lastHeartbeat = System.currentTimeMillis()
         val battery = Anesok.battery(d, n)
         val counter = Anesok.photoCounter(d, n) ?: return
         val presses = Anesok.pressesBetween(lastPhotoCounter, counter)
