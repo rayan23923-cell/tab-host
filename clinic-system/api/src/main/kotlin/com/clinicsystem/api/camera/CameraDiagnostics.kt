@@ -63,14 +63,23 @@ class CameraDiagnostics(private val service: CameraService? = null) {
         // Video on UDP 10006 -> a port of ours. If it is already streaming to viewers, don't take it over.
         val running = service?.running(camera.id)
         val recent = running?.frame?.value?.let { System.currentTimeMillis() - it.atMillis < 2000 } == true
-        val videoOk = if (recent) true else receivesVideo(ip, local, camera.effectivePort)
-        steps += if (videoOk) {
-            step("video", true, "وصول الصورة (UDP ${camera.effectivePort})", "Picture arriving (UDP ${camera.effectivePort})", "الصورة تصل إلى السيرفر", "Pictures reach the server")
-        } else {
-            step(
+        val probe = if (recent) VideoProbe(VideoProbe.VIDEO, 0) else receivesVideo(ip, local, camera.effectivePort)
+        val videoOk = probe.result == VideoProbe.VIDEO
+        val others = serverIpv4Addresses().filter { it != local }.joinToString("، ") { it.hostAddress }
+        val othersAr = if (others.isEmpty()) "" else " عناوين السيرفر الأخرى: $others."
+        val othersEn = if (others.isEmpty()) "" else " Other server addresses: ${others.replace("، ", ", ")}."
+        val target = "${local.hostAddress}:${probe.port}"
+        steps += when (probe.result) {
+            VideoProbe.VIDEO -> step("video", true, "وصول الصورة (UDP ${camera.effectivePort})", "Picture arriving (UDP ${camera.effectivePort})", "الصورة تصل إلى السيرفر", "Pictures reach the server")
+            VideoProbe.ACCEPTED -> step(
                 "video", false, "وصول الصورة (UDP ${camera.effectivePort})", "Picture arriving (UDP ${camera.effectivePort})",
-                "الكاميرا ردت لكن الصورة لم تصل. على ويندوز: اسمح لبرنامج السيرفر في جدار الحماية للشبكات العامة أيضاً (شبكة الكاميرا تُعد عامة). على أندرويد: أغلق تطبيق الكاميرا الأصلي إن كان مفتوحاً.",
-                "The camera answered but no picture arrived. On Windows allow the server program through the firewall for public networks too (the camera's Wi-Fi counts as public). On Android close the camera's own app if it is open.",
+                "الكاميرا قبلت طلب إرسال الصورة إلى $target لكن الصورة لم تصل. إن كانت نقطة الاتصال (هوتسبوت) أو مشاركة الإنترنت تعمل على جهاز السيرفر فأطفئها مؤقتاً وأعد الفحص من جهاز السيرفر نفسه، لمعرفة إن كانت هي السبب. على ويندوز: اسمح لبرنامج السيرفر في جدار الحماية للشبكات العامة أيضاً.$othersAr",
+                "The camera accepted the request to send the picture to $target but no picture arrived. If a hotspot or internet sharing is on on the server device, turn it off for a moment and check again from the server device itself, to see whether it is the cause. On Windows allow the server program through the firewall for public networks too.$othersEn",
+            )
+            else -> step(
+                "video", false, "وصول الصورة (UDP ${camera.effectivePort})", "Picture arriving (UDP ${camera.effectivePort})",
+                "الكاميرا لم ترد على طلب الصورة على المنفذ ${camera.effectivePort}. أغلق تطبيق الكاميرا الأصلي إن كان مفتوحاً على أي جهاز، ثم أطفئ الكاميرا وشغّلها وأعد الفحص.$othersAr",
+                "The camera did not answer the picture request on port ${camera.effectivePort}. Close the camera's own app on any device, then turn the camera off and on and check again.$othersEn",
             )
         }
 
@@ -109,32 +118,47 @@ class CameraDiagnostics(private val service: CameraService? = null) {
         }
     }.getOrNull()
 
-    private fun receivesVideo(ip: InetAddress, local: Inet4Address, port: Int): Boolean = runCatching {
+    /** What asking the camera for its picture gave: [VIDEO], [ACCEPTED] (it answered, no picture came) or [SILENT]. */
+    private class VideoProbe(val result: Int, val port: Int) {
+        companion object {
+            const val VIDEO = 0
+            const val ACCEPTED = 1
+            const val SILENT = 2
+        }
+    }
+
+    /**
+     * Asks the camera to stream to a port of ours and listens for 4 s. The request is repeated only while
+     * the camera hasn't answered it: each request restarts the stream, so asking again every second could
+     * keep a slow-starting stream from ever arriving.
+     */
+    private fun receivesVideo(ip: InetAddress, local: Inet4Address, port: Int): VideoProbe = runCatching {
         DatagramSocket(0).use { s ->
-            s.soTimeout = 1000
+            s.soTimeout = 250
             val buf = ByteArray(2048)
-            val until = System.currentTimeMillis() + 3500
+            val until = System.currentTimeMillis() + 4000
             var counter = 1
+            var accepted = false
+            var lastAsk = 0L
             while (System.currentTimeMillis() < until) {
-                val req = Anesok.startVideo(counter++, s.localPort, local.address)
-                s.send(DatagramPacket(req, req.size, ip, port))
+                val now = System.currentTimeMillis()
+                if (!accepted && now - lastAsk >= 1000) {
+                    val req = Anesok.startVideo(counter++, s.localPort, local.address)
+                    s.send(DatagramPacket(req, req.size, ip, port))
+                    lastAsk = now
+                }
                 val p = DatagramPacket(buf, buf.size)
                 try {
                     s.receive(p)
                 } catch (_: SocketTimeoutException) {
                     continue
                 }
-                if (Anesok.parseVideo(buf, p.length) != null) return@runCatching true
-                // A command reply: keep reading for the video that follows it.
-                try {
-                    s.receive(p)
-                    if (Anesok.parseVideo(buf, p.length) != null) return@runCatching true
-                } catch (_: SocketTimeoutException) {
-                }
+                if (Anesok.parseVideo(buf, p.length) != null) return@runCatching VideoProbe(VideoProbe.VIDEO, s.localPort)
+                if (Anesok.replyCommand(buf, p.length) == Anesok.CMD_START_VIDEO) accepted = true
             }
-            false
+            VideoProbe(if (accepted) VideoProbe.ACCEPTED else VideoProbe.SILENT, s.localPort)
         }
-    }.getOrDefault(false)
+    }.getOrDefault(VideoProbe(VideoProbe.SILENT, 0))
 
     // ── HTTP cameras ─────────────────────────────────────────────────────────
 
