@@ -3,9 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 
+import '../models/clinic_user.dart';
 import '../models/cost.dart';
 import '../models/service_item.dart';
 import '../models/treatment_plan.dart';
+import '../providers/permission_provider.dart' show UserRole;
 import '../services/doctor_share_store.dart';
 import '../services/service_catalog_store.dart';
 import 'glass_ui.dart';
@@ -18,6 +20,31 @@ class DoctorOption {
   final String? id;
   final String name;
   const DoctorOption({this.id, required this.name});
+}
+
+/// [doctors] with each account once: the same id, or the same name (one person whose account
+/// reached this device twice), keeps only the first.
+List<DoctorOption> uniqueDoctors(Iterable<DoctorOption> doctors) {
+  final ids = <String>{};
+  final names = <String>{};
+  final out = <DoctorOption>[];
+  for (final d in doctors) {
+    final name = d.name.trim().toLowerCase();
+    if (name.isEmpty) continue;
+    if (d.id != null && ids.contains(d.id)) continue;
+    if (names.contains(name)) continue;
+    if (d.id != null) ids.add(d.id!);
+    names.add(name);
+    out.add(d);
+  }
+  return out;
+}
+
+/// The clinic's active doctors (or every active account when none is set as a doctor), each once.
+List<DoctorOption> doctorOptionsFromUsers(Iterable<ClinicUser> users) {
+  final active = users.where((u) => u.isActive).toList();
+  final docs = active.where((u) => u.defaultRole == UserRole.doctor || u.defaultRole == UserRole.dentist).toList();
+  return uniqueDoctors([for (final u in (docs.isNotEmpty ? docs : active)) DoctorOption(id: u.id, name: u.username.trim())]);
 }
 
 /// Common dental treatments offered as one-tap chips (Arabic, English).

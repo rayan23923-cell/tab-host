@@ -127,6 +127,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               '/services',
               color: Colors.teal.shade800,
             ),
+            if (userProvider.canAccess('services') || userProvider.canAccess('system_users'))
+            _buildSettingItem(
+              context,
+              l10n.isArabic ? 'نسب الأطباء' : "Doctors' shares",
+              Icons.percent_rounded,
+              '/doctor_shares',
+              color: Colors.teal,
+            ),
             if (userProvider.canAccess('catalog_settings'))
             _buildSettingItem(
               context,

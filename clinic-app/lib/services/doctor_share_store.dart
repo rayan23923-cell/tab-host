@@ -18,6 +18,18 @@ class DoctorShareStore extends ChangeNotifier {
   Map<String, double> _percents = {};
   bool loaded = false;
   bool savedOnServer = true;
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
 
   Map<String, double> get percents => Map.unmodifiable(_percents);
   double percentFor(String doctorId) => _percents[doctorId] ?? 0;
@@ -75,9 +87,11 @@ class DoctorShareStore extends ChangeNotifier {
   Future<void> _push(String clinicId, List<String> ids) async {
     final prefs = await SharedPreferences.getInstance();
     try {
-      await _api.savePharmacySettings(clinicId: clinicId, values: {
-        for (final id in ids) '$prefix$id': _formatPercent(_percents[id] ?? 0),
-      });
+      final values = {for (final id in ids) '$prefix$id': _formatPercent(_percents[id] ?? 0)};
+      final saved = await _api.savePharmacySettings(clinicId: clinicId, values: values);
+      // The server answers with what it now holds; a share it refused stays waiting here.
+      final missing = values.entries.where((e) => !saved.containsKey(e.key)).toList();
+      if (missing.isNotEmpty) throw StateError('the server did not keep ${missing.map((e) => e.key).join(', ')}');
       await prefs.remove('${_cacheKey(clinicId)}_pending');
       savedOnServer = true;
     } catch (e) {

@@ -4649,10 +4649,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> with Ticker
 
   /// Doctors to pick from: clinic doctors and dentists, or every active account when none has that role.
   List<DoctorOption> _finDoctorOptions() {
-    final perms = context.read<PermissionProvider>();
-    final active = perms.users.where((u) => u.isActive).toList();
-    final docs = active.where((u) => u.defaultRole == UserRole.doctor || u.defaultRole == UserRole.dentist).toList();
-    return [for (final u in (docs.isNotEmpty ? docs : active)) DoctorOption(id: u.id, name: u.username)];
+    return doctorOptionsFromUsers(context.read<PermissionProvider>().users);
   }
 
   /// The doctor picked first: the tooth's doctor, or the signed-in user when they are on the list.

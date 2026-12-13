@@ -111,5 +111,17 @@ class PharmacyRound6Test {
         assertEquals(mapOf("doctor_pct_u-1" to "40"), f.settings.all("c1"))
         f.settings.save("c1", mapOf("doctor_pct_u-1" to ""))
         assertEquals(emptyMap(), f.settings.all("c1"))
+        // An id longer than the key column can hold is refused instead of failing the whole save.
+        f.settings.save("c1", mapOf("doctor_pct_" + "x".repeat(60) to "10", "doctor_pct_u-2" to "30"))
+        assertEquals(mapOf("doctor_pct_u-2" to "30"), f.settings.all("c1"))
+    }
+
+    @Test
+    fun `the dental clinic's saved services list is kept`() = runTest {
+        val f = fixture()
+        val list = """[{"id":"s1","name":"حشوة","cost":5000.0,"expense":0.0}]"""
+        val saved = f.settings.save("c1", mapOf("dental_services" to list))
+        assertEquals(list, saved["dental_services"])
+        assertEquals(list, f.settings.all("c1")["dental_services"])
     }
 }

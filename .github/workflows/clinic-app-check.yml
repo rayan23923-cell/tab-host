@@ -58,6 +58,9 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon :api:test --tests 'com.clinicsystem.api.camera.*' --tests 'com.clinicsystem.api.CameraRouteTest' \
             --tests 'com.clinicsystem.api.license.*' --tests 'com.clinicsystem.api.LicenseRouteTest' --tests 'com.clinicsystem.api.ServerAdminRouteTest'
+      - name: Server shared settings tests (saved services, doctors' shares)
+        working-directory: clinic-system
+        run: ./gradlew --no-daemon :pharmacy:test --tests 'com.clinicsystem.pharmacy.PharmacyRound6Test'
 
       - name: Build both editions
         working-directory: clinic-app
