@@ -5,11 +5,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../platform/jpeg_stream_view.dart';
 import '../providers/l10n_provider.dart';
 import '../providers/patient_provider.dart';
 import '../providers/permission_provider.dart';
 import '../services/server_camera_service.dart';
-import 'anesok_live_frame_view.dart';
 import 'server_camera_settings_sheet.dart';
 
 /// Saves one captured picture into the patient's photos. The default goes through
@@ -406,7 +406,7 @@ class _CameraPane extends StatelessWidget {
         return Stack(
           fit: StackFit.expand,
           children: [
-            Center(child: LiveFrameView(frames: live.frames)),
+            Center(child: JpegStreamView(frames: live.frames)),
             if (st.state != ServerCameraState.live)
               Container(
                 color: Colors.black54,
