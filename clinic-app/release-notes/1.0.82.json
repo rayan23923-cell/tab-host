@@ -1,0 +1,5 @@
+{
+  "ar": "• بث الكاميرا في المتصفح (عبر السيرفر) أنعم وبلا تأخير متراكم: تصل الصورة الأحدث دائماً، والإطارات منتظمة.\n• حدّث تطبيق السيرفر في جهاز العيادة ليعمل هذا التحسين.",
+  "en": "• The camera view in the browser (through the server) is smoother with no build-up of lag: the newest picture always arrives, at an even frame rate.\n• Update the server app on the clinic's machine for this to take effect.",
+  "mandatory": false
+}
