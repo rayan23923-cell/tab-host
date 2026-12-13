@@ -1,0 +1,5 @@
+{
+  "ar": "• قائمة الخدمات وأسعارها تُحفظ الآن على السيرفر فلا تضيع وتظهر على كل الأجهزة. حدّث تطبيق السيرفر لتُرسل إليه القائمة المحفوظة على الجهاز.\n• صفحة «نسب الأطباء» في الإعدادات لمشاهدة نسبة كل طبيب، والتعديل للمدير فقط.\n• إصلاح تكرار اسم الطبيب في نافذة العلاج.",
+  "en": "• The services and prices list is now kept on the server, so it is not lost and shows on every device. Update the server app so the list saved on this device is sent to it.\n• A \"Doctors' shares\" page in Settings shows each doctor's share; only an admin can change it.\n• Fixed doctors' names showing twice in the treatment window.",
+  "mandatory": false
+}
