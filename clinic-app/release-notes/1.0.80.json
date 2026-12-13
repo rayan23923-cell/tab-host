@@ -1,0 +1,5 @@
+{
+  "ar": "• نظام تراخيص للسيرفر: فترة تجريبية 14 يوماً، ثم يُفعَّل السيرفر بكود ترخيص من بوابة التراخيص.\n• شاشة «ترخيص السيرفر» في الإعدادات تعرض حالة الترخيص وتتيح التفعيل، مع تنبيه عند انتهاء التجربة أو إيقاف السيرفر.\n• يمكن إيقاف السيرفر أو إعادة تشغيله من بوابة التراخيص.",
+  "en": "• Server licensing: a 14-day trial, then the server is activated with a licence code from the licensing portal.\n• A \"Server licence\" screen in Settings shows the licence state and activates it, with a notice when the trial ends or the server is stopped.\n• The server can be stopped or started again from the licensing portal.",
+  "mandatory": false
+}
