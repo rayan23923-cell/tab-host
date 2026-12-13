@@ -21,6 +21,11 @@ class _IoCameraSocket implements CameraSocket {
       });
 
   @override
+  void send(String text) {
+    if (_socket.readyState == WebSocket.open) _socket.add(text);
+  }
+
+  @override
   Future<void> close() async {
     await _socket.close();
   }

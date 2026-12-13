@@ -50,6 +50,11 @@ class _WebCameraSocket implements CameraSocket {
   Stream<CameraSocketMessage> get messages => _controller.stream;
 
   @override
+  void send(String text) {
+    if (_ws.readyState == 1) _ws.send(text.toJS); // 1 = OPEN
+  }
+
+  @override
   Future<void> close() async {
     _ws.close();
   }

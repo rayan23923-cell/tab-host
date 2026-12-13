@@ -29,6 +29,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 class CameraRouteTest {
@@ -131,6 +132,17 @@ class CameraRouteTest {
                         }
                     }
                 }
+            }
+
+            // A viewer that acks gets no more than ACK_WINDOW pictures until it acks one.
+            ws.webSocket("/api/v1/cameras/${list.cameras[0].id}/live?token=${token.accessToken}&ack=1") {
+                var pictures = 0
+                withTimeoutOrNull(1500) {
+                    while (true) if (incoming.receive() is Frame.Binary) pictures++
+                }
+                assertEquals(com.clinicsystem.api.routes.ACK_WINDOW, pictures)
+                send(Frame.Text("ack"))
+                withTimeout(5_000) { while (incoming.receive() !is Frame.Binary) Unit }
             }
 
             val deleted = client.delete("/api/v1/cameras/${list.cameras[0].id}") { header(HttpHeaders.Authorization, auth) }

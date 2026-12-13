@@ -254,7 +254,9 @@ class ServerCameraLive {
       host: base.host,
       port: base.hasPort ? base.port : null,
       path: '/api/v1/cameras/${Uri.encodeComponent(cameraId)}/live',
-      queryParameters: fps == null ? null : {'fps': '$fps'},
+      // ack=1: this viewer acks each picture, so the server never has more than a few on the way and
+      // pictures can't pile up in the network and then arrive in a burst.
+      queryParameters: {'ack': '1', if (fps != null) 'fps': '$fps'},
     );
   }
 
@@ -297,6 +299,11 @@ class ServerCameraLive {
   void _onMessage(CameraSocketMessage m) {
     final picture = m.picture;
     if (picture != null) {
+      try {
+        _socket?.send('ack');
+      } catch (_) {
+        // The socket is closing; the drop handler reconnects.
+      }
       _latest = picture;
       if (!_frames.isClosed) _frames.add(picture);
       return;

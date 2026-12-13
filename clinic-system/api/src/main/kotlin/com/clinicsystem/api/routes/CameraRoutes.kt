@@ -43,7 +43,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -170,6 +172,11 @@ fun Route.cameraRoutes(cameras: CameraService, diagnostics: CameraDiagnostics, c
                 return@webSocket
             }
             val wantedFps = call.request.queryParameters["fps"]?.toIntOrNull()
+            // A viewer that sends "ack" for each picture it receives gets at most [ACK_WINDOW] pictures on the
+            // way at once, so pictures never pile up in the network to arrive later in a burst. Older apps
+            // don't ack and keep the plain stream.
+            val ackMode = call.request.queryParameters["ack"] == "1"
+            val inFlight = MutableStateFlow(0)
             val current = AtomicReference(cameras.acquire(camera))
             val sentThisSecond = AtomicInteger()
             // One frame on its way at a time: a viewer on a slow link gets the newest picture when it is ready
@@ -177,8 +184,12 @@ fun Route.cameraRoutes(cameras: CameraService, diagnostics: CameraDiagnostics, c
             val sending = Mutex()
             try {
                 coroutineScope {
-                    // Nothing meaningful comes from the viewer; this only notices when it leaves.
-                    val reader = launch { for (frame in incoming) Unit }
+                    // The viewer only sends acks; this also notices when it leaves.
+                    val reader = launch {
+                        for (frame in incoming) {
+                            if (ackMode && frame is Frame.Text) inFlight.update { (it - 1).coerceAtLeast(0) }
+                        }
+                    }
                     launch {
                         var fps = 0
                         var windowStart = System.currentTimeMillis()
@@ -215,6 +226,11 @@ fun Route.cameraRoutes(cameras: CameraService, diagnostics: CameraDiagnostics, c
                             current.set(source)
                             lastSeq = 0L
                         }
+                        // Wait until the viewer has room for another picture; then the newest one is sent,
+                        // and the ones that came meanwhile are skipped instead of queued.
+                        if (ackMode && inFlight.value >= ACK_WINDOW) {
+                            withTimeoutOrNull(500) { inFlight.first { it < ACK_WINDOW } } ?: continue
+                        }
                         // Wait for a picture newer than the last one sent, without polling.
                         val f = withTimeoutOrNull(500) { source.frame.first { it != null && it.seq != lastSeq } } ?: continue
                         val cap = (wantedFps ?: source.camera.maxFps).coerceIn(1, source.camera.maxFps.coerceIn(1, 30))
@@ -223,6 +239,7 @@ fun Route.cameraRoutes(cameras: CameraService, diagnostics: CameraDiagnostics, c
                             lastSeq = f.seq
                             continue
                         }
+                        if (ackMode) inFlight.update { it + 1 }
                         sending.withLock {
                             outgoing.send(Frame.Binary(true, f.jpeg))
                             flush()
@@ -246,6 +263,12 @@ fun Route.cameraRoutes(cameras: CameraService, diagnostics: CameraDiagnostics, c
  * (a strict 1/fps gap would skip every other frame of a 30 fps camera at random and look jerky).
  */
 internal fun minFrameGapMillis(fps: Int): Long = (1000L * 3) / (4L * fps.coerceIn(1, 30))
+
+/**
+ * Pictures a viewer that acks may have on the way at once. Three cover Wi-Fi's usual hiccups at 30 fps
+ * (about 0.1 s) without letting a slow link queue seconds of old pictures.
+ */
+internal const val ACK_WINDOW = 3
 
 /**
  * A picture this old while the reader still says "live" means the reader is stuck: show reconnecting.

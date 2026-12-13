@@ -52,8 +52,11 @@ class FakeService implements ServerCameraService {
 class FakeSocket implements CameraSocket {
   final controller = StreamController<CameraSocketMessage>();
   bool closed = false;
+  final sent = <String>[];
   @override
   Stream<CameraSocketMessage> get messages => controller.stream;
+  @override
+  void send(String text) => sent.add(text);
   @override
   Future<void> close() async {
     closed = true;
@@ -128,6 +131,7 @@ void main() {
       expect(uri.port, 8443);
       expect(uri.path, '/api/v1/cameras/cam%201/live');
       expect(uri.queryParameters['fps'], '5');
+      expect(uri.queryParameters['ack'], '1');
       expect(ServerCameraLive(cameraId: 'x', baseUrl: 'http://192.168.1.5:8080', token: () async => 't').liveUri().scheme, 'ws');
     });
   });
@@ -160,6 +164,7 @@ void main() {
       sockets.first.status('live', presses: 5);
       await Future<void>.delayed(const Duration(milliseconds: 10));
       expect(frames.single, jpeg);
+      expect(sockets.first.sent, ['ack']);
       expect(live.latestFrame, jpeg);
       expect(presses, [1]);
       expect(live.currentStatus.state, ServerCameraState.live);
