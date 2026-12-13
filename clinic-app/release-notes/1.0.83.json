@@ -1,0 +1,5 @@
+{
+  "ar": "• بث الكاميرا في المتصفح أسرع وأنعم: صار المتصفح يعرض الصور بنفسه بدل فكّها داخل التطبيق.\n• حدّث تطبيق السيرفر في جهاز العيادة ليصل هذا التحسين للمتصفح.",
+  "en": "• The camera view in the browser is faster and smoother: the browser now shows the pictures itself instead of decoding them inside the app.\n• Update the server app on the clinic's machine so browsers get this change.",
+  "mandatory": false
+}
