@@ -31,8 +31,12 @@ Future<PharmacyScan?> scanOnce(BuildContext context) {
 class PharmacyScannerPage extends StatefulWidget {
   final Future<bool> Function(PharmacyScan scan) onScan;
   final String? title;
+  /// Read on every rebuild, for a title that changes as scanning moves on (one item after another).
+  final String Function()? titleOf;
+  /// Shows a "skip" button; returns false when nothing is left, which closes the page.
+  final bool Function()? onSkip;
 
-  const PharmacyScannerPage({super.key, required this.onScan, this.title});
+  const PharmacyScannerPage({super.key, required this.onScan, this.title, this.titleOf, this.onSkip});
 
   @override
   State<PharmacyScannerPage> createState() => _PharmacyScannerPageState();
@@ -95,8 +99,21 @@ class _PharmacyScannerPageState extends State<PharmacyScannerPage> {
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
-        title: Text(widget.title ?? ph(context, 'scan_box')),
+        title: Text(widget.titleOf?.call() ?? widget.title ?? ph(context, 'scan_box')),
         actions: [
+          if (widget.onSkip != null)
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              icon: const Icon(Icons.skip_next),
+              label: Text(ph(context, 'scan_skip')),
+              onPressed: () {
+                if (widget.onSkip!()) {
+                  setState(() => _flash = null);
+                } else {
+                  Navigator.of(context).pop();
+                }
+              },
+            ),
           if (phCameraAvailable) TorchToggleButton(controller: _controller, color: Colors.white),
           if (phCameraAvailable)
             IconButton(icon: const Icon(Icons.cameraswitch), onPressed: () => _controller.switchCamera()),

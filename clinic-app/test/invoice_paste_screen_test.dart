@@ -29,6 +29,7 @@ class _FakePharmacy extends ChangeNotifier implements PharmacyProvider {
   @override
   List<PharmacyTransaction> get transactions => const [];
   final added = <PharmacyDrug>[];
+  final updated = <PharmacyDrug>[];
   List<ReceiveLineDraft>? received;
   String? receivedSupplier;
   String? receivedInvoice;
@@ -46,6 +47,11 @@ class _FakePharmacy extends ChangeNotifier implements PharmacyProvider {
   Future<void> addDrug(PharmacyDrug d) async {
     added.add(d);
     drugs.add(d);
+  }
+
+  @override
+  Future<void> updateDrug(PharmacyDrug d) async {
+    updated.add(d);
   }
 
   @override
@@ -114,5 +120,53 @@ void main() {
     expect(pharmacy.receivedSupplier, pharmacy.suppliers.single.id);
     expect(pharmacy.receivedInvoice, 'S100570');
     expect(pharmacy.receivedPayment, 'credit');
+  });
+
+  testWidgets('barcode and prices are typed on each line and saved', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(900, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final pharmacy = _FakePharmacy();
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider<L10nProvider>.value(value: _FakeL10n()),
+        ChangeNotifierProvider<PharmacyProvider>.value(value: pharmacy),
+      ],
+      child: const MaterialApp(home: InvoicePasteScreen()),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, _json);
+    await tester.pump();
+    await tester.tap(find.text('قراءة القائمة'));
+    await tester.pumpAndSettle();
+
+    TextField field(String label, int i) =>
+        tester.widgetList<TextField>(find.byWidgetPredicate((w) => w is TextField && w.decoration?.labelText == label)).elementAt(i);
+    Finder fieldFinder(String label, int i) => find.byWidget(field(label, i));
+
+    // Existing drug shows its own selling price; new lines show invoice price + margin.
+    expect(field('سعر البيع (علبة)', 2).controller!.text, '15000');
+    expect(field('سعر البيع (علبة)', 0).controller!.text, '10563');
+
+    // New line: barcode, corrected purchase price; selling price follows the margin.
+    await tester.enterText(fieldFinder('الباركود', 0), '6251234567890');
+    await tester.enterText(fieldFinder('سعر الشراء (علبة)', 0), '8000');
+    await tester.pump();
+    expect(field('سعر البيع (علبة)', 0).controller!.text, '10000');
+    // Existing drug: new barcode and new selling price.
+    await tester.enterText(fieldFinder('الباركود', 2), '6259876543210');
+    await tester.enterText(fieldFinder('سعر البيع (علبة)', 2), '16000');
+    await tester.pump();
+    expect(find.text('السعر الحالي 15,000 د.ع، سيُحدَّث'), findsOneWidget);
+
+    await tester.tap(find.text('حفظ الاستلام (3 سطر)'));
+    await tester.pumpAndSettle();
+
+    expect(pharmacy.added.first.barcode, '6251234567890');
+    expect(pharmacy.added.first.sellingPrice, 10000);
+    expect(pharmacy.received![0].purchasePrice, 8000);
+    expect(pharmacy.updated.single.barcode, '6259876543210');
+    expect(pharmacy.received![2].sellingPrice, 16000);
   });
 }
