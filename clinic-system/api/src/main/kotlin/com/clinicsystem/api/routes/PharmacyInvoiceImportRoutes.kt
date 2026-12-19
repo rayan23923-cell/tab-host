@@ -124,6 +124,10 @@ fun Route.pharmacyInvoiceImportRoutes(
                     )
                     createdByName[key] = drug!!
                     created++
+                } else if (!item.barcode.isNullOrBlank() && drug.barcode.isNullOrBlank()) {
+                    // Matched by name: keep the invoice's barcode so the drug scans next time.
+                    val code = item.barcode
+                    drug = drugs.updateDrug(drug.id) { it.copy(barcode = code) }
                 }
                 receiveLines += ReceiveLine(
                     drugId = drug.id, batchNumber = item.batch, expiryDate = item.expiry,

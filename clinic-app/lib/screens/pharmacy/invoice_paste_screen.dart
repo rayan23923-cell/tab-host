@@ -14,8 +14,11 @@ import '../../models/pharmacy_supplier.dart';
 import '../../models/pharmacy_transaction.dart';
 import '../../providers/pharmacy_provider.dart';
 import '../../services/invoice_json.dart';
+import '../../services/pharmacy_scan_parser.dart';
 import 'drug_picker.dart';
+import 'ph_count_field.dart';
 import 'ph_strings.dart';
+import 'pharmacy_scanner.dart';
 
 /// Receiving a supplier's invoice from JSON: copy the ready instructions into a free AI chat with
 /// a photo of the invoice, paste its reply here, check the lines, save. Drugs are matched by
@@ -27,15 +30,41 @@ class InvoicePasteScreen extends StatefulWidget {
   State<InvoicePasteScreen> createState() => _InvoicePasteScreenState();
 }
 
-/// One invoice line and what it will be received as.
+/// One invoice line and what it will be received as. The barcode and the two prices are edited
+/// right on the line's card, so each line has its own fields.
 class _Row {
   final InvoiceLine line;
   /// The existing drug it goes to; null means a new drug.
   PharmacyDrug? drug;
   bool include = true;
-  _Row(this.line, this.drug);
+  /// The selling price was typed (or set for all lines) rather than worked out.
+  bool sellEdited;
+  /// The barcode was typed or scanned here, so it may replace an existing drug's barcode.
+  bool barcodeEdited = false;
+  final TextEditingController barcode;
+  final TextEditingController cost;
+  final TextEditingController sell = TextEditingController();
+
+  _Row(this.line, this.drug)
+      : sellEdited = line.sellingPrice != null,
+        barcode = TextEditingController(text: line.barcode ?? ''),
+        cost = TextEditingController(text: _fmtNum(line.price));
 
   bool get valid => line.expiry != null && line.totalPacks > 0;
+
+  void dispose() {
+    barcode.dispose();
+    cost.dispose();
+    sell.dispose();
+  }
+}
+
+String _fmtNum(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2).replaceFirst(RegExp(r'0+$'), '');
+
+/// Puts [text] in [c] without moving the caret of a field being typed in when nothing changed.
+void _setText(TextEditingController c, String text) {
+  if (c.text == text) return;
+  c.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
 }
 
 const _marginKey = 'invoice_import_margin_pct';
@@ -69,6 +98,9 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
 
   @override
   void dispose() {
+    for (final r in _rows) {
+      r.dispose();
+    }
     _json.dispose();
     _invoiceNo.dispose();
     _margin.dispose();
@@ -114,15 +146,24 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
       final doc = parseInvoiceJson(_json.text);
       final supplierKey = doc.supplier == null ? null : normalizeDrugName(doc.supplier!);
       final supplier = supplierKey == null ? null : p.suppliers.where((s) => normalizeDrugName(s.name) == supplierKey).firstOrNull;
+      final old = _rows;
       setState(() {
         _doc = doc;
         _rows = doc.items.map((l) => _Row(l, _match(p.drugs, l))).toList();
+        for (final r in _rows) {
+          _syncSell(r);
+        }
         _supplierChoice = supplier?.id ?? (doc.supplier != null ? _newSupplier : null);
         _invoiceNo.text = doc.invoiceNumber ?? '';
         _date = doc.invoiceDate;
         _payment = doc.paymentMethod;
         _error = null;
         _showErrors = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final r in old) {
+          r.dispose();
+        }
       });
     } catch (e) {
       setState(() {
@@ -135,16 +176,149 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
 
   double get _marginPct => phParseNum(_margin.text) ?? 0;
 
-  double _newSellPrice(InvoiceLine l) => l.sellingPrice ?? (l.price * (1 + _marginPct / 100)).roundToDouble();
+  double _marginSellPrice(InvoiceLine l) => (l.price * (1 + _marginPct / 100)).roundToDouble();
+
+  double _newSellPrice(InvoiceLine l) => l.sellingPrice ?? _marginSellPrice(l);
+
+  /// What the line will sell at: typed, else the existing drug's price, else invoice price + margin.
+  double _sellPrice(_Row r) => r.line.sellingPrice ?? r.drug?.sellingPrice ?? _marginSellPrice(r.line);
+
+  /// Refreshes the selling price field of a line whose price wasn't typed (margin, cost or link changed).
+  void _syncSell(_Row r) {
+    if (!r.sellEdited) _setText(r.sell, _fmtNum(_sellPrice(r)));
+  }
+
+  void _syncAllSell() {
+    for (final r in _rows) {
+      _syncSell(r);
+    }
+  }
+
+  void _onCostChanged(_Row r, String text) {
+    final v = invoiceNumber(text);
+    setState(() {
+      r.line.price = v ?? 0;
+      // The written total no longer holds once the price is corrected.
+      r.line.total = null;
+      _syncSell(r);
+    });
+  }
+
+  void _onSellChanged(_Row r, String text) {
+    final v = invoiceNumber(text);
+    setState(() {
+      r.sellEdited = text.trim().isNotEmpty;
+      r.line.sellingPrice = v;
+    });
+  }
+
+  /// Another drug already has this barcode (not the one the line is linked to).
+  PharmacyDrug? _barcodeOwner(_Row r) {
+    final code = r.line.barcode;
+    if (code == null || code.isEmpty) return null;
+    final owner = context.read<PharmacyProvider>().drugs.where((d) => d.barcode == code).firstOrNull;
+    return owner == null || owner.id == r.drug?.id ? null : owner;
+  }
+
+  void _onBarcodeChanged(_Row r, String text) {
+    final code = phNormalizeDigits(text).trim();
+    setState(() {
+      r.line.barcode = code.isEmpty ? null : code;
+      r.barcodeEdited = true;
+    });
+  }
+
+  /// Applies a scan to a line: its barcode, and the expiry and batch a GS1 code carries when the
+  /// invoice left them out. A new line whose code belongs to a drug already here is linked to it.
+  void _applyScan(_Row r, PharmacyScan scan) {
+    final code = scan.code.trim();
+    if (code.isEmpty) return;
+    final p = context.read<PharmacyProvider>();
+    setState(() {
+      r.line.barcode = code;
+      r.barcodeEdited = true;
+      _setText(r.barcode, code);
+      if (r.line.expiry == null && scan.expiryDate != null) r.line.expiry = scan.expiryDate;
+      if ((r.line.batch ?? '').isEmpty && scan.batchNumber != null) r.line.batch = scan.batchNumber;
+      if (r.drug == null) {
+        final owner = p.drugs.where((d) => d.barcode == code || (scan.gtin != null && d.barcode == scan.gtin)).firstOrNull;
+        if (owner != null) {
+          r.drug = owner;
+          _syncSell(r);
+        }
+      }
+    });
+  }
+
+  Future<void> _scanRow(_Row r) async {
+    final scan = await Navigator.of(context).push<PharmacyScan>(MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => PharmacyScannerPage(title: r.line.name, onScan: (_) async => false),
+    ));
+    if (scan != null && mounted) _applyScan(r, scan);
+  }
+
+  /// Scans the boxes one after another for every included line that has no barcode yet; the
+  /// title says which drug to scan next, and "skip" moves past a box without a barcode.
+  Future<void> _scanAllMissing() async {
+    final queue = _rows.where((r) => r.include && (r.line.barcode ?? '').isEmpty).toList();
+    if (queue.isEmpty) return;
+    var i = 0;
+    var done = 0;
+    await Navigator.of(context).push<PharmacyScan>(MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => PharmacyScannerPage(
+        titleOf: () => i < queue.length ? '${i + 1}/${queue.length} · ${queue[i].line.name}' : '',
+        onScan: (scan) async {
+          if (i >= queue.length) return false;
+          _applyScan(queue[i], scan);
+          done++;
+          i++;
+          return i < queue.length;
+        },
+        onSkip: () {
+          i++;
+          return i < queue.length;
+        },
+      ),
+    ));
+    if (!mounted || done == 0) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ph(context, 'inv_barcodes_added', args: {'n': done}))));
+  }
+
+  /// Sets every line's selling price to its invoice price + the margin, existing drugs included.
+  void _applyMarginToAll() {
+    setState(() {
+      for (final r in _rows) {
+        r.line.sellingPrice = _marginSellPrice(r.line);
+        r.sellEdited = true;
+        _setText(r.sell, _fmtNum(r.line.sellingPrice!));
+      }
+    });
+  }
+
+  /// Back to the worked-out prices: existing drugs keep theirs, new ones get invoice price + margin.
+  void _resetSellPrices() {
+    setState(() {
+      for (final r in _rows) {
+        r.line.sellingPrice = null;
+        r.sellEdited = false;
+        _syncSell(r);
+      }
+    });
+  }
 
   Future<void> _editRow(_Row r) async {
     final l = r.line;
     final name = TextEditingController(text: l.name);
+    final code = TextEditingController(text: l.barcode ?? '');
     final qty = TextEditingController(text: '${l.quantity}');
     final bonus = TextEditingController(text: '${l.bonus}');
     final price = TextEditingController(text: _fmt(l.price));
     final total = TextEditingController(text: l.total == null ? '' : _fmt(l.total!));
-    final sell = TextEditingController(text: l.sellingPrice == null ? '' : _fmt(l.sellingPrice!));
+    final sell = TextEditingController(text: _fmt(_sellPrice(r)));
+    var sellTyped = r.sellEdited;
+    var scanned = <PharmacyScan>[];
     final batch = TextEditingController(text: l.batch ?? '');
     var expiry = l.expiry;
     var drug = r.drug;
@@ -176,17 +350,36 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
               ),
             ),
             const SizedBox(height: 8),
+            _barcodeField(
+              ctx,
+              code,
+              onScan: () async {
+                final scan = await Navigator.of(ctx).push<PharmacyScan>(MaterialPageRoute(
+                  fullscreenDialog: true,
+                  builder: (_) => PharmacyScannerPage(title: name.text, onScan: (_) async => false),
+                ));
+                if (scan != null) {
+                  setD(() {
+                    _setText(code, scan.code);
+                    scanned = [scan];
+                    if (expiry == null && scan.expiryDate != null) expiry = scan.expiryDate;
+                    if (batch.text.trim().isEmpty && scan.batchNumber != null) _setText(batch, scan.batchNumber!);
+                  });
+                }
+              },
+            ),
+            const SizedBox(height: 10),
+            PhCountField(controller: qty, label: ph(ctx, 'inv_packs'), decoration: const InputDecoration(border: OutlineInputBorder())),
+            const SizedBox(height: 10),
+            PhCountField(controller: bonus, label: ph(ctx, 'inv_bonus'), decoration: const InputDecoration(border: OutlineInputBorder())),
+            const SizedBox(height: 10),
             Row(children: [
-              Expanded(child: TextField(controller: qty, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: ph(ctx, 'inv_packs')))),
+              Expanded(child: _moneyField(ctx, price, ph(ctx, 'inv_buy_price'))),
               const SizedBox(width: 8),
-              Expanded(child: TextField(controller: bonus, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: ph(ctx, 'inv_bonus')))),
+              Expanded(child: _moneyField(ctx, total, ph(ctx, 'inv_line_total'))),
             ]),
-            Row(children: [
-              Expanded(child: TextField(controller: price, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: ph(ctx, 'inv_price')))),
-              const SizedBox(width: 8),
-              Expanded(child: TextField(controller: total, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: ph(ctx, 'inv_line_total')))),
-            ]),
-            TextField(controller: sell, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: ph(ctx, 'inv_sell_price'))),
+            const SizedBox(height: 10),
+            _moneyField(ctx, sell, ph(ctx, 'inv_sell_price_pack'), onChanged: (_) => sellTyped = true),
             TextField(controller: batch, decoration: InputDecoration(labelText: ph(ctx, 'batch_no'))),
             const SizedBox(height: 8),
             OutlinedButton.icon(
@@ -220,18 +413,78 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
         l.bonus = phParseInt(bonus.text) ?? 0;
         l.price = invoiceNumber(price.text) ?? l.price;
         l.total = invoiceNumber(total.text);
-        l.sellingPrice = invoiceNumber(sell.text);
+        final newCode = phNormalizeDigits(code.text).trim();
+        if (newCode != (l.barcode ?? '')) {
+          l.barcode = newCode.isEmpty ? null : newCode;
+          r.barcodeEdited = true;
+        }
+        _setText(r.barcode, l.barcode ?? '');
+        _setText(r.cost, _fmtNum(l.price));
+        if (sellTyped && sell.text.trim().isNotEmpty) {
+          l.sellingPrice = invoiceNumber(sell.text);
+          r.sellEdited = l.sellingPrice != null;
+        }
         l.batch = batch.text.trim().isEmpty ? null : batch.text.trim();
         l.expiry = expiry;
         r.drug = drug;
+        if (scanned.isNotEmpty && drug == null) _applyScan(r, scanned.first);
+        if (r.sellEdited) {
+          _setText(r.sell, _fmtNum(l.sellingPrice!));
+        } else {
+          _syncSell(r);
+        }
       });
     }
-    for (final c in [name, qty, bonus, price, total, sell, batch]) {
+    for (final c in [name, code, qty, bonus, price, total, sell, batch]) {
       c.dispose();
     }
   }
 
-  static String _fmt(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
+  static String _fmt(double v) => _fmtNum(v);
+
+  /// A price field: decimal keypad, Arabic digits accepted, the whole number selected on tap so
+  /// typing replaces it.
+  Widget _moneyField(BuildContext ctx, TextEditingController c, String label, {ValueChanged<String>? onChanged, String? helper, Color? helperColor}) {
+    return TextField(
+      controller: c,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: const [PhNumberFormatter()],
+      textAlign: TextAlign.center,
+      decoration: InputDecoration(
+        labelText: label,
+        isDense: true,
+        border: const OutlineInputBorder(),
+        helperText: helper,
+        helperStyle: helperColor == null ? null : TextStyle(color: helperColor, fontWeight: FontWeight.w600),
+      ),
+      onTap: () => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (c.text.isNotEmpty) c.selection = TextSelection(baseOffset: 0, extentOffset: c.text.length);
+      }),
+      onChanged: onChanged,
+    );
+  }
+
+  /// Barcode field with a camera button (phones, tablets, browser); a USB reader types into it.
+  Widget _barcodeField(BuildContext ctx, TextEditingController c, {required VoidCallback onScan, ValueChanged<String>? onChanged, String? error}) {
+    return TextField(
+      controller: c,
+      textDirection: TextDirection.ltr,
+      style: const TextStyle(fontFamily: 'monospace', letterSpacing: 1),
+      decoration: InputDecoration(
+        labelText: ph(ctx, 'barcode'),
+        hintText: ph(ctx, 'inv_barcode_hint'),
+        isDense: true,
+        border: const OutlineInputBorder(),
+        prefixIcon: const Icon(Icons.qr_code_2),
+        errorText: error,
+        errorMaxLines: 2,
+        suffixIcon: phCameraAvailable
+            ? IconButton(tooltip: ph(ctx, 'scan'), icon: const Icon(Icons.qr_code_scanner), onPressed: onScan)
+            : null,
+      ),
+      onChanged: onChanged,
+    );
+  }
 
   Future<void> _save() async {
     final p = context.read<PharmacyProvider>();
@@ -294,6 +547,14 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
             created[key] = drug;
           }
           r.drug = drug;
+        } else {
+          // An existing drug takes the line's barcode when it has none, or when it was typed here.
+          final code = l.barcode?.trim();
+          if (code != null && code.isNotEmpty && code != drug.barcode && ((drug.barcode ?? '').isEmpty || r.barcodeEdited)) {
+            drug = drug.copyWith(barcode: code);
+            await p.updateDrug(drug);
+            r.drug = drug;
+          }
         }
         drafts.add(ReceiveLineDraft(
           drugId: drug.id,
@@ -303,7 +564,7 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
           packs: l.totalPacks,
           looseUnits: 0,
           purchasePrice: l.effectiveCost,
-          sellingPrice: l.sellingPrice ?? (isNew ? _newSellPrice(l) : null),
+          sellingPrice: r.sellEdited ? l.sellingPrice : (isNew ? _newSellPrice(l) : null),
         ));
       }
       await p.receive(
@@ -450,21 +711,8 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
               onSelectionChanged: (v) => setState(() => _payment = v.first),
             ),
           ],
-          if (_rows.any((r) => r.drug == null)) ...[
-            const SizedBox(height: 8),
-            TextField(
-              controller: _margin,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(
-                labelText: ph(context, 'inv_margin'),
-                helperText: ph(context, 'inv_margin_help'),
-                helperMaxLines: 2,
-                border: const OutlineInputBorder(),
-                isDense: true,
-              ),
-              onChanged: (_) => setState(() {}),
-            ),
-          ],
+          const SizedBox(height: 8),
+          _pricesCard(),
           const SizedBox(height: 8),
           Card(
             color: totalOff ? Colors.orange.shade50 : Colors.green.shade50,
@@ -496,54 +744,173 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
     );
   }
 
+  /// Margin, "apply to all" and "scan the missing barcodes", above the lines.
+  Widget _pricesCard() {
+    final missing = _rows.where((r) => r.include && (r.line.barcode ?? '').isEmpty).length;
+    final anyTyped = _rows.any((r) => r.sellEdited);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            SizedBox(
+              width: 150,
+              child: TextField(
+                controller: _margin,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: const [PhNumberFormatter()],
+                textAlign: TextAlign.center,
+                decoration: InputDecoration(
+                  labelText: ph(context, 'inv_margin'),
+                  suffixText: '%',
+                  border: const OutlineInputBorder(),
+                  isDense: true,
+                ),
+                onChanged: (_) => setState(_syncAllSell),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(ph(context, 'inv_margin_help'), style: TextStyle(fontSize: 12, color: Colors.grey.shade700))),
+          ]),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            OutlinedButton.icon(
+              onPressed: _applyMarginToAll,
+              icon: const Icon(Icons.percent),
+              label: Text(ph(context, 'inv_margin_all')),
+            ),
+            if (anyTyped)
+              TextButton.icon(
+                onPressed: _resetSellPrices,
+                icon: const Icon(Icons.restart_alt),
+                label: Text(ph(context, 'inv_prices_reset')),
+              ),
+            if (phCameraAvailable && missing > 0)
+              FilledButton.tonalIcon(
+                onPressed: _scanAllMissing,
+                icon: const Icon(Icons.qr_code_scanner),
+                label: Text(ph(context, 'inv_scan_missing', args: {'n': missing})),
+              ),
+          ]),
+        ]),
+      ),
+    );
+  }
+
   Widget _lineCard(_Row r) {
     final l = r.line;
     final bad = _showErrors && r.include && !r.valid;
     final isNew = r.drug == null;
+    final cost = l.effectiveCost;
+    final sell = _sellPrice(r);
+    final profitPct = cost > 0 ? (sell - cost) / cost * 100 : null;
+    final loss = cost > 0 && sell <= cost;
+    final owner = _barcodeOwner(r);
+    final oldBarcode = !isNew && (r.drug!.barcode ?? '').isNotEmpty && (l.barcode ?? '').isNotEmpty && r.drug!.barcode != l.barcode
+        ? r.drug!.barcode
+        : null;
+    final oldSell = !isNew && r.sellEdited && (r.drug!.sellingPrice - sell).abs() > 0.009 ? r.drug!.sellingPrice : null;
     return Card(
       shape: bad ? RoundedRectangleBorder(side: const BorderSide(color: Colors.red, width: 2), borderRadius: BorderRadius.circular(12)) : null,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () => _editRow(r),
-        child: Opacity(
-          opacity: r.include ? 1 : 0.45,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(4, 6, 12, 8),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Checkbox(value: r.include, onChanged: (v) => setState(() => r.include = v ?? true)),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(l.name, style: const TextStyle(fontWeight: FontWeight.bold), textDirection: TextDirection.ltr),
-                  const SizedBox(height: 2),
-                  Row(children: [
-                    Icon(isNew ? Icons.fiber_new : Icons.check_circle, size: 16, color: isNew ? Colors.teal : Colors.green),
-                    const SizedBox(width: 4),
+      child: Opacity(
+        opacity: r.include ? 1 : 0.45,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(4, 6, 8, 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _editRow(r),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Checkbox(value: r.include, onChanged: (v) => setState(() => r.include = v ?? true)),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(l.name, style: const TextStyle(fontWeight: FontWeight.bold), textDirection: TextDirection.ltr),
+                    const SizedBox(height: 2),
+                    Row(children: [
+                      Icon(isNew ? Icons.fiber_new : Icons.check_circle, size: 16, color: isNew ? Colors.teal : Colors.green),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          isNew ? ph(context, 'inv_match_new') : ph(context, 'inv_match_existing', args: {'name': r.drug!.name}),
+                          style: TextStyle(fontSize: 12, color: isNew ? Colors.teal.shade800 : Colors.green.shade800),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 4),
+                    Wrap(spacing: 10, runSpacing: 2, children: [
+                      Text('${ph(context, 'inv_packs')}: ${l.quantity}${l.bonus > 0 ? ' + ${l.bonus} ${ph(context, 'inv_bonus')}' : ''}'),
+                      Text('${ph(context, 'inv_line_total')}: ${phMoney(context, l.lineTotal)}'),
+                    ]),
+                    Text(
+                      l.expiry == null ? ph(context, 'inv_no_expiry') : '${ph(context, 'expiry')}: ${phDate(l.expiry)}',
+                      style: TextStyle(color: l.expiry == null ? Colors.red : null, fontSize: 13),
+                    ),
+                    if (l.bonus > 0) Text(ph(context, 'inv_effective_cost', args: {'v': phMoney(context, l.effectiveCost)}), style: const TextStyle(fontSize: 12)),
+                    if (l.totalMismatch) Text(ph(context, 'inv_mismatch'), style: TextStyle(color: Colors.orange.shade900, fontSize: 12)),
+                  ]),
+                ),
+                const Padding(padding: EdgeInsets.only(top: 10), child: Icon(Icons.edit, size: 18, color: Colors.grey)),
+              ]),
+            ),
+            if (r.include) ...[
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  _barcodeField(
+                    context,
+                    r.barcode,
+                    onScan: () => _scanRow(r),
+                    onChanged: (v) => _onBarcodeChanged(r, v),
+                    error: owner == null ? null : ph(context, 'inv_barcode_taken', args: {'name': owner.name}),
+                  ),
+                  if (owner != null)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.link, size: 18),
+                        label: Text(ph(context, 'inv_link_to', args: {'name': owner.name}), overflow: TextOverflow.ellipsis),
+                        onPressed: () => setState(() {
+                          r.drug = owner;
+                          _syncSell(r);
+                        }),
+                      ),
+                    )
+                  else if (oldBarcode != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(ph(context, 'inv_barcode_replaces', args: {'old': oldBarcode}), style: TextStyle(fontSize: 12, color: Colors.orange.shade900)),
+                    ),
+                  const SizedBox(height: 10),
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(child: _moneyField(context, r.cost, ph(context, 'inv_buy_price'), onChanged: (v) => _onCostChanged(r, v))),
+                    const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        isNew ? ph(context, 'inv_match_new') : ph(context, 'inv_match_existing', args: {'name': r.drug!.name}),
-                        style: TextStyle(fontSize: 12, color: isNew ? Colors.teal.shade800 : Colors.green.shade800),
-                        overflow: TextOverflow.ellipsis,
+                      child: _moneyField(
+                        context,
+                        r.sell,
+                        ph(context, 'inv_sell_price_pack'),
+                        onChanged: (v) => _onSellChanged(r, v),
+                        helper: profitPct == null
+                            ? null
+                            : loss
+                                ? ph(context, 'inv_below_cost')
+                                : ph(context, 'inv_profit', args: {'p': profitPct.toStringAsFixed(0)}),
+                        helperColor: loss ? Colors.red : Colors.green.shade700,
                       ),
                     ),
                   ]),
-                  const SizedBox(height: 4),
-                  Wrap(spacing: 10, runSpacing: 2, children: [
-                    Text('${ph(context, 'inv_packs')}: ${l.quantity}${l.bonus > 0 ? ' + ${l.bonus} ${ph(context, 'inv_bonus')}' : ''}'),
-                    Text('${ph(context, 'inv_price')}: ${phMoney(context, l.price)}'),
-                    Text('${ph(context, 'inv_line_total')}: ${phMoney(context, l.lineTotal)}'),
-                  ]),
-                  Text(
-                    l.expiry == null ? ph(context, 'inv_no_expiry') : '${ph(context, 'expiry')}: ${phDate(l.expiry)}',
-                    style: TextStyle(color: l.expiry == null ? Colors.red : null, fontSize: 13),
-                  ),
-                  if (l.bonus > 0) Text(ph(context, 'inv_effective_cost', args: {'v': phMoney(context, l.effectiveCost)}), style: const TextStyle(fontSize: 12)),
-                  if (isNew && r.include) Text('${ph(context, 'selling_price_pack')}: ${phMoney(context, _newSellPrice(l))}', style: const TextStyle(fontSize: 12)),
-                  if (l.totalMismatch) Text(ph(context, 'inv_mismatch'), style: TextStyle(color: Colors.orange.shade900, fontSize: 12)),
+                  if (oldSell != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(ph(context, 'inv_price_was', args: {'v': phMoney(context, oldSell)}), style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700)),
+                    ),
                 ]),
               ),
-              const Icon(Icons.edit, size: 18, color: Colors.grey),
-            ]),
-          ),
+            ],
+          ]),
         ),
       ),
     );
