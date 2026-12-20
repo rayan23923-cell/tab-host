@@ -166,6 +166,12 @@ void main() {
     await tester.tap(plus);
     await tester.pump();
     expect(find.text('سيتغير عدد الأشرطة لهذا الدواء من 1 إلى 3'), findsOneWidget);
+    // Strip price: worked out from the pack price, then typed.
+    expect(field('سعر بيع الشريط', 0).controller!.text, '1000');
+    expect(field('سعر بيع الشريط', 1).controller!.text, '5333');
+    await tester.enterText(fieldFinder('سعر بيع الشريط', 0), '1200');
+    await tester.enterText(fieldFinder('سعر بيع الشريط', 1), '6000');
+    await tester.pump();
     expect(find.text('السعر الحالي 15,000 د.ع، سيُحدَّث'), findsOneWidget);
 
     await tester.tap(find.text('حفظ الاستلام (3 سطر)'));
@@ -177,6 +183,8 @@ void main() {
     expect(pharmacy.updated.single.barcode, '6259876543210');
     expect(pharmacy.updated.single.unitsPerPack, 3);
     expect(pharmacy.added.first.unitsPerPack, 10);
+    expect(pharmacy.added.first.unitPrice, 1200);
+    expect(pharmacy.updated.single.unitPrice, 6000);
     expect(pharmacy.received![2].sellingPrice, 16000);
   });
 }
