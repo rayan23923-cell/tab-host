@@ -158,6 +158,14 @@ void main() {
     await tester.enterText(fieldFinder('الباركود', 2), '6259876543210');
     await tester.enterText(fieldFinder('سعر البيع (علبة)', 2), '16000');
     await tester.pump();
+    // Strips per pack: typed on the new line, stepped with + on the existing drug.
+    await tester.enterText(fieldFinder('عدد الأشرطة في العلبة', 0), '10');
+    await tester.pump();
+    final plus = find.descendant(of: fieldFinder('عدد الأشرطة في العلبة', 2), matching: find.byIcon(Icons.add_circle_outline));
+    await tester.tap(plus);
+    await tester.tap(plus);
+    await tester.pump();
+    expect(find.text('سيتغير عدد الأشرطة لهذا الدواء من 1 إلى 3'), findsOneWidget);
     expect(find.text('السعر الحالي 15,000 د.ع، سيُحدَّث'), findsOneWidget);
 
     await tester.tap(find.text('حفظ الاستلام (3 سطر)'));
@@ -167,6 +175,8 @@ void main() {
     expect(pharmacy.added.first.sellingPrice, 10000);
     expect(pharmacy.received![0].purchasePrice, 8000);
     expect(pharmacy.updated.single.barcode, '6259876543210');
+    expect(pharmacy.updated.single.unitsPerPack, 3);
+    expect(pharmacy.added.first.unitsPerPack, 10);
     expect(pharmacy.received![2].sellingPrice, 16000);
   });
 }

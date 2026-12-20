@@ -542,6 +542,8 @@ const Map<String, List<String>> _strings = {
   'inv_barcode_replaces': ['سيحل محل الباركود القديم {old}', 'Will replace the old barcode {old}'],
   'inv_buy_price': ['سعر الشراء (علبة)', 'Purchase price (pack)'],
   'inv_sell_price_pack': ['سعر البيع (علبة)', 'Selling price (pack)'],
+  'inv_upp_changes': ['سيتغير عدد الأشرطة لهذا الدواء من {old} إلى {new}', 'This drug\'s units per pack will change from {old} to {new}'],
+  'inv_strip_price': ['سعر الشريط: {v}', 'Price per strip: {v}'],
   'inv_profit': ['ربح {p}%', 'Profit {p}%'],
   'inv_below_cost': ['أقل من الكلفة!', 'Below cost!'],
   'inv_price_was': ['السعر الحالي {v}، سيُحدَّث', 'Current price {v}; will be updated'],
