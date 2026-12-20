@@ -44,9 +44,17 @@ class _Row {
   final TextEditingController barcode;
   final TextEditingController cost;
   final TextEditingController sell = TextEditingController();
+  /// Strips (units) in one pack. An existing drug starts with its own count.
+  final TextEditingController upp;
+  /// The count was changed here, so an existing drug's pack size is updated on save.
+  bool uppEdited = false;
+  /// The count the invoice gave, for when the line goes back to being a new drug.
+  final int invoiceUpp;
 
   _Row(this.line, this.drug)
       : sellEdited = line.sellingPrice != null,
+        invoiceUpp = line.unitsPerPack,
+        upp = TextEditingController(text: '${drug?.unitsPerPack ?? line.unitsPerPack}'),
         barcode = TextEditingController(text: line.barcode ?? ''),
         cost = TextEditingController(text: _fmtNum(line.price));
 
@@ -56,6 +64,7 @@ class _Row {
     barcode.dispose();
     cost.dispose();
     sell.dispose();
+    upp.dispose();
   }
 }
 
@@ -185,7 +194,20 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
 
   /// Refreshes the selling price field of a line whose price wasn't typed (margin, cost or link changed).
   void _syncSell(_Row r) {
+    if (!r.uppEdited) {
+      r.line.unitsPerPack = r.drug?.unitsPerPack ?? r.invoiceUpp;
+      _setText(r.upp, '${r.line.unitsPerPack}');
+    }
     if (!r.sellEdited) _setText(r.sell, _fmtNum(_sellPrice(r)));
+  }
+
+  void _onUppChanged(_Row r, String text) {
+    final v = phParseInt(text);
+    if (v == null || v < 1) return;
+    setState(() {
+      r.line.unitsPerPack = v;
+      r.uppEdited = true;
+    });
   }
 
   void _syncAllSell() {
@@ -313,6 +335,7 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
     final name = TextEditingController(text: l.name);
     final code = TextEditingController(text: l.barcode ?? '');
     final qty = TextEditingController(text: '${l.quantity}');
+    final upp = TextEditingController(text: '${l.unitsPerPack}');
     final bonus = TextEditingController(text: '${l.bonus}');
     final price = TextEditingController(text: _fmt(l.price));
     final total = TextEditingController(text: l.total == null ? '' : _fmt(l.total!));
@@ -373,6 +396,8 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
             const SizedBox(height: 10),
             PhCountField(controller: bonus, label: ph(ctx, 'inv_bonus'), decoration: const InputDecoration(border: OutlineInputBorder())),
             const SizedBox(height: 10),
+            PhCountField(controller: upp, label: ph(ctx, 'units_per_pack'), min: 1, decoration: const InputDecoration(border: OutlineInputBorder())),
+            const SizedBox(height: 10),
             Row(children: [
               Expanded(child: _moneyField(ctx, price, ph(ctx, 'inv_buy_price'))),
               const SizedBox(width: 8),
@@ -411,6 +436,12 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
         l.name = name.text.trim().isEmpty ? l.name : name.text.trim();
         l.quantity = phParseInt(qty.text) ?? l.quantity;
         l.bonus = phParseInt(bonus.text) ?? 0;
+        final newUpp = phParseInt(upp.text);
+        if (newUpp != null && newUpp >= 1 && newUpp != l.unitsPerPack) {
+          l.unitsPerPack = newUpp;
+          r.uppEdited = true;
+          _setText(r.upp, '$newUpp');
+        }
         l.price = invoiceNumber(price.text) ?? l.price;
         l.total = invoiceNumber(total.text);
         final newCode = phNormalizeDigits(code.text).trim();
@@ -435,7 +466,7 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
         }
       });
     }
-    for (final c in [name, code, qty, bonus, price, total, sell, batch]) {
+    for (final c in [name, code, qty, upp, bonus, price, total, sell, batch]) {
       c.dispose();
     }
   }
@@ -548,11 +579,19 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
           }
           r.drug = drug;
         } else {
-          // An existing drug takes the line's barcode when it has none, or when it was typed here.
+          // An existing drug takes the line's barcode when it has none, or when it was typed here,
+          // and the strips per pack when that was changed here.
+          var changed = drug;
           final code = l.barcode?.trim();
           if (code != null && code.isNotEmpty && code != drug.barcode && ((drug.barcode ?? '').isEmpty || r.barcodeEdited)) {
-            drug = drug.copyWith(barcode: code);
-            await p.updateDrug(drug);
+            changed = changed.copyWith(barcode: code);
+          }
+          if (r.uppEdited && l.unitsPerPack >= 1 && l.unitsPerPack != drug.unitsPerPack) {
+            changed = changed.copyWith(unitsPerPack: l.unitsPerPack);
+          }
+          if (!identical(changed, drug)) {
+            await p.updateDrug(changed);
+            drug = p.drugs.where((d) => d.id == changed.id).firstOrNull ?? changed;
             r.drug = drug;
           }
         }
@@ -810,6 +849,7 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
     final oldBarcode = !isNew && (r.drug!.barcode ?? '').isNotEmpty && (l.barcode ?? '').isNotEmpty && r.drug!.barcode != l.barcode
         ? r.drug!.barcode
         : null;
+    final oldUpp = !isNew && r.uppEdited && r.drug!.unitsPerPack != l.unitsPerPack ? r.drug!.unitsPerPack : null;
     final oldSell = !isNew && r.sellEdited && (r.drug!.sellingPrice - sell).abs() > 0.009 ? r.drug!.sellingPrice : null;
     return Card(
       shape: bad ? RoundedRectangleBorder(side: const BorderSide(color: Colors.red, width: 2), borderRadius: BorderRadius.circular(12)) : null,
@@ -883,6 +923,23 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(ph(context, 'inv_barcode_replaces', args: {'old': oldBarcode}), style: TextStyle(fontSize: 12, color: Colors.orange.shade900)),
                     ),
+                  const SizedBox(height: 10),
+                  PhCountField(
+                    controller: r.upp,
+                    label: ph(context, 'units_per_pack'),
+                    min: 1,
+                    decoration: InputDecoration(
+                      border: const OutlineInputBorder(),
+                      helperText: oldUpp != null
+                          ? ph(context, 'inv_upp_changes', args: {'old': oldUpp, 'new': l.unitsPerPack})
+                          : l.unitsPerPack > 1
+                              ? ph(context, 'inv_strip_price', args: {'v': phMoney(context, sell / l.unitsPerPack)})
+                              : null,
+                      helperStyle: oldUpp != null ? TextStyle(color: Colors.orange.shade900) : null,
+                      helperMaxLines: 2,
+                    ),
+                    onChanged: (v) => _onUppChanged(r, v),
+                  ),
                   const SizedBox(height: 10),
                   Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Expanded(child: _moneyField(context, r.cost, ph(context, 'inv_buy_price'), onChanged: (v) => _onCostChanged(r, v))),
