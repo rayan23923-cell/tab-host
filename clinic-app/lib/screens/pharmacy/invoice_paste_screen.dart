@@ -50,6 +50,10 @@ class _Row {
   bool uppEdited = false;
   /// The count the invoice gave, for when the line goes back to being a new drug.
   final int invoiceUpp;
+  /// Selling price of one strip, when typed here; otherwise the pack price ÷ strips.
+  final TextEditingController strip = TextEditingController();
+  bool stripEdited = false;
+  double? stripPrice;
 
   _Row(this.line, this.drug)
       : sellEdited = line.sellingPrice != null,
@@ -65,6 +69,7 @@ class _Row {
     cost.dispose();
     sell.dispose();
     upp.dispose();
+    strip.dispose();
   }
 }
 
@@ -199,6 +204,28 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
       _setText(r.upp, '${r.line.unitsPerPack}');
     }
     if (!r.sellEdited) _setText(r.sell, _fmtNum(_sellPrice(r)));
+    _syncStrip(r);
+  }
+
+  /// A strip's price as shown: typed, else the drug's own strip price (same pack size), else pack ÷ strips.
+  double _stripPrice(_Row r) {
+    if (r.stripEdited && r.stripPrice != null) return r.stripPrice!;
+    final upp = r.line.unitsPerPack;
+    final d = r.drug;
+    if (d != null && d.unitPrice != null && d.unitsPerPack == upp && !r.sellEdited) return d.unitPrice!;
+    return upp > 0 ? (_sellPrice(r) / upp).roundToDouble() : _sellPrice(r);
+  }
+
+  void _syncStrip(_Row r) {
+    if (!r.stripEdited) _setText(r.strip, _fmtNum(_stripPrice(r)));
+  }
+
+  void _onStripChanged(_Row r, String text) {
+    final v = invoiceNumber(text);
+    setState(() {
+      r.stripEdited = text.trim().isNotEmpty && v != null;
+      r.stripPrice = r.stripEdited ? v : null;
+    });
   }
 
   void _onUppChanged(_Row r, String text) {
@@ -207,6 +234,7 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
     setState(() {
       r.line.unitsPerPack = v;
       r.uppEdited = true;
+      _syncStrip(r);
     });
   }
 
@@ -231,6 +259,7 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
     setState(() {
       r.sellEdited = text.trim().isNotEmpty;
       r.line.sellingPrice = v;
+      _syncStrip(r);
     });
   }
 
@@ -571,6 +600,7 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
               sellingPrice: _newSellPrice(l),
               manufacturer: l.manufacturer,
               unitsPerPack: l.unitsPerPack,
+              unitPrice: r.stripEdited && l.unitsPerPack > 1 ? r.stripPrice : null,
               lowStockThreshold: 2,
               supplierId: supplierId,
             );
@@ -588,6 +618,9 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
           }
           if (r.uppEdited && l.unitsPerPack >= 1 && l.unitsPerPack != drug.unitsPerPack) {
             changed = changed.copyWith(unitsPerPack: l.unitsPerPack);
+          }
+          if (r.stripEdited && r.stripPrice != null && l.unitsPerPack > 1 && r.stripPrice != drug.unitPrice) {
+            changed = changed.copyWith(unitPrice: r.stripPrice);
           }
           if (!identical(changed, drug)) {
             await p.updateDrug(changed);
@@ -849,6 +882,15 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
     final oldBarcode = !isNew && (r.drug!.barcode ?? '').isNotEmpty && (l.barcode ?? '').isNotEmpty && r.drug!.barcode != l.barcode
         ? r.drug!.barcode
         : null;
+    final stripCost = l.unitsPerPack > 0 ? cost / l.unitsPerPack : cost;
+    final strip = _stripPrice(r);
+    final stripLoss = l.unitsPerPack > 1 && stripCost > 0 && strip <= stripCost;
+    final stripsTotal = strip * l.unitsPerPack;
+    final stripHelper = l.unitsPerPack <= 1
+        ? null
+        : stripLoss
+            ? ph(context, 'inv_below_cost')
+            : ph(context, 'inv_strip_help', args: {'n': l.unitsPerPack, 'v': phMoney(context, stripsTotal), 'c': phMoney(context, stripCost.roundToDouble())});
     final oldUpp = !isNew && r.uppEdited && r.drug!.unitsPerPack != l.unitsPerPack ? r.drug!.unitsPerPack : null;
     final oldSell = !isNew && r.sellEdited && (r.drug!.sellingPrice - sell).abs() > 0.009 ? r.drug!.sellingPrice : null;
     return Card(
@@ -932,9 +974,7 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
                       border: const OutlineInputBorder(),
                       helperText: oldUpp != null
                           ? ph(context, 'inv_upp_changes', args: {'old': oldUpp, 'new': l.unitsPerPack})
-                          : l.unitsPerPack > 1
-                              ? ph(context, 'inv_strip_price', args: {'v': phMoney(context, sell / l.unitsPerPack)})
-                              : null,
+                          : null,
                       helperStyle: oldUpp != null ? TextStyle(color: Colors.orange.shade900) : null,
                       helperMaxLines: 2,
                     ),
@@ -964,6 +1004,17 @@ class _InvoicePasteScreenState extends State<InvoicePasteScreen> {
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(ph(context, 'inv_price_was', args: {'v': phMoney(context, oldSell)}), style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade700)),
                     ),
+                  if (l.unitsPerPack > 1) ...[
+                    const SizedBox(height: 10),
+                    _moneyField(
+                      context,
+                      r.strip,
+                      ph(context, 'inv_strip_sell_price'),
+                      onChanged: (v) => _onStripChanged(r, v),
+                      helper: stripHelper,
+                      helperColor: stripLoss ? Colors.red : Colors.blueGrey.shade700,
+                    ),
+                  ],
                 ]),
               ),
             ],
