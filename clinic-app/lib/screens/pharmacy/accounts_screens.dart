@@ -10,6 +10,7 @@ import '../../providers/permission_provider.dart';
 import '../../providers/pharmacy_provider.dart';
 import 'drug_picker.dart';
 import 'ph_strings.dart';
+import 'supplier_drugs_screen.dart';
 import 'suppliers_screen.dart';
 
 void _snack(BuildContext context, String text, {bool error = false}) {
@@ -261,6 +262,12 @@ class _SupplierStatementScreenState extends State<SupplierStatementScreen> {
                           if (a.phone != null) Text('☎ ${a.phone}'),
                         ]),
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.medication_outlined),
+                      label: Text(ph(context, 'supplier_drugs')),
+                      onPressed: () => openSupplierDrugs(context, supplierId: widget.supplierId, name: _name),
                     ),
                     const SizedBox(height: 8),
                     Text(ph(context, 'statement'), style: const TextStyle(fontWeight: FontWeight.bold)),

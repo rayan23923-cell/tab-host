@@ -9,6 +9,7 @@ import '../../providers/pharmacy_provider.dart';
 import 'accounts_screens.dart';
 import 'ph_strings.dart';
 import 'pharmacy_access.dart';
+import 'supplier_drugs_screen.dart';
 import 'whatsapp.dart';
 
 /// Whether this user may add, change and delete suppliers.
@@ -207,6 +208,12 @@ class _PharmacySuppliersScreenState extends State<PharmacySuppliersScreen> {
                   label: Text(ph(context, 'edit')),
                   onPressed: () => editSupplier(context, supplier: s),
                 ),
+              TextButton.icon(
+                style: compact,
+                icon: const Icon(Icons.medication_outlined, size: 18),
+                label: Text(ph(context, 'supplier_drugs_short')),
+                onPressed: () => openSupplierDrugs(context, supplierId: s.id, name: s.name),
+              ),
               if (phone.isNotEmpty) ...[
                 TextButton.icon(style: compact, icon: const Icon(Icons.call, size: 18), label: Text(ph(context, 'call')), onPressed: () => _call(phone)),
                 TextButton.icon(style: compact, icon: const Icon(Icons.chat_outlined, size: 18), label: Text(ph(context, 'whatsapp')), onPressed: () => openWhatsApp(context, '', phone: phone)),

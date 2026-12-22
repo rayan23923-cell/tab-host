@@ -1,13 +1,16 @@
 import 'dart:io';
 
 import 'package:azo_clinic/models/pharmacy_accounts.dart';
+import 'package:azo_clinic/models/pharmacy_batch.dart';
 import 'package:azo_clinic/models/pharmacy_customer.dart';
+import 'package:azo_clinic/models/pharmacy_drug.dart';
 import 'package:azo_clinic/models/pharmacy_supplier.dart';
 import 'package:azo_clinic/providers/l10n_provider.dart';
 import 'package:azo_clinic/providers/permission_provider.dart';
 import 'package:azo_clinic/providers/pharmacy_provider.dart';
 import 'package:azo_clinic/screens/pharmacy/accounts_screens.dart';
 import 'package:azo_clinic/screens/pharmacy/receiving_tab.dart';
+import 'package:azo_clinic/screens/pharmacy/supplier_drugs_screen.dart';
 import 'package:azo_clinic/screens/pharmacy/suppliers_screen.dart';
 import 'package:azo_clinic/theme/app_theme.dart';
 import 'package:flutter/material.dart';
@@ -56,6 +59,34 @@ class _Pharmacy extends ChangeNotifier implements PharmacyProvider {
   ];
   @override
   final List<SupplierAccount> supplierAccounts = [const SupplierAccount(supplierId: 'a', name: 'مذخر بغداد', phone: '07701234567', balance: 350000, creditPurchases: 500000, paid: 150000)];
+  @override
+  final List<PharmacyDrug> drugs = [
+    PharmacyDrug(id: 'd1', name: 'Amoxicillin 500mg', genericName: 'Amoxicillin', category: 'Antibiotic', formCategory: 'Capsule', quantity: 24, unitsPerPack: 2, unitName: 'شريط', purchasePrice: 3000, sellingPrice: 4000, supplierId: 'a'),
+    // Linked to another supplier now, but once received from supplier a.
+    PharmacyDrug(id: 'd2', name: 'Panadol Extra', category: 'Analgesic', formCategory: 'Tablet', quantity: 10, purchasePrice: 1500, sellingPrice: 2000, supplierId: 'b'),
+    PharmacyDrug(id: 'd3', name: 'Zinc', category: 'Other', formCategory: 'Tablet', sellingPrice: 1000, supplierId: 'b'),
+  ];
+  final drugSaves = <PharmacyDrug>[];
+  final batchCosts = <String, double?>{};
+  Object? failWith;
+  @override
+  Future<void> syncDrugsRemote() async {}
+  @override
+  Future<List<PharmacyBatch>> fetchBatches(String? drugId, {bool includeEmpty = false}) async => [
+        PharmacyBatch(id: 'old', drugId: 'd1', quantity: 4, initialQuantity: 10, purchasePrice: 2800, supplierId: 'a', receivedAt: DateTime(2026, 1, 1)),
+        PharmacyBatch(id: 'new', drugId: 'd1', quantity: 20, initialQuantity: 20, purchasePrice: 3000, supplierId: 'a', receivedAt: DateTime(2026, 5, 1)),
+        PharmacyBatch(id: 'gone', drugId: 'd2', quantity: 0, initialQuantity: 5, purchasePrice: 1400, supplierId: 'a', receivedAt: DateTime(2026, 2, 1)),
+      ];
+  @override
+  Future<void> saveDrugOnServer(PharmacyDrug d) async {
+    if (failWith != null) throw failWith!;
+    drugSaves.add(d);
+    drugs[drugs.indexWhere((x) => x.id == d.id)] = d;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> updateBatch(PharmacyBatch b, {String? batchNumber, DateTime? expiryDate, double? purchasePrice}) async => batchCosts[b.id] = purchasePrice;
   final updates = <PharmacySupplier>[];
   @override
   Future<void> updateSupplier(PharmacySupplier s) async {
@@ -201,5 +232,55 @@ void main() {
     expect(p.updates.single.id, 'b');
     expect(find.text('مذخر الأنوار'), findsOneWidget);
     await shot('receiving');
+  });
+
+  testWidgets("a supplier's drugs: opened from its card, prices edited with the newest delivery's cost", (tester) async {
+    final p = await pump(tester, const PharmacySuppliersScreen());
+    await tester.tap(find.text('الأدوية').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Amoxicillin 500mg'), findsOneWidget);
+    expect(find.text('Panadol Extra'), findsOneWidget); // received from it before
+    expect(find.text('Zinc'), findsNothing);
+    await shot('supplier_drugs');
+
+    await tester.tap(find.text('تعديل الأسعار').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'سعر شراء العلبة'), '٣٢٠٠');
+    await tester.tap(find.text('+25%'));
+    await tester.pumpAndSettle();
+    await shot('supplier_drug_prices');
+    await tester.tap(find.text('حفظ التعديلات'));
+    await tester.pumpAndSettle();
+    expect(p.drugSaves.single.purchasePrice, 3200);
+    expect(p.drugSaves.single.sellingPrice, 4000);
+    expect(p.drugSaves.single.quantity, 24);
+    expect(p.drugSaves.single.supplierId, 'a');
+    expect(p.batchCosts, {'new': 3200});
+  });
+
+  testWidgets('a price the server did not take keeps the sheet open', (tester) async {
+    final p = await pump(tester, const SupplierDrugsScreen(supplierId: 'a', name: 'مذخر بغداد'));
+    p.failWith = const SocketException('network is unreachable');
+    await tester.tap(find.text('تعديل الأسعار').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('حفظ التعديلات'));
+    await tester.pumpAndSettle();
+    expect(find.text('حفظ التعديلات'), findsOneWidget);
+    expect(find.textContaining('تعذر الوصول للسيرفر'), findsOneWidget);
+    expect(p.batchCosts, isEmpty);
+  });
+
+  testWidgets('adding a drug of another supplier asks before moving it', (tester) async {
+    final p = await pump(tester, const SupplierDrugsScreen(supplierId: 'a', name: 'مذخر بغداد'));
+    await tester.tap(find.text('إضافة دواء للمورد'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Zinc'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('مرتبط بالمورد "مذخر النور"'), findsOneWidget);
+    await tester.tap(find.text('نقل'));
+    await tester.pumpAndSettle();
+    expect(p.drugSaves.single.id, 'd3');
+    expect(p.drugSaves.single.supplierId, 'a');
+    expect(find.text('Zinc'), findsOneWidget);
   });
 }

@@ -98,6 +98,15 @@ void main() {
     });
   });
 
+  test('a drug edit is thrown back when the server is away, not half saved', () async {
+    await run((p) async {
+      final drug = p.drugs.first;
+      server.offline = true;
+      await expectLater(p.saveDrugOnServer(drug.copyWith(sellingPrice: 777)), throwsA(anything));
+      expect(p.drugs.firstWhere((d) => d.id == drug.id).sellingPrice, isNot(777));
+    });
+  });
+
   test('a supplier added offline is created once', () async {
     await run((p) async {
       server.offline = true;

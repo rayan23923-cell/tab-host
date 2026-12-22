@@ -920,6 +920,16 @@ class PharmacyProvider with ChangeNotifier {
     }
   }
 
+  /// Saves changes to a drug on the server and only then on this device. Unlike [updateDrug],
+  /// a failure is thrown, so the screen can say the change was not saved.
+  Future<void> saveDrugOnServer(PharmacyDrug drug) async {
+    final clinicId = _clinicIdOrDefault;
+    Future<Map<String, dynamic>> send() => _api.updatePharmacyDrug(clinicId: clinicId, drugId: drug.id, drugJson: drug.toMap());
+    final raw = await _withDrugsOnServer([drug.id], send);
+    _applyOperationResult({'drugs': [raw]});
+    notifyListeners();
+  }
+
   /// Uploads [file] as [drugId]'s photo and stores the server's returned URL on the local
   /// drug — mirrors `PatientProvider._uploadToServer`. Silently no-ops (keeping whatever
   /// `imagePath` the drug already had) on failure — offline, no clinic yet, etc.
@@ -1911,7 +1921,7 @@ class PharmacyProvider with ChangeNotifier {
     notifyListeners();
   }
 
-  Future<List<PharmacyBatch>> fetchBatches(String drugId, {bool includeEmpty = false}) async {
+  Future<List<PharmacyBatch>> fetchBatches(String? drugId, {bool includeEmpty = false}) async {
     final raw = await _api.listPharmacyBatches(_clinicIdOrDefault, drugId: drugId, includeEmpty: includeEmpty);
     return raw.map(PharmacyBatch.fromMap).toList();
   }
