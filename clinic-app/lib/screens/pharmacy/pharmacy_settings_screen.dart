@@ -13,6 +13,7 @@ import 'pharmacy_lists_screen.dart';
 import 'ph_strings.dart';
 import 'price_tools_screen.dart';
 import 'stock_count_screen.dart';
+import 'suppliers_screen.dart';
 
 /// Pharmacy settings: reference lists, suppliers, customers, labels, printer, rounding and
 /// language.

@@ -10,6 +10,8 @@ import '../../providers/permission_provider.dart';
 import '../../providers/pharmacy_provider.dart';
 import 'drug_picker.dart';
 import 'ph_strings.dart';
+import 'supplier_drugs_screen.dart';
+import 'suppliers_screen.dart';
 
 void _snack(BuildContext context, String text, {bool error = false}) {
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -80,6 +82,7 @@ class _SupplierAccountsScreenState extends State<SupplierAccountsScreen> {
   Widget build(BuildContext context) {
     final pharmacy = context.watch<PharmacyProvider>();
     final list = pharmacy.supplierAccounts.where((a) => !_owedOnly || a.balance > 0).toList();
+    final canEditDetails = canEditSuppliers(context.watch<PermissionProvider>());
     final owed = pharmacy.supplierAccounts.fold<double>(0, (s, a) => s + (a.balance > 0 ? a.balance : 0));
     return Scaffold(
       appBar: AppBar(title: Text(ph(context, 'supplier_accounts'))),
@@ -112,10 +115,18 @@ class _SupplierAccountsScreenState extends State<SupplierAccountsScreen> {
                   '${ph(context, 'credit_purchases')}: ${phMoney(context, a.creditPurchases)}',
                   if (a.lastActivity != null) DateFormat('yyyy-MM-dd').format(a.lastActivity!),
                 ].join(' · ')),
-                trailing: Text(
-                  a.balance > 0 ? phMoney(context, a.balance) : ph(context, 'settled'),
-                  style: TextStyle(fontWeight: FontWeight.bold, color: a.balance > 0 ? Colors.indigo.shade900 : Colors.green.shade700),
-                ),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(
+                    a.balance > 0 ? phMoney(context, a.balance) : ph(context, 'settled'),
+                    style: TextStyle(fontWeight: FontWeight.bold, color: a.balance > 0 ? Colors.indigo.shade900 : Colors.green.shade700),
+                  ),
+                  if (canEditDetails)
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined),
+                      tooltip: ph(context, 'edit_details'),
+                      onPressed: () => editSupplierById(context, a.supplierId),
+                    ),
+                ]),
                 onTap: () async {
                   await Navigator.push(context, MaterialPageRoute(builder: (_) => SupplierStatementScreen(supplierId: a.supplierId, name: a.name)));
                   if (mounted) _load();
@@ -139,6 +150,7 @@ class SupplierStatementScreen extends StatefulWidget {
 
 class _SupplierStatementScreenState extends State<SupplierStatementScreen> {
   SupplierAccount? _account;
+  late String _name = widget.name;
   List<CustomerStatementEntry> _entries = const [];
   bool _loading = true;
   String? _error;
@@ -155,6 +167,7 @@ class _SupplierStatementScreenState extends State<SupplierStatementScreen> {
       if (!mounted) return;
       setState(() {
         _account = a;
+        _name = a.name;
         _entries = entries.reversed.toList();
         _loading = false;
         _error = null;
@@ -167,6 +180,15 @@ class _SupplierStatementScreenState extends State<SupplierStatementScreen> {
         });
       }
     }
+  }
+
+  Future<void> _editDetails() async {
+    final saved = await editSupplierById(context, widget.supplierId);
+    if (saved == null || !mounted) return;
+    setState(() {
+      _name = saved.name;
+      _account = _account?.withDetails(name: saved.name, phone: saved.contactNumber);
+    });
   }
 
   Future<void> _pay() async {
@@ -200,7 +222,9 @@ class _SupplierStatementScreenState extends State<SupplierStatementScreen> {
     final a = _account;
     final canEdit = context.watch<PermissionProvider>().canModifyData;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.name), actions: [
+      appBar: AppBar(title: Text(_name), actions: [
+        if (canEditSuppliers(context.watch<PermissionProvider>()))
+          IconButton(icon: const Icon(Icons.edit_outlined), tooltip: ph(context, 'edit_details'), onPressed: _editDetails),
         if (canEdit)
           TextButton.icon(
             style: TextButton.styleFrom(foregroundColor: Colors.white),
@@ -211,7 +235,7 @@ class _SupplierStatementScreenState extends State<SupplierStatementScreen> {
                 context: context,
                 isScrollControlled: true,
                 useSafeArea: true,
-                builder: (_) => SupplierReturnSheet(supplierId: widget.supplierId, supplierName: widget.name),
+                builder: (_) => SupplierReturnSheet(supplierId: widget.supplierId, supplierName: _name),
               );
               if (done == true) _load();
             },
@@ -238,6 +262,12 @@ class _SupplierStatementScreenState extends State<SupplierStatementScreen> {
                           if (a.phone != null) Text('☎ ${a.phone}'),
                         ]),
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.medication_outlined),
+                      label: Text(ph(context, 'supplier_drugs')),
+                      onPressed: () => openSupplierDrugs(context, supplierId: widget.supplierId, name: _name),
                     ),
                     const SizedBox(height: 8),
                     Text(ph(context, 'statement'), style: const TextStyle(fontWeight: FontWeight.bold)),

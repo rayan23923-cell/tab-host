@@ -161,6 +161,7 @@ class PharmacyDrug {
     String? unitName,
     double? unitPrice,
     bool clearUnitPrice = false,
+    bool clearSupplier = false,
   }) {
     return PharmacyDrug(
       id: id,
@@ -178,7 +179,7 @@ class PharmacyDrug {
       boxPosition: boxPosition ?? this.boxPosition,
       lowStockThreshold: lowStockThreshold ?? this.lowStockThreshold,
       imagePath: imagePath ?? this.imagePath,
-      supplierId: supplierId ?? this.supplierId,
+      supplierId: clearSupplier ? null : (supplierId ?? this.supplierId),
       code: code ?? this.code,
       strength: strength ?? this.strength,
       usageAr: usageAr ?? this.usageAr,

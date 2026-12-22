@@ -45,6 +45,7 @@ class _DrugFormPageState extends State<DrugFormPage> {
   String? _category;
   String? _form_;
   String? _box;
+  String? _supplierId;
   bool _saving = false;
   /// The drug this form already created, when a step after creating it failed: a second press
   /// of save updates it instead of creating it again, and the duplicate checks skip it.
@@ -68,6 +69,7 @@ class _DrugFormPageState extends State<DrugFormPage> {
     _category = d?.category;
     _form_ = d?.formCategory;
     _box = d?.box;
+    _supplierId = d?.supplierId;
   }
 
   static String _num(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
@@ -103,6 +105,8 @@ class _DrugFormPageState extends State<DrugFormPage> {
       category: _category ?? 'Other',
       formCategory: _form_ ?? 'Other',
       box: _box,
+      supplierId: _supplierId,
+      clearSupplier: _supplierId == null,
     );
     setState(() => _saving = true);
     try {
@@ -251,6 +255,17 @@ class _DrugFormPageState extends State<DrugFormPage> {
             ),
             const SizedBox(height: 12),
             TextFormField(controller: _manufacturer, decoration: InputDecoration(labelText: ph(context, 'manufacturer'))),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String?>(
+              initialValue: pharmacy.suppliers.any((s) => s.id == _supplierId) ? _supplierId : null,
+              isExpanded: true,
+              decoration: InputDecoration(labelText: ph(context, 'inv_supplier')),
+              items: [
+                DropdownMenuItem<String?>(value: null, child: Text(ph(context, 'no_supplier'))),
+                ...pharmacy.suppliers.map((s) => DropdownMenuItem<String?>(value: s.id, child: Text(s.name, overflow: TextOverflow.ellipsis))),
+              ],
+              onChanged: (v) => setState(() => _supplierId = v),
+            ),
             const Divider(height: 32),
             // Full width: the − / + buttons need room, and the label must stay readable.
             PhCountField(
