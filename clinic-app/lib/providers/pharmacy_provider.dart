@@ -530,14 +530,18 @@ class PharmacyProvider with ChangeNotifier {
       final raw = await _api.listPharmacySuppliers(clinicId);
       final fromServer = raw.map((item) => PharmacySupplier.fromMap(ClinicSystemApiService.pharmacySupplierResponseToJson(item))).toList();
       final again = await _pushUnsyncedSuppliers(fromServer) ? await _api.listPharmacySuppliers(clinicId) : raw;
-      if (again.isNotEmpty) {
-        final cloudSuppliers = again.map((item) => PharmacySupplier.fromMap(ClinicSystemApiService.pharmacySupplierResponseToJson(item))).toList()
+      if (again.isNotEmpty || _pendingSuppliers.isNotEmpty) {
+        // Changes still waiting to be sent win over the server's older copy.
+        final cloudSuppliers = {
+          for (final item in again) item['id'] as String: PharmacySupplier.fromMap(ClinicSystemApiService.pharmacySupplierResponseToJson(item)),
+          ..._pendingSuppliers,
+        }.values.toList()
           ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
         _suppliers = cloudSuppliers;
 
         // Save to SQLite
         for (var s in cloudSuppliers) {
-          await _localDb.saveMasterData('pharmacy_suppliers', {...s.toMap(), 'clinicId': clinicId}, isSynced: true);
+          await _localDb.saveMasterData('pharmacy_suppliers', {...s.toMap(), 'clinicId': clinicId}, isSynced: !_pendingSuppliers.containsKey(s.id));
         }
 
         // Reconciliation
@@ -582,11 +586,13 @@ class PharmacyProvider with ChangeNotifier {
     _suppliers.add(saved);
     _suppliers.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     await _localDb.saveMasterData('pharmacy_suppliers', {...saved.toMap(), 'clinicId': clinicId}, isSynced: synced);
-    if (!synced) await _markSupplierUnsent(saved.id, true);
+    await _setSupplierPending(saved.id, synced ? null : saved);
     notifyListeners();
     return saved;
   }
 
+  /// Saves changes to a supplier: on the server first, or kept on this device and sent on the
+  /// next refresh when there is no connection (see [isSupplierPending]).
   Future<void> updateSupplier(PharmacySupplier supplier) async {
     final clinicId = _clinicIdOrDefault;
     var synced = false;
@@ -614,6 +620,10 @@ class PharmacyProvider with ChangeNotifier {
     }
     _suppliers.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     await _localDb.saveMasterData('pharmacy_suppliers', {...supplier.toMap(), 'clinicId': clinicId}, isSynced: synced);
+    await _setSupplierPending(supplier.id, synced ? null : supplier);
+    // The accounts list shows the name and phone too.
+    final account = _supplierAccounts.indexWhere((a) => a.supplierId == supplier.id);
+    if (account != -1) _supplierAccounts[account] = _supplierAccounts[account].withDetails(name: supplier.name, phone: supplier.contactNumber);
     notifyListeners();
   }
 
@@ -629,34 +639,81 @@ class PharmacyProvider with ChangeNotifier {
       }
     }
     _suppliers.removeWhere((s) => s.id == id);
+    _supplierAccounts.removeWhere((a) => a.supplierId == id);
     await _localDb.deleteMasterData('pharmacy_suppliers', id);
+    await _setSupplierPending(id, null);
     notifyListeners();
   }
 
+  /// Suppliers added or changed while the server was away, by id. Kept whole in preferences
+  /// because the web version's local database does not survive a reload.
+  final Map<String, PharmacySupplier> _pendingSuppliers = {};
+  bool _pendingSuppliersLoaded = false;
+  static const _pendingSuppliersKey = 'pharmacy_pending_suppliers_v2';
+
+  /// Before 1.0.89 only the ids of suppliers added offline were kept.
   static const _unsentSuppliersKey = 'pharmacy_unsent_suppliers';
 
-  Future<void> _markSupplierUnsent(String id, bool unsent) async {
+  /// True while a supplier's latest changes are only on this device.
+  bool isSupplierPending(String id) => _pendingSuppliers.containsKey(id);
+
+  Future<void> _loadPendingSuppliers() async {
+    if (_pendingSuppliersLoaded) return;
     final prefs = await SharedPreferences.getInstance();
-    final ids = (prefs.getStringList(_unsentSuppliersKey) ?? const <String>[]).toSet();
-    unsent ? ids.add(id) : ids.remove(id);
-    await prefs.setStringList(_unsentSuppliersKey, ids.toList());
+    final found = <String, PharmacySupplier>{};
+    final oldIds = prefs.getStringList(_unsentSuppliersKey) ?? const <String>[];
+    if (oldIds.isNotEmpty) {
+      for (final row in await _localDb.getMasterData('pharmacy_suppliers', _clinicIdOrDefault)) {
+        if (oldIds.contains(row['id'])) found[row['id'] as String] = PharmacySupplier.fromMap(row);
+      }
+    }
+    final raw = prefs.getString(_pendingSuppliersKey);
+    if (raw != null) {
+      for (final m in jsonDecode(raw) as List) {
+        final s = PharmacySupplier.fromMap(Map<String, dynamic>.from(m as Map));
+        found[s.id] = s;
+      }
+    }
+    if (_pendingSuppliersLoaded) return; // another call finished while this one was reading
+    _pendingSuppliersLoaded = true;
+    _pendingSuppliers.addAll(found);
+    if (oldIds.isNotEmpty) {
+      await _savePendingSuppliers();
+      await prefs.remove(_unsentSuppliersKey);
+    }
   }
 
-  /// Sends suppliers added while offline. Returns true if any were sent.
-  Future<bool> _pushUnsyncedSuppliers(List<PharmacySupplier> server) async {
+  Future<void> _savePendingSuppliers() async {
     final prefs = await SharedPreferences.getInstance();
-    final ids = prefs.getStringList(_unsentSuppliersKey) ?? const <String>[];
+    await prefs.setString(_pendingSuppliersKey, jsonEncode(_pendingSuppliers.values.map((s) => s.toMap()).toList()));
+  }
+
+  /// Remembers [supplier] as waiting to be sent, or forgets it when null.
+  Future<void> _setSupplierPending(String id, PharmacySupplier? supplier) async {
+    await _loadPendingSuppliers();
+    if (supplier == null) {
+      if (_pendingSuppliers.remove(id) == null) return;
+    } else {
+      _pendingSuppliers[id] = supplier;
+    }
+    await _savePendingSuppliers();
+  }
+
+  /// Sends suppliers added or changed while offline. Returns true if any were sent.
+  Future<bool> _pushUnsyncedSuppliers(List<PharmacySupplier> server) async {
+    await _loadPendingSuppliers();
+    final clinicId = _clinicIdOrDefault;
     var sent = false;
-    for (final id in ids) {
-      final local = _suppliers.where((s) => s.id == id).firstOrNull;
-      if (local == null || server.any((r) => r.id == id)) {
-        await _markSupplierUnsent(id, false);
-        continue;
-      }
+    for (final local in _pendingSuppliers.values.toList()) {
       try {
-        await _api.createPharmacySupplier(clinicId: _clinicIdOrDefault, supplierJson: local.toMap());
-        await _markSupplierUnsent(id, false);
+        if (server.any((r) => r.id == local.id)) {
+          await _api.updatePharmacySupplier(clinicId: clinicId, supplierId: local.id, supplierJson: local.toMap());
+        } else {
+          await _api.createPharmacySupplier(clinicId: clinicId, supplierJson: local.toMap());
+        }
         sent = true;
+        // Unless it was changed again while this was being sent.
+        if (identical(_pendingSuppliers[local.id], local)) await _setSupplierPending(local.id, null);
       } catch (e) {
         debugPrint('PharmacyProvider: supplier ${local.name} still not sent: $e');
       }

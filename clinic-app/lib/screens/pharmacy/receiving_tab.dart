@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../../models/pharmacy_batch.dart';
 import '../../models/pharmacy_drug.dart';
+import '../../providers/permission_provider.dart';
 import '../../providers/pharmacy_provider.dart';
 import '../../services/pharmacy_scan_parser.dart';
 import 'drug_form_sheet.dart';
@@ -15,6 +16,7 @@ import 'drug_picker.dart';
 import 'invoice_paste_screen.dart';
 import 'pharmacy_scanner.dart';
 import 'ph_strings.dart';
+import 'suppliers_screen.dart';
 
 /// Receiving a delivery: scan each box (a GS1 DataMatrix fills in expiry and batch by itself),
 /// confirm quantity and prices, save. Every line becomes a batch with its own expiry date.
@@ -277,6 +279,13 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
     setState(() => l.cost.text = _Line._fmt((usd * rate).roundToDouble()));
   }
 
+  /// Edits the chosen supplier, or adds one and chooses it.
+  Future<void> _addOrEditSupplier() async {
+    final id = _supplierId;
+    final saved = id == null ? await editSupplier(context) : await editSupplierById(context, id);
+    if (saved != null && mounted) setState(() => _supplierId = saved.id);
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -295,6 +304,8 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
                 Row(children: [
                   Expanded(
                     child: DropdownButtonFormField<String?>(
+                      // Rebuilt when a supplier is picked from outside (just added).
+                      key: ValueKey(_supplierId),
                       initialValue: _supplierId,
                       isExpanded: true,
                       decoration: InputDecoration(labelText: ph(context, 'supplier'), isDense: true, border: const OutlineInputBorder()),
@@ -308,9 +319,16 @@ class _ReceivingTabState extends State<ReceivingTab> with AutomaticKeepAliveClie
                       }),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  if (canEditSuppliers(context.watch<PermissionProvider>()))
+                    IconButton(
+                      icon: Icon(_supplierId == null ? Icons.add_business_outlined : Icons.edit_outlined),
+                      tooltip: ph(context, _supplierId == null ? 'add_supplier' : 'edit_supplier'),
+                      onPressed: _addOrEditSupplier,
+                    )
+                  else
+                    const SizedBox(width: 8),
                   SizedBox(
-                    width: 140,
+                    width: 120,
                     child: TextField(
                       controller: _invoice,
                       decoration: InputDecoration(labelText: ph(context, 'invoice'), isDense: true, border: const OutlineInputBorder()),

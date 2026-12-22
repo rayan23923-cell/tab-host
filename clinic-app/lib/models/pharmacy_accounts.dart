@@ -38,6 +38,11 @@ class SupplierAccount {
         'lastActivity': lastActivity?.toUtc().toIso8601String(),
       };
 
+  SupplierAccount withDetails({required String name, String? phone}) => SupplierAccount(
+        supplierId: supplierId, name: name, phone: phone, balance: balance,
+        creditPurchases: creditPurchases, paid: paid, lastActivity: lastActivity,
+      );
+
   SupplierAccount withPayment(double amount) => SupplierAccount(
         supplierId: supplierId, name: name, phone: phone, balance: balance - amount,
         creditPurchases: creditPurchases, paid: paid + amount, lastActivity: DateTime.now(),
