@@ -152,5 +152,14 @@
             </intent-filter>
         </receiver>
 
+        <!-- An update stops the server with the app it lives in; this starts it again. -->
+        <receiver
+            android:name=".update.PackageReplacedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
     </application>
 </manifest>
