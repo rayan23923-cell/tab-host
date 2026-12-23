@@ -304,6 +304,7 @@ class ClinicHostForegroundService : Service() {
         fun start(context: Context) {
             // Moved to the standalone server app: this bundled copy never runs again (see ServerMove).
             if (ServerMove.movedAway(context)) return
+            ServerUse.markUsed(context)
             context.startForegroundService(Intent(context, ClinicHostForegroundService::class.java))
         }
 

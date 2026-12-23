@@ -39,7 +39,9 @@ class ServerDiscoveryService {
         try {
           final json = jsonDecode(utf8.decode(packet.data)) as Map<String, dynamic>;
           if (json['service'] != 'clinic-host') return;
-          final ip = json['ip'] as String;
+          // The address the reply came from is the one that reaches the server from here. The one
+          // it names is its first interface, which can be mobile data or a VPN.
+          final ip = packet.address.address;
           found[ip] = DiscoveredServer(
             name: (json['name'] as String?) ?? ip,
             ip: ip,

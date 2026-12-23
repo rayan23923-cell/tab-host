@@ -24,6 +24,7 @@ import com.clinichost.app.service.BackupManager
 import com.clinichost.app.service.ClinicHostForegroundService
 import com.clinichost.app.service.ServerSettingsStore
 import com.clinichost.app.service.ServerStatus
+import com.clinichost.app.service.ServerUse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -311,10 +312,22 @@ object ServerUpdater {
         val wasPending = p.contains("pending_version")
         p.edit().remove("restart_after_update").remove("pending_version").apply()
         updatesDir(app).listFiles()?.forEach { it.delete() }
-        if (restart || runCatching { ServerSettingsStore(app).autoStartOnBoot }.getOrDefault(false)) {
-            ClinicHostForegroundService.start(app)
-        }
-        if (wasPending) {
+        if (!ServerUse.isUsed(app)) return
+        val start = restart || runCatching { ServerSettingsStore(app).autoStartOnBoot }.getOrDefault(false)
+        val started = start && runCatching { ClinicHostForegroundService.start(app) }.isSuccess
+        if (!isStandalone(app)) {
+            // Updating the clinic app also turned off a hotspot started from this app, and Android
+            // only lets the app turn it on again from its screen.
+            val screen = PendingIntent.getActivity(
+                app, 3, Intent(app, com.clinichost.app.ui.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            if (started) {
+                notify(app, "عاد السيرفر للعمل بعد التحديث", "إذا كانت الأجهزة تتصل عبر شبكة العيادة (هوتسبوت) فاضغط هنا لتشغيلها من جديد.", screen)
+            } else {
+                notify(app, "السيرفر متوقف بعد التحديث", "اضغط هنا ثم «تشغيل الخادم» لتتصل الأجهزة.", screen)
+            }
+        } else if (wasPending) {
             notify(app, "تم تحديث السيرفر", "النسخة ${currentVersionName(app)} تعمل الآن. بيانات العيادة كما هي.", null)
         }
         UpdateWorker.schedule(app)
@@ -401,7 +414,10 @@ class InstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = ServerUpdater.onInstallResult(context, intent)
 }
 
-/** The new version is in place: start the server again. Declared only in the standalone app's manifest. */
+/**
+ * The new version is in place: start the server again. In the standalone app and in the clinic
+ * app's bundled copy, since updating either one stops the server.
+ */
 class PackageReplacedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) ServerUpdater.onPackageReplaced(context)

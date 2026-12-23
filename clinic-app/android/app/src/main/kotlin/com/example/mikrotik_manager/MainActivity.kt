@@ -99,6 +99,17 @@ class MainActivity : FlutterActivity() {
                 "serverUsedHere" -> result.success(
                     java.io.File(applicationInfo.dataDir, "shared_prefs/clinic_host_server_settings.xml").exists()
                 )
+                // Whether this device is the clinic's server: its bundled server has really been used
+                // (clinic-host's ServerUse writes this file) or the standalone server app is here.
+                "serverInUse" -> result.success(
+                    java.io.File(filesDir, "server-in-use").exists() ||
+                        try {
+                            packageManager.getPackageInfo("com.clinichost.app", 0)
+                            true
+                        } catch (_: Exception) {
+                            false
+                        }
+                )
                 // The bundled server was handed over to the standalone server app (clinic-host's
                 // ServerMove writes this file), so this device needs the clinic-only edition now.
                 "serverMoved" -> result.success(java.io.File(filesDir, "server-moved-to-standalone").exists())

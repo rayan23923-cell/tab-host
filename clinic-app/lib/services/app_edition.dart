@@ -57,6 +57,10 @@ class AppEdition {
   /// Whether the bundled server was ever opened on this device.
   static Future<bool> serverUsedHere() => _ask('serverUsedHere');
 
+  /// Whether this device is the clinic's server: the bundled server has really been used here, or
+  /// the standalone server app is installed. Having the server edition is not enough.
+  static Future<bool> serverInUse() => _ask('serverInUse');
+
   /// Whether the bundled server was moved to the standalone server app.
   static Future<bool> serverMoved() => _ask('serverMoved');
 

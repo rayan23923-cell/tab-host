@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/api_config.dart';
+import 'app_edition.dart';
+import 'clinic_system_api_service.dart';
 import 'server_discovery_service.dart';
 
 enum ServerConnection { unknown, online, offline, reconnecting }
@@ -25,6 +27,11 @@ class ConnectionMonitor extends ChangeNotifier {
   static final ConnectionMonitor instance = ConnectionMonitor._();
 
   static const _serverNameKey = 'clinic_system_server_name';
+
+  /// Finds the servers on this network; replaced in tests.
+  @visibleForTesting
+  Future<List<DiscoveredServer>> Function() discover =
+      () => ServerDiscoveryService().discover(timeout: const Duration(seconds: 2));
 
   ServerConnection _state = ServerConnection.unknown;
   DateTime? _nextRetry;
@@ -116,6 +123,10 @@ class ConnectionMonitor extends ChangeNotifier {
 
   /// Switches to 127.0.0.1 when the clinic server runs on this device (the edition with the
   /// server, or the separate Clinic Host app) but the saved address is a network one.
+  ///
+  /// Only when that server knows this session. A device with the server edition may run an empty
+  /// server of its own; switching to it while the real one restarted cut the device off from the
+  /// clinic for good.
   Future<bool> _tryThisDevice() async {
     if (kIsWeb) return false;
     final current = Uri.tryParse(ApiConfig.baseUrl);
@@ -123,7 +134,7 @@ class ConnectionMonitor extends ChangeNotifier {
     final ports = {if (current != null && current.hasPort) current.port, 8080};
     for (final port in ports) {
       final url = ApiConfig.loopbackUrl(port);
-      if (await isClinicServer(url)) {
+      if (await isClinicServer(url) && await ClinicSystemApiService().isOurServer(url) == true) {
         await ApiConfig.setBaseUrl(url);
         _movedTo = url;
         debugPrint('ConnectionMonitor: using the server on this device at $url');
@@ -144,21 +155,27 @@ class ConnectionMonitor extends ChangeNotifier {
   }
 
   /// Looks for the clinic server on this Wi-Fi network. If it answers at another address, the app
-  /// switches to that address. A server this app ran on its own device counts too.
+  /// switches to that address.
+  ///
+  /// A device left on its own address (127.0.0.1) without being the clinic's server looks too:
+  /// that is how a device that once switched to its own empty server finds its way back.
   Future<bool> _findMovedServer() async {
     if (kIsWeb) return false;
     try {
       final current = Uri.tryParse(ApiConfig.baseUrl);
-      if (current == null || current.host == 'localhost' || current.host == '127.0.0.1') return false;
-      final found = await ServerDiscoveryService().discover(timeout: const Duration(seconds: 2));
+      if (current == null) return false;
+      if (ApiConfig.isLoopback(current.host) && await AppEdition.serverInUse()) return false;
+      final found = await discover();
       if (found.isEmpty) return false;
       final prefs = await SharedPreferences.getInstance();
       final knownName = prefs.getString(_serverNameKey);
-      // Several clinic servers on one network: only follow the one this app used before.
-      final candidates = found.length == 1 ? found : found.where((s) => s.name == knownName).toList();
-      for (final s in candidates) {
+      for (final s in found) {
         if (s.ip == current.host && s.port == current.port) continue;
-        if (await _ping(s.baseUrl)) {
+        // Other devices may run servers of their own: follow only the one that knows this session.
+        // Signed out, there is only the name to go by, or being the only one.
+        final ours = await ClinicSystemApiService().isOurServer(s.baseUrl) ??
+            (s.name == knownName || (knownName == null && found.length == 1));
+        if (ours && await _ping(s.baseUrl)) {
           await ApiConfig.setBaseUrl(s.baseUrl);
           await prefs.setString(_serverNameKey, s.name);
           _movedTo = s.baseUrl;

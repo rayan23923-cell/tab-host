@@ -25,6 +25,8 @@ class ClinicHostInitProvider : ContentProvider() {
         // restarted on its own (e.g. by BootReceiver).
         // The bundled copy of the server, once moved to the standalone app, does nothing anymore.
         if (com.clinichost.app.service.ServerMove.movedAway(context)) return true
+        // Leaves the marker the clinic app reads, for a server used before the marker existed.
+        com.clinichost.app.service.ServerUse.isUsed(context)
         if (ServerSettingsStore(context).autoBackupEnabled) {
             BackupWorker.schedule(context)
         }

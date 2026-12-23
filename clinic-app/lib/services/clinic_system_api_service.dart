@@ -224,6 +224,38 @@ class ClinicSystemApiService {
     return Map<String, dynamic>.from(body['user'] as Map);
   }
 
+  /// Whether the server at [baseUrl] is this clinic's: it accepts this device's session, or the
+  /// signed-in user's saved credentials. Null when there is no session to tell by. Changes nothing
+  /// here, so a wrong server can never cost the session.
+  Future<bool?> isOurServer(String baseUrl) async {
+    await _loadTokens();
+    final token = _accessToken;
+    final creds = sessionCredentials?.call();
+    if (token == null && creds == null) return null;
+    try {
+      if (token != null) {
+        final res = await http
+            .get(Uri.parse('$baseUrl/api/v1/clinics'), headers: {'Authorization': 'Bearer $token'})
+            .timeout(const Duration(seconds: 5));
+        if (res.statusCode == 200) return true;
+        // Signed by this server, only not allowed to list the clinics. A server stopped by its
+        // licence refuses everyone, whoever signed the token, so that proves nothing.
+        if (res.statusCode == 403 && !res.body.contains('SERVER_STOPPED')) return true;
+      }
+      if (creds == null) return false;
+      final res = await http
+          .post(
+            Uri.parse('$baseUrl/api/v1/auth/login'),
+            headers: _jsonHeaders,
+            body: jsonEncode({'email': creds.email, 'password': creds.password}),
+          )
+          .timeout(const Duration(seconds: 6));
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool>? _refreshInFlight;
 
   /// Forgets everything held in memory, so a test starts from the stored tokens again.
