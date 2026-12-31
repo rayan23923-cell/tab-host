@@ -52,11 +52,11 @@ class LicenseManagerTest {
     }
 
     @Test
-    fun `the trial runs 14 days and then the server is read-only`() {
+    fun `the trial runs 28 days and then the server is read-only`() {
         val license = manager()
         assertEquals(LicenseState.TRIAL, license.state())
-        assertEquals(14, license.status().trialDaysLeft)
-        now += 13 * day + 1
+        assertEquals(28, license.status().trialDaysLeft)
+        now += 27 * day + 1
         assertEquals(LicenseState.TRIAL, license.state())
         assertEquals(1, license.status().trialDaysLeft)
         now += day
@@ -68,9 +68,21 @@ class LicenseManagerTest {
     }
 
     @Test
+    fun `a trial that ended at 14 days opens again for the 14 added days`() {
+        val file = File(dir, "clinic-license.json")
+        fun old() = LicenseManager(file, null, machine, portal, clock = { now }, machineName = "test", trialDays = 14)
+        old()
+        now += 18 * day
+        assertEquals(LicenseState.EXPIRED, old().state())
+        val updated = manager(file)
+        assertEquals(LicenseState.TRIAL, updated.state())
+        assertEquals(10, updated.status().trialDaysLeft)
+    }
+
+    @Test
     fun `turning the clock back does not lengthen the trial`() {
         val license = manager()
-        now += 15 * day
+        now += 29 * day
         assertEquals(LicenseState.EXPIRED, license.state())
         now = start
         assertEquals(LicenseState.EXPIRED, license.state())
@@ -84,7 +96,7 @@ class LicenseManagerTest {
         val db = DataSourceFactory.create(config)
         val file = File(dir, "clinic-license.json")
         manager(file, db)
-        now += 20 * day
+        now += 34 * day
         file.delete()
         assertEquals(LicenseState.EXPIRED, manager(file, db).state())
     }

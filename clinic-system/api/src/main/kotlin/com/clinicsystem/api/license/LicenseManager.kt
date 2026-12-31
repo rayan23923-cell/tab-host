@@ -224,7 +224,8 @@ class LicenseManager(
     companion object {
         /** This server's product in the licensing portal. */
         const val PRODUCT = "clinichost"
-        const val TRIAL_DAYS = 14
+        /** Counted from the stored first start, so raising it also extends (or reopens) trials already begun. */
+        const val TRIAL_DAYS = 28
         const val DEFAULT_PORTAL = "https://dental.azoclinic.duckdns.org"
         private const val TRIAL_KEY = "trial_started_at"
         private const val DAY_MS = 24L * 60 * 60 * 1000
