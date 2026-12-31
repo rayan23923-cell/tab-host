@@ -89,7 +89,7 @@ class LicenseRouteTest {
         val status = client.get("/api/v1/license")
         assertEquals(HttpStatusCode.OK, status.status)
         assertEquals("TRIAL", status.field("state"))
-        assertEquals("14", status.field("trialDaysLeft"))
+        assertEquals("28", status.field("trialDaysLeft"))
         val token = client.token()
         assertNotEquals("LICENSE_REQUIRED", client.createClinic(token).errorCode())
     }
@@ -97,7 +97,7 @@ class LicenseRouteTest {
     @Test
     fun `after the trial the server is read-only until activated`() = testApplication {
         installTestApp(dbFile, license = ::license)
-        now += 15 * day
+        now += 29 * day
         val token = client.token()
 
         val write = client.createClinic(token)
