@@ -1,5 +1,6 @@
 package com.clinicsystem.api.control
 
+import com.clinicsystem.api.push.NtfySettings
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -60,6 +61,9 @@ interface ServerHostControl {
      * (the Windows machine ID, `/etc/machine-id`, or a saved random ID). It is hashed before it is sent anywhere.
      */
     fun machineFingerprint(): String? = null
+
+    /** Current ntfy settings, read on every send so a change needs no restart; null where the host has none. */
+    fun ntfy(): NtfySettings? = null
 }
 
 object ServerControlCenter {

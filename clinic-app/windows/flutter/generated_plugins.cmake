@@ -12,6 +12,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   firebase_core
   flutter_thermal_printer
   flutter_tts
+  local_notifier
   permission_handler_windows
   printing
   screen_retriever_windows

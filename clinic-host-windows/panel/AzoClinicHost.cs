@@ -31,6 +31,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -148,6 +149,11 @@ namespace AzoClinicHost
             new[] { "UPDATE_HOUR", "3", "ساعة تثبيت التحديث التلقائي (0-23)، ليلاً حتى لا يتوقف العمل." },
             new[] { "UPDATE_AT_ONCE", "0", "1 = تثبيت التحديث فور تنزيله بدل انتظار ساعة التحديث." },
             new[] { "UPDATE_FEED", "", "رابط ملف التحديثات. فارغ = إصدارات GitHub." },
+            new[] { "NTFY_ENABLED", "0", "1 = إرسال إشعارات العيادة إلى الهواتف عبر ntfy (يحتاج إنترنت)." },
+            new[] { "NTFY_SERVER", "https://ntfy.sh", "سيرفر ntfy، أو عنوان سيرفر خاص بالعيادة." },
+            new[] { "NTFY_TOPIC", "", "اسم قناة ntfy. سرّي: كل من يعرفه يقرأ الإشعارات. فارغ = يُولَّد اسم عشوائي." },
+            new[] { "NTFY_TOKEN", "", "رمز الدخول إلى ntfy إذا كانت القناة محمية (اختياري)." },
+            new[] { "NTFY_DETAILS", "0", "1 = إظهار أسماء المرضى في إشعارات ntfy." },
         };
 
         public Config(string file)
@@ -168,6 +174,17 @@ namespace AzoClinicHost
                 }
             }
             catch { }
+            // An install from before ntfy gets its own random topic once.
+            if (Exists && Get("NTFY_TOPIC").Length == 0) try { Save(); } catch { }
+        }
+
+        // Anyone who knows the topic can read it, so it must not be guessable (60 random bits).
+        static string NewTopic()
+        {
+            const string letters = "abcdefghjkmnpqrstuvwxyz023456789";
+            var bytes = new byte[12];
+            using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create()) rng.GetBytes(bytes);
+            return "azo-" + new string(bytes.Select(b => letters[b % letters.Length]).ToArray());
         }
 
         public bool Exists { get { return System.IO.File.Exists(File); } }
@@ -179,6 +196,7 @@ namespace AzoClinicHost
 
         public void Save()
         {
+            if (Get("NTFY_TOPIC").Length == 0) Set("NTFY_TOPIC", NewTopic());
             var sb = new StringBuilder();
             sb.AppendLine("# Azo Clinic Host settings. Edit from the panel's Settings page.");
             foreach (var d in Defaults)
@@ -567,6 +585,26 @@ namespace AzoClinicHost
             var h = ConfigChanged;
             if (h != null) try { h(); } catch { }
             return restart;
+        }
+
+        // Asks the running server to send a test notification with the saved ntfy settings. Null = sent.
+        public string TestNtfy()
+        {
+            if (!Healthy()) return "الخادم متوقف. شغّله أولاً.";
+            var res = Path.Combine(DataDir, "ntfy-test.result");
+            if (File.Exists(res)) File.Delete(res);
+            File.WriteAllText(Path.Combine(DataDir, "ntfy-test.request"), "test", new UTF8Encoding(false));
+            for (int i = 0; i < 60; i++)
+            {
+                Thread.Sleep(500);
+                if (!File.Exists(res)) continue;
+                string answer;
+                try { answer = File.ReadAllText(res, Encoding.UTF8).Trim(); } catch { continue; }
+                if (answer.Length == 0) continue;
+                try { File.Delete(res); } catch { }
+                return answer == "ok" ? null : answer.StartsWith("error: ") ? answer.Substring(7) : answer;
+            }
+            return "لم يرد الخادم على طلب التجربة.";
         }
 
         void EnsureWatchdog()
@@ -2040,6 +2078,40 @@ namespace AzoClinicHost
             backup.Add(Ui.Row(dirBox, browse));
             backup.Add(Ui.Wrap("اختر مجلداً خارج مجلد البرنامج، ويفضّل على قرص آخر أو فلاشة.", 9f, Ui.Muted));
 
+            var ntfy = page.Add(new Card()).Title("إشعارات الهواتف (ntfy)", "تصل إشعارات العيادة (طلبات التحليل والأشعة والوصفات، النتائج الجاهزة، الرسائل) إلى الهواتف حتى خارج العيادة والتطبيق مغلق. يحتاج هذا الحاسوب إلى إنترنت. على كل هاتف: ثبّت تطبيق ntfy المجاني، اضغط + واكتب اسم القناة.");
+            AddField(ntfy, "NTFY_ENABLED", null, new CheckBox { Text = "إرسال الإشعارات إلى الهواتف عبر ntfy", Checked = cfg.GetBool("NTFY_ENABLED"), AutoSize = true }, null);
+            var topicBox = new TextBox { Text = cfg.Get("NTFY_TOPIC"), Width = Ui.S(260), RightToLeft = RightToLeft.No };
+            var copyTopic = Ui.Button("نسخ", Ui.Kind.Secondary);
+            copyTopic.Click += (s, e) => { if (topicBox.Text.Trim().Length > 0) CopyText(topicBox.Text.Trim()); };
+            fields["NTFY_TOPIC"] = topicBox;
+            ntfy.Add(Ui.Label("اسم القناة (Topic)", 10f, Ui.Ink, true));
+            ntfy.Add(Ui.Row(topicBox, copyTopic));
+            ntfy.Add(Ui.Wrap("سرّي: كل من يعرف هذا الاسم يقرأ الإشعارات، فأعطه للموظفين فقط. اتركه فارغاً واحفظ لتوليد اسم جديد.", 9f, Ui.Muted));
+            AddField(ntfy, "NTFY_DETAILS", null, new CheckBox { Text = "إظهار أسماء المرضى في الإشعار", Checked = cfg.GetBool("NTFY_DETAILS"), AutoSize = true }, "عند الإيقاف يصل العنوان فقط، مثل «طلب تحليل جديد».");
+            AddField(ntfy, "NTFY_SERVER", "سيرفر ntfy", new TextBox { Text = cfg.Get("NTFY_SERVER"), Width = Ui.S(260), RightToLeft = RightToLeft.No }, "الافتراضي https://ntfy.sh");
+            AddField(ntfy, "NTFY_TOKEN", "رمز الدخول (اختياري)", new TextBox { Text = cfg.Get("NTFY_TOKEN"), Width = Ui.S(260), RightToLeft = RightToLeft.No, UseSystemPasswordChar = true }, "فقط إذا كانت القناة محمية بحساب.");
+            var testNtfy = Ui.Button("إرسال إشعار تجريبي", Ui.Kind.Secondary);
+            testNtfy.Click += (s, e) =>
+            {
+                Ui.Enable(testNtfy, false);
+                RunAsync(() =>
+                {
+                    string problem;
+                    try { problem = engine.TestNtfy(); } catch (Exception ex) { problem = ex.Message; }
+                    try
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            Ui.Enable(testNtfy, true);
+                            Notify(problem ?? "أُرسل الإشعار. يجب أن يظهر الآن على الهواتف المشتركة في القناة.", problem != null);
+                        }));
+                    }
+                    catch { }
+                });
+            };
+            ntfy.Add(Ui.Row(testNtfy));
+            ntfy.Add(Ui.Wrap("التجربة تستخدم الإعدادات المحفوظة، فاحفظ أي تغيير قبلها.", 9f, Ui.Muted));
+
             var web = page.Add(new Card()).Title("صفحة الإعدادات من المتصفح", "من أي جهاز في العيادة افتح العنوان التالي لتغيير هذه الإعدادات أو إعادة تشغيل الخادم. تحميها كلمة سر السيرفر، وتُعيَّن أول مرة من هذا الحاسوب.");
             var webUrl = Ui.Wrap(engine.LanUrl + "server-admin", 10f, Ui.Ink);
             webUrl.RightToLeft = RightToLeft.No;
@@ -2200,6 +2272,10 @@ namespace AzoClinicHost
         void SaveSettings()
         {
             var cfg = engine.Config;
+            string topic = fields["NTFY_TOPIC"].Text.Trim(), ntfyServer = fields["NTFY_SERVER"].Text.Trim(), ntfyToken = fields["NTFY_TOKEN"].Text.Trim();
+            if (topic.Length > 0 && !Regex.IsMatch(topic, "^[A-Za-z0-9_-]{1,64}$")) { Notify("اسم قناة ntfy: حروف إنجليزية وأرقام و - و _ فقط، حتى 64.", true); return; }
+            if (ntfyServer.Length > 0 && !Regex.IsMatch(ntfyServer, "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$")) { Notify("عنوان سيرفر ntfy غير صالح. مثال: https://ntfy.sh", true); return; }
+            if (!Regex.IsMatch(ntfyToken, "^[!-~]*$")) { Notify("رمز ntfy غير صالح.", true); return; }
             foreach (var kv in fields)
             {
                 string v;
@@ -2218,6 +2294,7 @@ namespace AzoClinicHost
             catch (Exception ex) { Notify("تعذّر حفظ الإعدادات: " + ex.Message, true); return; }
             engine.Log("حُفظت الإعدادات");
             addressKey = "";
+            fields["NTFY_TOPIC"].Text = cfg.Get("NTFY_TOPIC"); // a new one is made when it was left empty
             RefreshBackups();
             if (engine.CurrentState == State.Running || engine.CurrentState == State.Error) RunAsync(() => { engine.Stop(); engine.Start(); });
             Notify("حُفظت الإعدادات.", false);

@@ -48,3 +48,7 @@ Name: "{autodesktop}\Azo Clinic"; Filename: "{app}\{#ExeName}"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\{#ExeName}"; Description: "{cm:LaunchProgram,Azo Clinic}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; Made by the app itself the first time it shows a notification (Windows needs it for toasts).
+Type: files; Name: "{userprograms}\Azo Clinic.lnk"

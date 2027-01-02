@@ -6,6 +6,7 @@ import com.clinicsystem.api.dto.SendMessageRequest
 import com.clinicsystem.api.dto.StaffDirectoryEntryResponse
 import com.clinicsystem.api.plugins.requireClinicAccess
 import com.clinicsystem.api.plugins.requirePermission
+import com.clinicsystem.api.push.NtfyPush
 import com.clinicsystem.api.realtime.RealtimeEvent
 import com.clinicsystem.api.realtime.RealtimeHub
 import com.clinicsystem.api.realtime.realtimeJson
@@ -62,6 +63,8 @@ fun Route.messagingRoutes(messages: MessageService, clinicUsers: ClinicUserRepos
                 body = request.body,
             )
             pushMessageEvent(clinicId, "message", message, excludeUserId = caller.id)
+            // Everyone on the clinic's ntfy topic sees this, so the text itself is never sent there.
+            NtfyPush.send("رسالة جديدة في العيادة", "من ${caller.username}", "speech_balloon")
             call.respond(HttpStatusCode.Created, message.toResponse())
         }
 

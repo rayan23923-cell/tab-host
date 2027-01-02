@@ -1,8 +1,11 @@
 package com.clinichost.desktop
 
 import com.clinicsystem.api.ServerHandle
+import com.clinicsystem.api.control.ServerControlCenter
+import com.clinicsystem.api.push.NtfyPush
 import java.io.File
 import java.sql.DriverManager
+import kotlin.concurrent.thread
 import org.slf4j.LoggerFactory
 
 /**
@@ -15,6 +18,8 @@ import org.slf4j.LoggerFactory
  * - `backup.request`: its text is a file path; a consistent copy of the database is written
  *   there with `VACUUM INTO` (safe while the server keeps serving), then `backup.result` gets
  *   `ok` or `error: <reason>`.
+ * - `ntfy-test.request`: sends a test notification with the saved ntfy settings, then
+ *   `ntfy-test.result` gets `ok` or `error: <reason>`.
  */
 object ManagedMode {
     private val logger by lazy { LoggerFactory.getLogger("ClinicHostManaged") }
@@ -23,6 +28,8 @@ object ManagedMode {
         val stopFile = File(baseDir, "stop.request")
         val backupFile = File(baseDir, "backup.request")
         val resultFile = File(baseDir, "backup.result")
+        val ntfyFile = File(baseDir, "ntfy-test.request")
+        val ntfyResult = File(baseDir, "ntfy-test.result")
         stopFile.delete()
         logger.info("Running under the Windows control panel (data in {})", baseDir.absolutePath)
 
@@ -44,6 +51,15 @@ object ManagedMode {
                     Charsets.UTF_8,
                 )
                 result.onFailure { logger.warn("Backup to {} failed", target, it) }
+            }
+            if (ntfyFile.exists()) {
+                ntfyFile.delete()
+                // On its own thread: a slow network must not hold up a stop or backup request.
+                thread(isDaemon = true, name = "ntfy-test") {
+                    val result = runCatching { NtfyPush.sendTest(checkNotNull(ServerControlCenter.host?.ntfy()) { "ntfy غير متاح" }) }
+                    ntfyResult.writeText(result.fold({ "ok" }, { "error: ${it.message ?: it.javaClass.simpleName}" }), Charsets.UTF_8)
+                    result.onFailure { logger.warn("ntfy test failed: {}", it.message) }
+                }
             }
             Thread.sleep(500)
         }
