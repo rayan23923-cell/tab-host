@@ -7,6 +7,7 @@ import 'dart:async';
 import '../platform/platform.dart';
 import '../models/follow_up.dart';
 import '../platform/browser_notifications.dart';
+import '../platform/windows_toast.dart';
 
 /// A notification shown inside the app as a banner (see `InAppNoticeHost`) — used on the web
 /// whenever the page is in front, or when the browser can't show system notifications (no
@@ -45,6 +46,26 @@ class NotificationService {
     _inAppStream.add(InAppNotice(title: title, body: body, payload: payload, kind: kind));
   }
 
+  static bool get _isWindows => !kIsWeb && Platform.isWindows;
+
+  /// Emits when a Windows toast is clicked, so the app can bring its window back from the tray.
+  static final StreamController<void> _toastClickStream = StreamController<void>.broadcast();
+  static Stream<void> get onToastClick => _toastClickStream.stream;
+
+  /// The Windows version's path: a system toast, or an in-app banner if Windows refuses it.
+  static Future<void> _showOnWindows({required int id, required String title, required String body, String? payload, String? kind}) async {
+    final shown = await showWindowsToast(
+      id: id,
+      title: title,
+      body: body,
+      onClick: () {
+        _toastClickStream.add(null);
+        openPayload(payload);
+      },
+    );
+    if (!shown) _inAppStream.add(InAppNotice(title: title, body: body, payload: payload, kind: kind));
+  }
+
   /// Web only: 'granted' / 'denied' / 'default' / 'unsupported' (http:// page) — shown in settings.
   static String get webPermission => browserNotificationPermission;
 
@@ -52,6 +73,11 @@ class NotificationService {
 
   static Future<void> initialize() async {
     if (_initialized) return;
+
+    if (_isWindows) {
+      _initialized = true; // toasts need no set-up here (see windows_toast_io.dart)
+      return;
+    }
 
     if (kIsWeb) {
       // flutter_local_notifications has no web side; the browser's own Notifications API is
@@ -190,6 +216,7 @@ class NotificationService {
     String? payload,
   }) async {
     if (kIsWeb) return; // a browser can't schedule a notification for when the page is closed
+    if (_isWindows) return; // no scheduled notifications on Windows either
     const androidDetails = AndroidNotificationDetails(
       'follow_up_channel',
       'Follow-up Reminders',
@@ -214,7 +241,7 @@ class NotificationService {
 
   /// Cancel notifications for a specific follow-up
   static Future<void> cancelFollowUpNotification(String followUpId) async {
-    if (kIsWeb) return;
+    if (kIsWeb || _isWindows) return;
     final id = followUpId.hashCode;
     await _notifications.cancel(id);
     await _notifications.cancel(id + 1); // Cancel both notifications
@@ -222,7 +249,7 @@ class NotificationService {
 
   /// Cancel all notifications
   static Future<void> cancelAllNotifications() async {
-    if (kIsWeb) return;
+    if (kIsWeb || _isWindows) return;
     await _notifications.cancelAll();
   }
 
@@ -292,6 +319,10 @@ class NotificationService {
       _showOnWeb(id: id, title: title, body: body, payload: payload, kind: 'message');
       return;
     }
+    if (_isWindows) {
+      await _showOnWindows(id: id, title: title, body: body, payload: payload, kind: 'message');
+      return;
+    }
 
     const androidDetails = AndroidNotificationDetails(
       'messages_channel',
@@ -324,6 +355,10 @@ class NotificationService {
       _showOnWeb(id: id, title: title, body: body, payload: payload, kind: 'case_shared');
       return;
     }
+    if (_isWindows) {
+      await _showOnWindows(id: id, title: title, body: body, payload: payload, kind: 'case_shared');
+      return;
+    }
 
     const androidDetails = AndroidNotificationDetails(
       'case_shared_channel',
@@ -348,6 +383,7 @@ class NotificationService {
       closeBrowserNotification('$id');
       return;
     }
+    if (_isWindows) return closeWindowsToast(id);
     await _notifications.cancel(id);
   }
 
@@ -362,6 +398,10 @@ class NotificationService {
     if (!_initialized) await initialize();
     if (kIsWeb) {
       _showOnWeb(id: id, title: title, body: body, payload: payload, kind: kind);
+      return;
+    }
+    if (_isWindows) {
+      await _showOnWindows(id: id, title: title, body: body, payload: payload, kind: kind);
       return;
     }
 

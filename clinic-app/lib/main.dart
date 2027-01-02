@@ -355,6 +355,7 @@ class AZOApp extends StatefulWidget {
 
 class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
   StreamSubscription? _notificationSub;
+  StreamSubscription? _toastClickSub;
 
   @override
   void initState() {
@@ -444,10 +445,16 @@ class _AZOAppState extends State<AZOApp> with WindowListener, TrayListener {
     windowManager.removeListener(this);
     trayManager.removeListener(this);
     _notificationSub?.cancel();
+    _toastClickSub?.cancel();
     super.dispose();
   }
 
   void _setupNotificationListener() {
+    // Windows: the window may be hidden in the tray when a toast is clicked.
+    _toastClickSub = NotificationService.onToastClick.listen((_) async {
+      await windowManager.show();
+      await windowManager.focus();
+    });
     _notificationSub = NotificationService.onNotificationTap.listen((payload) {
       if (payload == null) return;
       

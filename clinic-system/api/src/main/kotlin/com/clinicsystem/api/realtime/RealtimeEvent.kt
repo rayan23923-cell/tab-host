@@ -1,6 +1,7 @@
 package com.clinicsystem.api.realtime
 
 import com.clinicsystem.api.dto.MessageResponse
+import com.clinicsystem.api.push.NtfyPush
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -85,6 +86,7 @@ suspend fun broadcastCaseShared(
         ),
     )
     RealtimeHub.broadcastToClinic(clinicId, event)
+    NtfyPush.send("مشاركة ملف مريض", "$sharedByName: $patientName", "open_file_folder")
 }
 
 /** Broadcasts a `"queue_called"` event to every client of [clinicId] — see [RealtimeEvent]. */
@@ -115,6 +117,9 @@ suspend fun broadcastQueueCalled(
  * Pushes a `"notification"` event over the realtime socket: to every device of the clinic when
  * [targetUserIds] is null/empty, otherwise only to those users' devices. Returns how many open
  * connections it went to (0 = nobody online to receive it right now).
+ *
+ * Also goes out through ntfy when the clinic turned it on. [serverMadeTitle] marks a fixed title
+ * written by this server; any other title is someone's own text and counts as details there.
  */
 suspend fun sendNotification(
     clinicId: String,
@@ -125,6 +130,7 @@ suspend fun sendNotification(
     sourceUserId: String? = null,
     patientName: String? = null,
     excludeUserId: String? = null,
+    serverMadeTitle: Boolean = false,
 ): Int {
     val targets = targetUserIds?.filter { it.isNotBlank() }?.distinct().orEmpty()
     val event = realtimeJson.encodeToString(
@@ -140,6 +146,11 @@ suspend fun sendNotification(
             sentAt = java.time.Instant.now().toString(),
         ),
     )
+    if (serverMadeTitle) {
+        NtfyPush.send(title, body, NTFY_TAGS[kind] ?: "bell")
+    } else {
+        NtfyPush.send("إشعار من العيادة", listOf(title, body).filter { it.isNotBlank() }.joinToString("\n"), "bell")
+    }
     return if (targets.isEmpty()) {
         RealtimeHub.broadcastToClinic(clinicId, event, excludeUserId = excludeUserId)
     } else {
@@ -163,6 +174,7 @@ suspend fun notifyNewRequest(clinicId: String, kind: String, title: String, pati
             sourceUserId = callerId,
             patientName = patientName,
             excludeUserId = callerId,
+            serverMadeTitle = true,
         )
     }
 }
@@ -189,8 +201,17 @@ suspend fun notifyResultReady(
             targetUserIds = listOf(requestedByUserId),
             sourceUserId = callerId,
             patientName = patientName,
+            serverMadeTitle = true,
         )
     }
 }
+
+/** ntfy shows these as an emoji before the title. */
+private val NTFY_TAGS = mapOf(
+    "lab_request" to "test_tube",
+    "xray_request" to "bone",
+    "pharmacy_request" to "pill",
+    "result_ready" to "white_check_mark",
+)
 
 private val DONE_STATUSES = setOf("completed", "complete", "done", "ready", "dispensed")
