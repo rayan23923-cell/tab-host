@@ -1,8 +1,10 @@
 package com.clinicsystem.api.push
 
+import com.clinicsystem.api.control.HostSetting
 import com.clinicsystem.api.control.ServerControlCenter
 import java.net.HttpURLConnection
 import java.net.URI
+import java.security.SecureRandom
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -28,10 +30,48 @@ data class NtfySettings(
     fun problem(): String? = when {
         !isValidServer(server) -> "عنوان سيرفر ntfy غير صالح. مثال: $DEFAULT_SERVER"
         !isValidTopic(topic) -> "اسم قناة ntfy غير صالح: حروف إنجليزية وأرقام و - و _ فقط، حتى 64."
+        token.orEmpty().any { it !in '!'..'~' } -> "رمز ntfy غير صالح."
         else -> null
     }
 
+    /** These settings as the `/server-admin` page shows them, the same on every host program. */
+    fun hostSettings(): List<HostSetting> = listOf(
+        HostSetting(KEY_ENABLED, "إرسال الإشعارات إلى الهواتف عبر ntfy", "bool", enabled.toString(), GROUP, "يحتاج إنترنت على جهاز السيرفر. ثبّت تطبيق ntfy على الهاتف واشترك في القناة أدناه."),
+        HostSetting(KEY_TOPIC, "اسم القناة (Topic)", "text", topic, GROUP, "سرّي: كل من يعرفه يقرأ الإشعارات. اتركه فارغاً لتوليد اسم جديد."),
+        HostSetting(KEY_DETAILS, "إظهار أسماء المرضى في الإشعار", "bool", includeDetails.toString(), GROUP, "عند الإيقاف يصل العنوان فقط، مثل «طلب تحليل جديد»."),
+        HostSetting(KEY_SERVER, "سيرفر ntfy", "text", server, GROUP, "الافتراضي $DEFAULT_SERVER، أو عنوان سيرفر ntfy خاص بالعيادة."),
+        HostSetting(KEY_TOKEN, "رمز الدخول إلى ntfy (اختياري)", "secret", token.orEmpty(), GROUP, "فقط إذا كانت القناة محمية بحساب."),
+    )
+
+    /** These settings with the page's [changes] on top. Throws [IllegalArgumentException] in Arabic for a bad value. */
+    fun withChanges(changes: Map<String, String>): NtfySettings {
+        val next = NtfySettings(
+            enabled = changes[KEY_ENABLED]?.toBoolean() ?: enabled,
+            server = (changes[KEY_SERVER] ?: server).ifEmpty { DEFAULT_SERVER },
+            topic = changes[KEY_TOPIC] ?: topic,
+            token = (changes[KEY_TOKEN] ?: token)?.takeIf { it.isNotEmpty() },
+            includeDetails = changes[KEY_DETAILS]?.toBoolean() ?: includeDetails,
+        )
+        // An empty topic is fine here: the host makes a new random one when it saves.
+        (if (next.topic.isEmpty()) next.copy(topic = "new") else next).problem()?.let { throw IllegalArgumentException(it) }
+        return next
+    }
+
     companion object {
+        const val KEY_ENABLED = "NTFY_ENABLED"
+        const val KEY_TOPIC = "NTFY_TOPIC"
+        const val KEY_DETAILS = "NTFY_DETAILS"
+        const val KEY_SERVER = "NTFY_SERVER"
+        const val KEY_TOKEN = "NTFY_TOKEN"
+        private const val GROUP = "إشعارات الهواتف (ntfy)"
+
+        /** Anyone who knows the topic can read it, so it must not be guessable (60 random bits). */
+        fun newTopic(): String {
+            val letters = "abcdefghjkmnpqrstuvwxyz023456789"
+            val random = SecureRandom()
+            return "azo-" + (1..12).map { letters[random.nextInt(letters.length)] }.joinToString("")
+        }
+
         const val DEFAULT_SERVER = "https://ntfy.sh"
 
         fun isValidServer(value: String) = Regex("https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?").matches(value)

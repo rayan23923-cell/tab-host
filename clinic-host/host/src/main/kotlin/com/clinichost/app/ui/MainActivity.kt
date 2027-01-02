@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
@@ -318,12 +319,14 @@ private fun AdvancedDashboard(
         "printers" -> "Printers"
         "updates" -> "Server updates"
         "remote" -> "التحكم عن بُعد وكلمة السر"
+        "ntfy" -> "إشعارات الهواتف (ntfy)"
         else -> ""
         }
         SettingsPage(title = title, onBack = { page = null }) {
             when (current) {
             "updates" -> ServerUpdateSection()
             "remote" -> RemoteControlSection(settings = settings, status = status)
+            "ntfy" -> NtfySection(settings = settings)
             "status" -> {
                 DeviceStatusCard()
                 StatusCard(status)
@@ -501,6 +504,7 @@ private fun AdvancedDashboard(
                 SettingsRow(Icons.Filled.SettingsIcon, Color(0xFF8E8E93), "Server settings", "Port and start on boot", showDivider = true) { page = "settings" }
                 SettingsRow(Icons.Filled.Person, Color(0xFFFF3B30), "Admin account", settings.adminEmail, showDivider = true) { page = "admin" }
                 SettingsRow(Icons.Filled.Lock, Color(0xFF5856D6), "التحكم عن بُعد وكلمة السر", "Web settings page, server password, SMS start/stop", showDivider = true) { page = "remote" }
+                SettingsRow(Icons.Filled.Notifications, Color(0xFF338574), "إشعارات الهواتف (ntfy)", if (settings.ntfy.enabled) "On" else "Off", showDivider = true) { page = "ntfy" }
                 SettingsRow(Icons.Filled.Warning, Color(0xFFFF9500), "Power settings", "Keep the server running with the screen off", showDivider = com.clinichost.app.update.ServerUpdater.isStandalone(context)) { page = "power" }
                 if (com.clinichost.app.update.ServerUpdater.isStandalone(context)) {
                     SettingsRow(Icons.Filled.Refresh, Color(0xFF34C759), "Server updates", "Version ${com.clinichost.app.update.ServerUpdater.currentVersionName(context)}", showDivider = false) { page = "updates" }
@@ -954,6 +958,8 @@ private fun SimpleDashboard(
         }
 
         ServerUpdateSection()
+
+        NtfyCard(settings = settings)
 
         RemoteControlCard(settings = settings, status = status)
 

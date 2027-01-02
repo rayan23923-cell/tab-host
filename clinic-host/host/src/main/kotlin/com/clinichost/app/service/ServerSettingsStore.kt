@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.clinicsystem.api.push.NtfySettings
 import java.security.SecureRandom
 import java.util.Base64
 
@@ -241,6 +242,24 @@ class ServerSettingsStore(context: Context) {
         get() = prefs.getString(KEY_SMS_NUMBERS, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SMS_NUMBERS, value.trim()).apply()
 
+    /** Phone notifications through ntfy; off until turned on. The random topic is made on first use. */
+    var ntfy: NtfySettings
+        get() = NtfySettings(
+            enabled = prefs.getBoolean(KEY_NTFY_ENABLED, false),
+            server = prefs.getString(KEY_NTFY_SERVER, null) ?: NtfySettings.DEFAULT_SERVER,
+            topic = prefs.getString(KEY_NTFY_TOPIC, null)
+                ?: NtfySettings.newTopic().also { prefs.edit().putString(KEY_NTFY_TOPIC, it).apply() },
+            token = prefs.getString(KEY_NTFY_TOKEN, null),
+            includeDetails = prefs.getBoolean(KEY_NTFY_DETAILS, false),
+        )
+        set(value) = prefs.edit()
+            .putBoolean(KEY_NTFY_ENABLED, value.enabled)
+            .putString(KEY_NTFY_SERVER, value.server)
+            .putString(KEY_NTFY_TOPIC, value.topic.ifEmpty { NtfySettings.newTopic() })
+            .putString(KEY_NTFY_TOKEN, value.token)
+            .putBoolean(KEY_NTFY_DETAILS, value.includeDetails)
+            .apply()
+
     /**
      * Every saved setting, secrets included, for moving the server to the standalone app
      * ([ServerMove]). The encrypted file can't simply be copied: its key lives in this app's own
@@ -314,6 +333,11 @@ class ServerSettingsStore(context: Context) {
         private const val KEY_SMS_CONTROL = "sms_control_enabled"
         private const val KEY_SMS_CODE = "sms_control_code"
         private const val KEY_SMS_NUMBERS = "sms_control_numbers"
+        private const val KEY_NTFY_ENABLED = "ntfy_enabled"
+        private const val KEY_NTFY_SERVER = "ntfy_server"
+        private const val KEY_NTFY_TOPIC = "ntfy_topic"
+        private const val KEY_NTFY_TOKEN = "ntfy_token"
+        private const val KEY_NTFY_DETAILS = "ntfy_details"
         const val DEFAULT_PORT = 8080
         const val DEFAULT_ADMIN_EMAIL = "admin@clinic.local"
         const val DEFAULT_ADMIN_USERNAME = "admin"

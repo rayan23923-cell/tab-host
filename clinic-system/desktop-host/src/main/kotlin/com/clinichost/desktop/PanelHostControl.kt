@@ -51,12 +51,7 @@ class PanelHostControl(private val baseDir: File) : ServerHostControl {
             HostSetting("AUTO_UPDATE", "تحديث السيرفر تلقائياً", "bool", b("AUTO_UPDATE"), UPDATES),
             HostSetting("UPDATE_HOUR", "ساعة تثبيت التحديث (0 - 23)", "int", v["UPDATE_HOUR"].orEmpty(), UPDATES, "3 = الثالثة فجراً.", 0, 23),
             HostSetting("UPDATE_AT_ONCE", "تثبيت التحديث فور تنزيله", "bool", b("UPDATE_AT_ONCE"), UPDATES, "يتوقف الخادم دقيقة ولو أثناء الدوام."),
-            HostSetting("NTFY_ENABLED", "إرسال الإشعارات إلى الهواتف عبر ntfy", "bool", b("NTFY_ENABLED"), NTFY, "يحتاج إنترنت على حاسوب السيرفر. ثبّت تطبيق ntfy على الهاتف واشترك في القناة أدناه."),
-            HostSetting("NTFY_TOPIC", "اسم القناة (Topic)", "text", v["NTFY_TOPIC"].orEmpty(), NTFY, "سرّي: كل من يعرفه يقرأ الإشعارات. اتركه فارغاً لتوليد اسم جديد."),
-            HostSetting("NTFY_DETAILS", "إظهار أسماء المرضى في الإشعار", "bool", b("NTFY_DETAILS"), NTFY, "عند الإيقاف يصل العنوان فقط، مثل «طلب تحليل جديد»."),
-            HostSetting("NTFY_SERVER", "سيرفر ntfy", "text", v["NTFY_SERVER"].orEmpty(), NTFY, "الافتراضي ${NtfySettings.DEFAULT_SERVER}، أو عنوان سيرفر ntfy خاص بالعيادة."),
-            HostSetting("NTFY_TOKEN", "رمز الدخول إلى ntfy (اختياري)", "secret", v["NTFY_TOKEN"].orEmpty(), NTFY, "فقط إذا كانت القناة محمية بحساب."),
-        )
+        ) + ntfySettings(v).hostSettings()
     }
 
     override fun apply(changes: Map<String, String>): ApplyResult {
@@ -68,12 +63,7 @@ class PanelHostControl(private val baseDir: File) : ServerHostControl {
             require(it.removeSuffix(".local").matches(Regex("[a-zA-Z0-9-]{1,40}"))) { "اسم السيرفر: حروف إنجليزية وأرقام و - فقط." }
         }
         changes["BACKUP_DIR"]?.let { require('\n' !in it && '\r' !in it) { "مسار غير صالح." } }
-        if (changes.keys.any { it.startsWith("NTFY_") }) {
-            val merged = ntfySettings(current + changes)
-            // An empty topic is fine here: the panel makes a new random one when it saves.
-            (if (merged.topic.isEmpty()) merged.copy(topic = "new") else merged).problem()?.let { throw IllegalArgumentException(it) }
-            require(merged.token.orEmpty().all { it in '!'..'~' }) { "رمز ntfy غير صالح." }
-        }
+        ntfySettings(current).withChanges(changes) // refuses a bad ntfy value
 
         val lines = changes.map { (k, v) -> k + "=" + if (v == "true") "1" else if (v == "false") "0" else v }
         val request = File(baseDir, "settings.request")
@@ -93,11 +83,11 @@ class PanelHostControl(private val baseDir: File) : ServerHostControl {
     override fun ntfy(): NtfySettings = ntfySettings(panelValues())
 
     private fun ntfySettings(v: Map<String, String>) = NtfySettings(
-        enabled = v["NTFY_ENABLED"] in ON,
+        enabled = v["NTFY_ENABLED"] == "1",
         server = v["NTFY_SERVER"].orEmpty().ifEmpty { NtfySettings.DEFAULT_SERVER },
         topic = v["NTFY_TOPIC"].orEmpty(),
         token = v["NTFY_TOKEN"]?.takeIf { it.isNotEmpty() },
-        includeDetails = v["NTFY_DETAILS"] in ON,
+        includeDetails = v["NTFY_DETAILS"] == "1",
     )
 
     override fun restart() {
@@ -124,8 +114,6 @@ class PanelHostControl(private val baseDir: File) : ServerHostControl {
         const val NET = "الخادم والشبكة"
         const val RUN = "التشغيل والنسخ الاحتياطي"
         const val UPDATES = "التحديثات"
-        const val NTFY = "إشعارات الهواتف (ntfy)"
-        val ON = setOf("1", "true")
         val RESTART_KEYS = setOf("HTTP_PORT", "HTTPS_PORT", "LOCAL_HTTPS", "HOST_NAME", "JAVA_MEMORY_MB")
         val DEFAULTS = listOf(
             "HTTP_PORT" to "8080", "HTTPS_PORT" to "8443", "LOCAL_HTTPS" to "1", "HOST_NAME" to "azo-clinic",

@@ -108,4 +108,14 @@ class NtfyPushTest {
         assertFailsWith<IllegalArgumentException> { NtfyPush.sendTest(settings!!.copy(topic = "a b")) }
         assertFailsWith<IllegalArgumentException> { NtfyPush.sendTest(settings!!.copy(server = "ftp://x")) }
     }
+
+    @Test
+    fun `page changes are checked, and an empty topic asks for a new one`() {
+        val s = settings!!
+        assertEquals(s.copy(enabled = false, token = "tk_1"), s.withChanges(mapOf("NTFY_ENABLED" to "false", "NTFY_TOKEN" to "tk_1", "port" to "1")))
+        assertEquals("", s.withChanges(mapOf("NTFY_TOPIC" to "")).topic)
+        assertFailsWith<IllegalArgumentException> { s.withChanges(mapOf("NTFY_TOPIC" to "قناة")) }
+        assertTrue(NtfySettings.isValidTopic(NtfySettings.newTopic()))
+        assertFalse(NtfySettings.newTopic() == NtfySettings.newTopic())
+    }
 }

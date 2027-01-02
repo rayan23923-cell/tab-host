@@ -27,7 +27,7 @@ class AndroidServerHostControl(context: Context) : ServerHostControl {
         HostSetting(SMS_NUMBERS, "الأرقام المسموح لها", "text", settings.smsControlNumbers, SMS, "افصل بينها بفاصلة. فارغ = أي رقم يعرف الرمز."),
         HostSetting(AI_ENABLED, "تفعيل ميزات الذكاء الاصطناعي", "bool", settings.aiEnabled.toString(), AI, "تحتاج مفتاح Anthropic وإنترنت."),
         HostSetting(AI_KEY, "مفتاح Anthropic API", "secret", settings.anthropicApiKey.orEmpty(), AI),
-    )
+    ) + settings.ntfy.hostSettings()
 
     override fun apply(changes: Map<String, String>): ApplyResult {
         // Check everything first, so a refused value leaves nothing half-saved.
@@ -43,7 +43,10 @@ class AndroidServerHostControl(context: Context) : ServerHostControl {
         val code = changes[SMS_CODE] ?: settings.smsControlCode
         require(!smsOn || !code.isNullOrEmpty()) { "عيّن رمز الرسائل قبل تفعيل التحكم برسائل SMS." }
 
+        val ntfy = settings.ntfy.withChanges(changes)
+
         var restart = false
+        if (ntfy != settings.ntfy) settings.ntfy = ntfy
         for ((key, value) in changes) {
             when (key) {
                 PORT -> { settings.port = value.toInt(); restart = true }
@@ -70,6 +73,8 @@ class AndroidServerHostControl(context: Context) : ServerHostControl {
             restarting = restart,
         )
     }
+
+    override fun ntfy() = settings.ntfy
 
     override fun restart() = ClinicHostForegroundService.restart(app)
 
